@@ -1245,6 +1245,57 @@ fn preferences_round_trip_through_undo() {
     .unwrap_err();
     untouched(proc.document(), &reverted, "an invalid preference set never persisted");
     same_content(proc.document(), &base_doc, "");
+
+    // Onion depth beyond the documented 16-frame bound must be refused at
+    // PERSISTENCE time — otherwise a SetTimingPreferences of 200 makes
+    // onion_skin fail permanently on stored data.
+    let depth = anim_editor::timing::MAX_ONION_DEPTH;
+    try_apply(
+        &mut proc,
+        "bad onion depth",
+        vec![Command::SetTimingPreferences {
+            scene_id: scene_id(),
+            preferences: TimingPreferences { onion_before: depth + 1, ..prefs.clone() },
+        }],
+    )
+    .unwrap_err();
+    untouched(proc.document(), &reverted, "over-cap onion depth never persisted");
+    // Exactly at the bound is legal (and the two authorities must agree:
+    // schema accepts depth, the view layer accepts depth).
+    apply(
+        &mut proc,
+        "edge onion depth",
+        vec![Command::SetTimingPreferences {
+            scene_id: scene_id(),
+            preferences: TimingPreferences {
+                onion_before: depth,
+                onion_after: depth,
+                ..prefs.clone()
+            },
+        }],
+    );
+    assert_eq!(scene(proc.document()).timing.preferences.onion_before, depth);
+    // The schema must refuse at its OWN level, not only via the command.
+    let mut bad_prefs = prefs.clone();
+    bad_prefs.onion_before = 200;
+    assert!(
+        bad_prefs.validate().is_err(),
+        "schema validation must bound onion depth, not just the view layer"
+    );
+    assert!(
+        anim_editor::timing::onion_skin(
+            &anim_editor::timing::XSheetView::from_model(
+                &model_of(proc.document()),
+                &fixture_config()
+            )
+            .unwrap(),
+            fp(1),
+            depth + 1,
+            0,
+        )
+        .is_err(),
+        "the view-layer bound must stay at the same value the schema enforces"
+    );
 }
 
 // ------------------------------------------------------------ batches

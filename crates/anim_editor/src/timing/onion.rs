@@ -38,6 +38,12 @@ pub struct OnionLayer {
     pub sources: Vec<XSheetSource>,
 }
 
+/// Upper bound for onion-skin depth on either side. The schema's
+/// `TimingPreferences::validate` enforces the SAME number at persistence
+/// time (cross-checked in WP21 repair tests) — stored preferences must
+/// never outlive the view that reads them.
+pub const MAX_ONION_DEPTH: u8 = 16;
+
 /// The onion skin around `current`, reading the held exposure schedule from
 /// an existing X-sheet view.
 pub fn onion_skin(
@@ -46,9 +52,9 @@ pub fn onion_skin(
     before: u8,
     after: u8,
 ) -> TimingResult<Vec<OnionLayer>> {
-    if before > 16 || after > 16 {
+    if before > MAX_ONION_DEPTH || after > MAX_ONION_DEPTH {
         return Err(TimingError::Validation(format!(
-            "onion depth is bounded at 16 frames (asked before={before}, after={after})"
+            "onion depth is bounded at {MAX_ONION_DEPTH} frames (asked before={before}, after={after})"
         )));
     }
     let mut layers = Vec::new();

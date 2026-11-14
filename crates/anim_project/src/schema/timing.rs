@@ -258,9 +258,28 @@ impl Default for TimingPreferences {
 }
 
 impl TimingPreferences {
+    /// Onion depth bound — MUST equal `anim_editor::timing::MAX_ONION_DEPTH`
+    /// (the schema crate cannot depend on the editor, so agreement is
+    /// enforced by a cross-check test, not by shared code).
+    pub const MAX_ONION_DEPTH: u8 = 16;
+
     pub fn validate(&self) -> Result<(), String> {
         if self.xsheet_step == 0 || self.xsheet_step > 4 {
             return Err("preferences: xsheet_step must be 1..=4".into());
+        }
+        if self.onion_before > Self::MAX_ONION_DEPTH {
+            return Err(format!(
+                "preferences: onion_before {} exceeds the {}-frame bound",
+                self.onion_before,
+                Self::MAX_ONION_DEPTH
+            ));
+        }
+        if self.onion_after > Self::MAX_ONION_DEPTH {
+            return Err(format!(
+                "preferences: onion_after {} exceeds the {}-frame bound",
+                self.onion_after,
+                Self::MAX_ONION_DEPTH
+            ));
         }
         Ok(())
     }

@@ -66,7 +66,7 @@ pub use model::{
     IntervalBlock, KeyFlags, KeyHandle, KeyOrigin, KeyRow, KeyRowId, KeySlot,
     MarkerViewOrigin, PhaseMarkerView, SelectionResolution,
 };
-pub use onion::{onion_skin, OnionLayer, OnionSide};
+pub use onion::{onion_skin, OnionLayer, OnionSide, MAX_ONION_DEPTH};
 pub use painter::{GridPaint, LayoutRequest, PaintedRow};
 pub use review::{
     infer_phases, level3_rules, load_checklist, measure_phases, review_action,

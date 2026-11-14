@@ -105,12 +105,38 @@ fn set_track(
     property: &str,
     track: PropertyTrack,
 ) -> Result<(), CommandError> {
+    // Invariant: a defaultless, key-less track is an execution artifact of
+    // the read-materialize-write path, never authored data — an absent map
+    // entry and an empty track are DIFFERENT documents. Purge it so a
+    // deletion that empties a track restores the absent shape byte-exactly.
+    // A track whose authored default survives (default.is_none() gate) is
+    // project data and stays.
+    if track.keys.is_empty() && track.default.is_none() {
+        return remove_track(txn, scene_id, node, property);
+    }
     let scene = scene_mut(txn, scene_id)?;
     let node = scene
         .nodes
         .get_mut(&node)
         .ok_or_else(|| CommandError::Validation(format!("node {node} not found")))?;
     node.properties.insert(property.to_string(), track);
+    Ok(())
+}
+
+/// Remove a property track entry entirely (the exact shape of "this
+/// property never had keys").
+fn remove_track(
+    txn: &mut ProjectDocument,
+    scene_id: SceneId,
+    node: NodeId,
+    property: &str,
+) -> Result<(), CommandError> {
+    let scene = scene_mut(txn, scene_id)?;
+    let node = scene
+        .nodes
+        .get_mut(&node)
+        .ok_or_else(|| CommandError::Validation(format!("node {node} not found")))?;
+    node.properties.remove(property);
     Ok(())
 }
 

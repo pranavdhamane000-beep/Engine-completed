@@ -382,6 +382,98 @@ fn place_key_inserts_and_undo_removes_it_exactly() {
 }
 
 #[test]
+fn undoing_the_first_key_on_a_fresh_property_leaves_no_track_behind() {
+    let mut proc = CommandProcessor::new(build_document());
+    let base_doc = proc.document().clone();
+    let node = plain_node();
+    let fresh = "repair_probe_angle";
+    let has_track = |doc: &ProjectDocument| -> bool {
+        doc.scenes
+            .get(&scene_id())
+            .unwrap()
+            .nodes
+            .get(&node)
+            .unwrap()
+            .properties
+            .contains_key(fresh)
+    };
+    assert!(!has_track(proc.document()), "fixture: property starts with NO track entry");
+    apply(
+        &mut proc,
+        "first key ever",
+        vec![Command::PlaceKey {
+            scene_id: scene_id(),
+            node,
+            property: fresh.into(),
+            key: PropertyKey {
+                time: rat(1, 1),
+                value: PropertyValue::Float(0.25),
+                easing: Easing::Linear,
+            },
+        }],
+    );
+    assert!(has_track(proc.document()), "placing the first key creates the track");
+    proc.undo().unwrap();
+    assert!(
+        !has_track(proc.document()),
+        "undo of the FIRST-EVER key must remove the track entry, \
+         not leave an empty one where nothing existed"
+    );
+    same_content(
+        proc.document(),
+        &base_doc,
+        "byte-exact: absent entry and empty track are different documents",
+    );
+}
+
+#[test]
+fn undoing_the_first_key_on_an_authored_default_track_restores_the_default() {
+    let node = plain_node();
+    let prop = "authored_default_probe";
+    // An EMPTY track that carries an authored default is real project data:
+    // the artifact-purge rule (defaultless + keyless only) must not destroy
+    // it, so undo of the first key on such a track restores it
+    // empty-WITH-default byte-exactly rather than dropping the entry.
+    let mut seed = build_document();
+    {
+        let scene = seed.scenes.get_mut(&scene_id()).unwrap();
+        scene.nodes.get_mut(&node).unwrap().properties.insert(
+            prop.to_string(),
+            anim_project::property::PropertyTrack::new(Some(PropertyValue::Float(0.75))),
+        );
+    }
+    let mut proc = CommandProcessor::new(seed);
+    let base_doc = proc.document().clone();
+    apply(
+        &mut proc,
+        "first key on authored default",
+        vec![Command::PlaceKey {
+            scene_id: scene_id(),
+            node,
+            property: prop.into(),
+            key: PropertyKey {
+                time: rat(1, 1),
+                value: PropertyValue::Float(0.25),
+                easing: Easing::Linear,
+            },
+        }],
+    );
+    proc.undo().unwrap();
+    let restored = track(proc.document(), node, prop);
+    assert!(restored.keys.is_empty(), "undo removes the placed key");
+    assert_eq!(
+        restored.default,
+        Some(PropertyValue::Float(0.75)),
+        "the authored default must survive the undo"
+    );
+    same_content(
+        proc.document(),
+        &base_doc,
+        "empty-with-default is not the same as purged",
+    );
+}
+
+#[test]
 fn delete_selection_then_undo_restores_every_key_payload() {
     let mut proc = CommandProcessor::new(build_document());
     let base_doc = proc.document().clone();

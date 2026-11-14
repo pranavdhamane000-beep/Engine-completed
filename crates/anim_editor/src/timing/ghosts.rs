@@ -42,6 +42,13 @@ pub fn capture_ghost(
     model: &DopeSheetModel,
     capture: &GhostCapture,
 ) -> TimingResult<PoseGhostData> {
+    // Sibling view paths refuse a missing scene with MissingScene;
+    // per-sample lookups silently continued before, so a bogus scene id
+    // produced Ok with an EMPTY capture — a fabricated "pose" ready to be
+    // persisted by SetGhost.
+    if !document.scenes.contains_key(&capture.scene) {
+        return Err(TimingError::MissingScene(capture.scene.to_string()));
+    }
     let mut captured: Vec<GhostChannelSample> = Vec::new();
     for row in &model.rows {
         let node = match row.channel.owner {

@@ -90,9 +90,10 @@ impl XSheetView {
 fn self_frame(model: &DopeSheetModel, frame: FramePos) -> XSheetFrame {
     let mut sources = Vec::new();
     for row in &model.rows {
-        // KeySlot's Ord is id-first (hashed), NOT time order — select the
-        // displayed slot by MAX exact time among keys at or before frame
-        // (the WP04 "latest key wins" semantics).
+        // KeySlot's derived Ord is time-major (field declaration order,
+        // model.rs D3) — the display pick is still made EXPLICITLY by max
+        // exact time, so the "latest key wins" semantics (WP04) never
+        // depend on a derived ordering staying put.
         let displayed = row
             .keys
             .iter()

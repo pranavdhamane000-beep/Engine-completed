@@ -343,6 +343,52 @@ fn selection_resolution_splits_live_from_stale() {
 }
 
 #[test]
+fn camera_property_names_are_the_scene_hierarchy_constants() {
+    use anim_core::{NodeId, SceneId};
+    // Single source of truth (WP21 repair): the editor must not keep a
+    // hand-copied list that drifts from what anim_scene actually reads.
+    let expected = [
+        anim_scene::hierarchy::PROPERTY_CAMERA,
+        anim_scene::hierarchy::PROPERTY_CAMERA_ZOOM,
+        anim_scene::hierarchy::PROPERTY_TRANSLATION_X,
+        anim_scene::hierarchy::PROPERTY_TRANSLATION_Y,
+        anim_scene::hierarchy::PROPERTY_ROTATION,
+        anim_scene::hierarchy::PROPERTY_SCALE_X,
+        anim_scene::hierarchy::PROPERTY_SCALE_Y,
+        anim_scene::hierarchy::PROPERTY_Z,
+    ];
+    assert_eq!(
+        anim_editor::timing::CAMERA_PROPERTY_NAMES.as_slice(),
+        expected.as_slice(),
+        "camera row classification must use exactly the anim_scene properties"
+    );
+    // Camera-ness roles: a scale/zoom track on the camera node is camera
+    // data (the old 5-name list silently classified it as plain Property).
+    let document = build_document();
+    let mut seeded = document.clone();
+    {
+        let scene = seeded.scenes.get_mut(&SceneId::from_u128(SCENE_ID_U128)).unwrap();
+        let cam = scene.nodes.get_mut(&NodeId::from_u128(NODE_CAM_U128)).unwrap();
+        let mut track = anim_project::property::PropertyTrack::new(Some(
+            anim_project::property::PropertyValue::Float(1.0),
+        ));
+        track.upsert_key(anim_project::property::PropertyKey {
+            time: rat(0, 1),
+            value: anim_project::property::PropertyValue::Float(1.0),
+            easing: anim_project::property::Easing::Linear,
+        });
+        cam.properties.insert("scale_x".to_string(), track);
+    }
+    let model = derive_dope_sheet(&seeded, seeded.revision(), &fixture_config()).unwrap();
+    let scale = model.rows.iter().find(|r| r.name == "scale_x").expect("row present");
+    assert_eq!(
+        scale.channel.role,
+        ChannelRole::Camera,
+        "scale_x on a camera node must classify as Camera, not Property"
+    );
+}
+
+#[test]
 fn pathological_windows_are_refused_not_hung() {
     use anim_core::SceneId;
     use anim_editor::timing::{measure_phases, MAX_WINDOW_FRAMES};

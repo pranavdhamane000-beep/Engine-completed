@@ -409,9 +409,11 @@ pub struct SelectionResolution {
     pub stale: Vec<KeyHandle>,
 }
 
-/// Resolve handles against a model, splitting live vs stale. `live` keeps
-/// canonical model order, not selection order (commands must be
-/// selection-order independent).
+/// Resolve handles against a model, splitting live vs stale. `live` is in
+/// canonical HANDLE order (row id, then derived key id) — not selection
+/// order, and not timeline order (commands must be selection-order
+/// independent; the derived key id is a BLAKE3 view id, so this sort is
+/// identity-stable but not chronological).
 pub fn resolve_selection(
     model: &DopeSheetModel,
     handles: &[KeyHandle],

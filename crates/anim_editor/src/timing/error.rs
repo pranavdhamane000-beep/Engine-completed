@@ -25,19 +25,16 @@ pub enum TimingError {
     #[error("timing: unknown channel {0}")]
     UnknownChannel(String),
 
-    /// Nonfinite measurement input: the SAMPLE is marked invalid and the
-    /// gap preserved (never poisons normalization).
-    #[error("timing: nonfinite value at {0}")]
-    NonfiniteSample(String),
-
+    // NOTE (WP21 repair): two variants — NonfiniteSample and
+    // PasteCollision — were removed here, never having been constructed.
+    // Nonfinite measurements are GAPS (SampleDiagnostic), and paste
+    // collisions are refused at the COMMAND layer with
+    // CommandError::Validation; keeping unconstructible "documented
+    // behavior" variants advertised handling no caller ever produced.
     /// §43: clipboard version mismatch is rejected unless an explicit
     /// re-quantize/import command is issued.
     #[error("timing: clipboard version mismatch (found {found}, supported {supported})")]
     ClipboardVersion { found: u32, supported: u32 },
-
-    /// §43: overlapping paste acts only under an explicit collision policy.
-    #[error("timing: paste collision at {0} refused by collision policy")]
-    PasteCollision(String),
 }
 
 /// Result alias for timing views.

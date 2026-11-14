@@ -22,11 +22,21 @@ use anim_project::ProjectDocument;
 use anim_project::StableId;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Canonical camera-related property names (anim_scene hierarchy names +
-/// the camera flag itself). Rows on camera nodes with these names carry
-/// `ChannelRole::Camera` (spec §43: WP15 camera data feeds arcs/screens).
-pub const CAMERA_PROPERTY_NAMES: [&str; 5] =
-    ["camera", "translation_x", "translation_y", "rotation", "camera_zoom"];
+/// Canonical camera-related property names. Single source of truth: the
+/// anim_scene hierarchy constants (spec §13) — the old local duplicate
+/// drifted and omitted scale_x/scale_y/z. `opacity`/`visible` are
+/// deliberately EXCLUDED: they are render channels every node carries,
+/// not camera-ness properties.
+pub const CAMERA_PROPERTY_NAMES: [&str; 8] = [
+    anim_scene::hierarchy::PROPERTY_CAMERA,
+    anim_scene::hierarchy::PROPERTY_CAMERA_ZOOM,
+    anim_scene::hierarchy::PROPERTY_TRANSLATION_X,
+    anim_scene::hierarchy::PROPERTY_TRANSLATION_Y,
+    anim_scene::hierarchy::PROPERTY_ROTATION,
+    anim_scene::hierarchy::PROPERTY_SCALE_X,
+    anim_scene::hierarchy::PROPERTY_SCALE_Y,
+    anim_scene::hierarchy::PROPERTY_Z,
+];
 
 /// Upper bound (inclusive frame count) for any windowed timing view.
 /// 250 000 frames ≈ 2.9 h at 24 fps — beyond any real shot; the bound

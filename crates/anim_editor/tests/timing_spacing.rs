@@ -842,6 +842,42 @@ fn group_ids_used_by_exposure_tools_match_the_scene_nodes() {
 }
 
 #[test]
+fn ghost_capture_of_a_missing_scene_errors_instead_of_capturing_nothing() {
+    // Sibling view paths (analysis, dope sheet, ghost_views) refuse a
+    // missing scene with MissingScene; capture_ghost returned Ok with an
+    // EMPTY capture — a silently fabricated "pose" of zero samples that a
+    // SetGhost command would happily persist.
+    use anim_editor::timing::{capture_ghost, GhostCapture};
+    use anim_project::schema::timing::PoseGhostId;
+    let document = build_document();
+    let model = anim_editor::timing::derive_dope_sheet(
+        &document,
+        document.revision(),
+        &fixture_config(),
+    )
+    .unwrap();
+    let nowhere = SceneId::from_u128(0xDEAD_BEEF);
+    let capture = GhostCapture {
+        scene: nowhere,
+        at: fp(1),
+        id: PoseGhostId(7),
+        offset: rat(0, 1),
+        mirror_x: false,
+        label: "ghost".into(),
+    };
+    let err = capture_ghost(&document, &model, &capture)
+        .expect_err("a missing scene must be refused, never captured as empty");
+    assert!(
+        matches!(err, TimingError::MissingScene(_)),
+        "expected MissingScene, got {err:?}"
+    );
+    // The same scene that the model was built from still captures fine.
+    let ok = GhostCapture { scene: scene_id(), ..capture };
+    let ghost = capture_ghost(&document, &model, &ok).expect("fixture scene captures");
+    assert!(!ghost.captured.is_empty(), "fixture capture is non-empty");
+}
+
+#[test]
 fn spacing_overflow_is_reported_as_overflow_never_as_zero_or_sample_count() {
     use anim_editor::timing::{KeyOrigin, KeySlot};
     use anim_project::StableId;

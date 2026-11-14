@@ -341,3 +341,58 @@ fn selection_resolution_splits_live_from_stale() {
     let out2 = resolve_selection(&model, &[mismatch]);
     assert!(out2.live.is_empty() && out2.stale == vec![mismatch]);
 }
+
+#[test]
+fn pathological_windows_are_refused_not_hung() {
+    use anim_core::SceneId;
+    use anim_editor::timing::{measure_phases, MAX_WINDOW_FRAMES};
+    let document = build_document();
+    let scene = SceneId::from_u128(SCENE_ID_U128);
+    let huge_end = fp(1_000_000);
+    let huge = ViewConfig { start: fp(0), end: huge_end, ..fixture_config() };
+    assert!(
+        matches!(huge.validate(), Err(anim_editor::timing::TimingError::Validation(_))),
+        "ViewConfig must reject a span beyond MAX_WINDOW_FRAMES ({MAX_WINDOW_FRAMES})"
+    );
+    assert!(
+        matches!(
+            derive_dope_sheet(&document, document.revision(), &huge),
+            Err(anim_editor::timing::TimingError::Validation(_))
+        ),
+        "the dope-sheet route must refuse, never grind per-frame resolutions"
+    );
+    // The X-sheet is the same windowed view: it must enforce the bound
+    // itself and not rely on the caller having validated the config.
+    let ok = fixture_config();
+    let model = derive_dope_sheet(&document, document.revision(), &ok).unwrap();
+    assert!(
+        matches!(
+            XSheetView::from_model(&model, &huge),
+            Err(anim_editor::timing::TimingError::Validation(_))
+        ),
+        "XSheetView::from_model must validate the config window (honest contract)"
+    );
+    // Phase measurement resolves per frame too: the same window bound
+    // applies to its direct start/end arguments.
+    assert!(
+        matches!(
+            measure_phases(&document, scene, fp(0), huge_end),
+            Err(anim_editor::timing::TimingError::Validation(_))
+        ),
+        "measure_phases must refuse a pathological window"
+    );
+    // A legal window at exactly the bound still derives (no off-by-one).
+    let legal =
+        ViewConfig { start: fp(0), end: fp(MAX_WINDOW_FRAMES - 1), ..fixture_config() };
+    assert!(
+        legal.validate().is_ok(),
+        "a window of exactly MAX_WINDOW_FRAMES frames is legal"
+    );
+    assert!(
+        matches!(
+            ViewConfig { end: fp(MAX_WINDOW_FRAMES), ..legal }.validate(),
+            Err(anim_editor::timing::TimingError::Validation(_))
+        ),
+        "one frame beyond the bound is refused"
+    );
+}

@@ -28,6 +28,38 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const CAMERA_PROPERTY_NAMES: [&str; 5] =
     ["camera", "translation_x", "translation_y", "rotation", "camera_zoom"];
 
+/// Upper bound (inclusive frame count) for any windowed timing view.
+/// 250 000 frames ≈ 2.9 h at 24 fps — beyond any real shot; the bound
+/// exists so a pathological `0..1_000_000`-style window cannot hang the
+/// per-frame resolution loops that make the dope sheet O(W·I²).
+pub const MAX_WINDOW_FRAMES: i64 = 250_000;
+
+/// The single bounded-window gate shared by every timing view loop
+/// (dope sheet, X-sheet, spacing/derivative sampling, arc analysis,
+/// phase measurement, exposure conversion). Rejects inverted and
+/// pathological spans before any frame is resolved.
+pub(crate) fn validate_window(
+    start: FramePos,
+    end: FramePos,
+    what: &str,
+) -> TimingResult<()> {
+    if end < start {
+        return Err(TimingError::Validation(format!(
+            "{what}: end {} before start {}",
+            end.frame(),
+            start.frame()
+        )));
+    }
+    let frames = end.frame() - start.frame() + 1;
+    if frames > MAX_WINDOW_FRAMES {
+        return Err(TimingError::Validation(format!(
+            "{what}: window of {frames} frames exceeds the {MAX_WINDOW_FRAMES}-frame bound \
+             (per-frame views are linear/quadratic in window size; narrow the range)"
+        )));
+    }
+    Ok(())
+}
+
 /// Per-output-frame X-sheet display filter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum XSheetFilter {
@@ -76,14 +108,11 @@ impl ViewConfig {
     }
 
     pub fn validate(&self) -> TimingResult<()> {
-        if self.end < self.start {
-            return Err(TimingError::Validation(format!(
-                "view config: end {} before start {}",
-                self.end.frame(),
-                self.start.frame()
-            )));
-        }
-        Ok(())
+        validate_window(
+            self.start,
+            self.end,
+            &format!("view config (scene {})", self.scene),
+        )
     }
 
     /// Domain-separated canonical digest of the configuration.

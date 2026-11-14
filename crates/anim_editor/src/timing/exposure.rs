@@ -13,6 +13,7 @@
 //! Nothing in this module mutates the document: proposals are data, and
 //! the commands in `anim_commands::commands::timing` apply them.
 
+use super::dope_sheet::validate_window;
 use super::error::{TimingError, TimingResult};
 use super::model::{KeyFlags, KeyRow, KeySlot};
 use anim_core::{FramePos, Rational, SceneId};
@@ -205,13 +206,7 @@ pub fn to_cadence(
     end: FramePos,
     to: Cadence,
 ) -> TimingResult<ConversionReport> {
-    if end < base {
-        return Err(TimingError::Validation(format!(
-            "to_cadence: end {} before base {}",
-            end.frame(),
-            base.frame()
-        )));
-    }
+    validate_window(base, end, "to_cadence")?;
     let from = Cadence::Ones;
     // Frames where the row's exposed source changes.
     let mut changes: Vec<FramePos> = Vec::new();
@@ -285,6 +280,7 @@ pub fn back_to_ones(
     map: &ExposureMapData,
     end: FramePos,
 ) -> TimingResult<ConversionReport> {
+    validate_window(map.base, end, "back_to_ones")?;
     let from = Cadence::from_u8(map.displayed_per_output)?;
     let to = Cadence::Ones;
     let mut source_ticks: Vec<FramePos> = Vec::new();

@@ -12,6 +12,7 @@
 use super::arcs::{
     measure_arc_of, ArcReport, ArcThresholds, PlaneTransform, ProjectSample,
 };
+use super::dope_sheet::validate_window;
 use super::error::{TimingError, TimingResult};
 use super::review::{
     infer_phases, measure_phases, review_action, LegMeasure, ReviewRules, TimingReport,
@@ -365,6 +366,7 @@ fn staged_path(
     start: FramePos,
     end: FramePos,
 ) -> TimingResult<(Vec<ProjectSample>, Vec<super::arcs::ArcIssue>)> {
+    validate_window(start, end, "staged_path")?;
     let rate = anim_core::FrameRate::new(document.frame_rate.num, document.frame_rate.den)
         .map_err(|e| TimingError::Validation(format!("frame rate: {e}")))?;
     // The subject node must exist; an empty track would otherwise be

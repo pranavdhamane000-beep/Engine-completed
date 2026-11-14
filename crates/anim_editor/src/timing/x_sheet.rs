@@ -5,7 +5,7 @@
 //! that display is a hold of an earlier key. Views cannot disagree
 //! because there is no second data source.
 
-use super::dope_sheet::{ViewConfig, XSheetFilter};
+use super::dope_sheet::{validate_window, ViewConfig, XSheetFilter};
 use super::error::TimingResult;
 use super::model::{DopeSheetModel, KeyOrigin, KeyRowId};
 use anim_core::{FramePos, Rational};
@@ -45,6 +45,10 @@ impl XSheetView {
     /// Derive the X-sheet from an existing model (never re-reads the
     /// document — the model is the single source).
     pub fn from_model(model: &DopeSheetModel, config: &ViewConfig) -> TimingResult<Self> {
+        // Honest contract (WP21 repair): this is a windowed view, so it
+        // enforces the shared window bound itself — never silently trust
+        // that the caller validated the config.
+        validate_window(config.start, config.end, "X-sheet view")?;
         let mut frames = Vec::new();
         let mut frame = config.start;
         loop {

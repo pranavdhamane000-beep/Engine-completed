@@ -49,7 +49,9 @@ pub use derivatives::{
     differentiate, first_difference, max_abs, measure_derivatives, sample_row,
     second_difference, DerivativeKind, DerivativeSeries, GridSample, SampleDiagnostic,
 };
-pub use dope_sheet::{derive_dope_sheet, ViewConfig, XSheetFilter, CAMERA_PROPERTY_NAMES};
+pub use dope_sheet::{
+    derive_dope_sheet, ViewConfig, XSheetFilter, CAMERA_PROPERTY_NAMES, MAX_WINDOW_FRAMES,
+};
 pub use error::{TimingError, TimingResult};
 pub use exposure::{
     back_to_ones, detect_holds, detect_redundant_holds, displayed_source, to_cadence,

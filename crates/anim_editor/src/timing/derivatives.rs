@@ -17,6 +17,7 @@
 //! PRESERVED: a missing sample never poisons normalization and is never
 //! bridged by extrapolation (§43 error handling).
 
+use super::dope_sheet::validate_window;
 use super::error::{TimingError, TimingResult};
 use super::model::{ChannelOwner, KeyRow};
 use anim_core::{FramePos, FrameRate, Rational, SceneId};
@@ -129,13 +130,7 @@ pub fn sample_row(
     start: FramePos,
     end: FramePos,
 ) -> TimingResult<DerivativeSeries> {
-    if end < start {
-        return Err(TimingError::Validation(format!(
-            "sample_row: end {} before start {}",
-            end.frame(),
-            start.frame()
-        )));
-    }
+    validate_window(start, end, "sample_row")?;
     let rate = FrameRate::new(document.frame_rate.num, document.frame_rate.den)
         .map_err(|e| TimingError::Validation(format!("frame rate: {e}")))?;
     let mut samples = Vec::new();

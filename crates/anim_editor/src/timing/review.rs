@@ -11,6 +11,7 @@
 //! aesthetic judgement is made here.
 
 use super::arcs::ArcReport;
+use super::dope_sheet::validate_window;
 use super::error::{TimingError, TimingResult};
 use super::silhouette::SilhouetteReport;
 use anim_core::{FramePos, FrameRate, MechanicInstanceId, Rational, SceneId};
@@ -323,6 +324,7 @@ pub fn measure_phases(
     start: FramePos,
     end: FramePos,
 ) -> TimingResult<Vec<LegMeasure>> {
+    validate_window(start, end, "measure_phases")?;
     let scene_data = document
         .scenes
         .get(&scene)

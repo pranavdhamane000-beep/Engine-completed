@@ -6,11 +6,22 @@
 use crate::error::CharError;
 use crate::BoneId;
 use crate::Skeleton;
-use glam::DMat3;
 use glam::DVec2;
-use glam::DVec3;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+/// Engine 3×3 affine matrix: plain `[[f64; 3]; 3]` with ROW-major
+/// indexing (`m[row][col]`) and STANDARD arithmetic, written out in this
+/// crate rather than routed through glam's `Mat3` (ADR-0022): under the
+/// locked glam 0.30.10, `from_cols` names do not match the internal
+/// layout the way this engine's original code assumed, which is how the
+/// pre-fix builders ended up writing a TRANSPOSED linear part — column 0
+/// got the y-components (`s·sx` where `−s·sy` belongs), and every
+/// extractor written against a column interpretation then returned
+/// π/2 − θ. The convention here: row 0 = x outputs, row 1 = y outputs,
+/// row 2 = translation. `mat_mul(p, q)` = p∘q (apply q, then p),
+/// `m[0][1]·v_y`-style action via `mat_apply`.
+pub type Matrix3 = [[f64; 3]; 3];
 
 /// Local bone transform relative to its parent (spec §27 Data structures).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -57,20 +68,50 @@ impl LocalTransform {
         Ok(())
     }
 
-    pub fn to_matrix(&self) -> DMat3 {
-        let c = self.rotation.cos();
-        let s = self.rotation.sin();
-        let sx = self.scale.x;
-        let sy = self.scale.y;
-        let tx = self.translation.x;
-        let ty = self.translation.y;
-
-        DMat3::from_cols(
-            DVec3::new(c * sx, s * sy, 0.0),
-            DVec3::new(-s * sx, c * sy, 0.0),
-            DVec3::new(tx, ty, 1.0),
-        )
+    pub fn to_matrix(&self) -> Matrix3 {
+        trs_matrix(self.translation, self.rotation, self.scale)
     }
+}
+
+/// Build the T·R·S matrix (row-major, `m[row][col]`): the linear part is
+/// R·S = [[c·sx, −s·sy], [s·sx, c·sy]], translation in row 2.
+pub fn trs_matrix(translation: DVec2, rotation: f64, scale: DVec2) -> Matrix3 {
+    let (c, s) = (rotation.cos(), rotation.sin());
+    let (sx, sy) = (scale.x, scale.y);
+    [[c * sx, -s * sy, translation.x], [s * sx, c * sy, translation.y], [0.0, 0.0, 1.0]]
+}
+
+/// Standard row-major product: `mat_mul(p, q)` is the transform "apply q
+/// first, then p" — parent ∘ child for world composition.
+pub fn mat_mul(a: &Matrix3, b: &Matrix3) -> Matrix3 {
+    let mut out = [[0.0f64; 3]; 3];
+    for i in 0..3 {
+        for j in 0..3 {
+            out[i][j] = a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j];
+        }
+    }
+    out
+}
+
+/// Affine action on a point (homogeneous z = 1).
+pub fn mat_apply(m: &Matrix3, p: DVec2) -> DVec2 {
+    DVec2::new(
+        m[0][0] * p.x + m[0][1] * p.y + m[0][2],
+        m[1][0] * p.x + m[1][1] * p.y + m[1][2],
+    )
+}
+
+/// Decompose a T·R·S matrix back into (rotation, sx, sy, tx, ty),
+/// recovering the ANGLE from row 0/column 0 (c·sx, s·sx). Negative
+/// determinant reports sx ≥ 0 with sy negated (mirror convention);
+/// composition of positive scales is then exact.
+pub fn decompose_trs(m: &Matrix3) -> (f64, f64, f64, f64, f64) {
+    let sx = (m[0][0] * m[0][0] + m[1][0] * m[1][0]).sqrt();
+    let sy_raw = (m[0][1] * m[0][1] + m[1][1] * m[1][1]).sqrt();
+    let det = m[0][0] * m[1][1] - m[0][1] * m[1][0];
+    let sy = if det < 0.0 { -sy_raw } else { sy_raw };
+    let rotation = m[1][0].atan2(m[0][0]);
+    (rotation, sx, sy, m[0][2], m[1][2])
 }
 
 /// World-space transform (absolute, not relative to parent).
@@ -200,42 +241,23 @@ pub fn fk_eval_world(skeleton: &Skeleton, pose: &Pose) -> crate::CharResult<Worl
 }
 
 fn combine_local_with_rest(local: LocalTransform, rest: LocalTransform) -> WorldTransform {
-    let m_local = local.to_matrix();
-    let m_rest = rest.to_matrix();
-    let m = m_rest * m_local;
-    matrix_to_world_transform(m)
+    let m = mat_mul(&rest.to_matrix(), &local.to_matrix());
+    matrix_to_world_transform(&m)
 }
 
 fn multiply_world(parent: &WorldTransform, child: WorldTransform) -> WorldTransform {
-    let m_parent = world_to_matrix(parent);
-    let m_child = world_to_matrix(&child);
-    let m = m_parent * m_child;
-    matrix_to_world_transform(m)
+    let m = mat_mul(&world_to_matrix(parent), &world_to_matrix(&child));
+    matrix_to_world_transform(&m)
 }
 
-pub fn world_to_matrix(w: &WorldTransform) -> DMat3 {
-    let c = w.rotation.cos();
-    let s = w.rotation.sin();
-    let sx = w.scale.x;
-    let sy = w.scale.y;
-    let tx = w.translation.x;
-    let ty = w.translation.y;
-
-    DMat3::from_cols(
-        DVec3::new(c * sx, s * sy, 0.0),
-        DVec3::new(-s * sx, c * sy, 0.0),
-        DVec3::new(tx, ty, 1.0),
-    )
+pub fn world_to_matrix(w: &WorldTransform) -> Matrix3 {
+    trs_matrix(w.translation, w.rotation, w.scale)
 }
 
-fn matrix_to_world_transform(m: DMat3) -> WorldTransform {
-    let scale_x = m.x_axis.length();
-    let scale_y = m.y_axis.length();
-    let rotation = m.y_axis.y.atan2(m.x_axis.y);
-    let translation = DVec2::new(m.z_axis.x, m.z_axis.y);
-
+fn matrix_to_world_transform(m: &Matrix3) -> WorldTransform {
+    let (rotation, scale_x, scale_y, tx, ty) = decompose_trs(m);
     WorldTransform {
-        translation,
+        translation: DVec2::new(tx, ty),
         rotation,
         scale: DVec2::new(scale_x, scale_y),
         depth: 0.0,
@@ -289,5 +311,130 @@ mod tests {
         let mut bad = LocalTransform::identity();
         bad.rotation = f64::NAN;
         assert!(bad.validate().is_err());
+    }
+
+    // ---- T2.10 goldens (ADR-0022): hand-computed matrix semantics ----
+
+    /// Right-handed planar convention (module header): X right, Y up,
+    /// CCW-positive. TRS = T · R · S, so column 0 is (R·S) applied to the
+    /// x basis vector: BOTH entries scale by sx; column 1 scales by sy.
+    #[test]
+    fn to_matrix_matches_hand_computed_trs() {
+        let t = LocalTransform::new(3.0, 4.0, 5.0, 2.0, 7.0, 0.0);
+        let (c, s) = (5.0_f64.cos(), 5.0_f64.sin());
+        let m = t.to_matrix();
+        let expected = [[c * 2.0, -s * 7.0, 3.0], [s * 2.0, c * 7.0, 4.0], [0.0, 0.0, 1.0]];
+        let got = m;
+        for (rg, eg) in got.iter().zip(expected.iter()) {
+            for (r, e) in rg.iter().zip(eg.iter()) {
+                assert!((r - e).abs() < 1e-12, "matrix entry {r} != {e}");
+            }
+        }
+    }
+
+    /// Extraction must recover the ANGLE, not π/2 − θ, and sx must come
+    /// from column 0's length, not a mixed column.
+    #[test]
+    fn world_matrix_round_trip_recovers_rotation_and_scale() {
+        let w = WorldTransform {
+            translation: DVec2::new(1.5, -2.5),
+            rotation: 0.7,
+            scale: DVec2::new(2.0, 3.0),
+            depth: 0.0,
+        };
+        let back = matrix_to_world_transform(&world_to_matrix(&w));
+        assert!(
+            (back.rotation - 0.7).abs() < 1e-12,
+            "rotation round-trip: got {}, want 0.7",
+            back.rotation
+        );
+        assert!((back.scale.x - 2.0).abs() < 1e-12, "sx: got {}", back.scale.x);
+        assert!((back.scale.y - 3.0).abs() < 1e-12, "sy: got {}", back.scale.y);
+        assert!((back.translation.x - 1.5).abs() < 1e-12);
+        assert!((back.translation.y + 2.5).abs() < 1e-12);
+    }
+
+    /// Two stacked quarter-turn TRS transforms compose to rotation π.
+    /// IMPORTANT convention fact (verified against the corrected math):
+    /// the layout is T·R·S — R·S = [[c·sx, −s·sy], [s·sx, c·sy]] — so
+    /// composing non-uniform scales CROSSES: sx_composed = sx·sy and
+    /// sy_composed = sy·sx (2·3 = 6 both ways here). Expecting sx·sx
+    /// would be the S·R convention, which this engine does NOT use
+    /// (anim_scene::hierarchy builds the same R·S shape).
+    #[test]
+    fn rotated_parent_composition_is_hand_checkable() {
+        let quarter = std::f64::consts::FRAC_PI_2;
+        let parent = WorldTransform {
+            translation: DVec2::ZERO,
+            rotation: quarter,
+            scale: DVec2::new(2.0, 3.0),
+            depth: 0.0,
+        };
+        let child = WorldTransform {
+            translation: DVec2::ZERO,
+            rotation: quarter,
+            scale: DVec2::new(2.0, 3.0),
+            depth: 0.0,
+        };
+        let composed = multiply_world(&parent, child);
+        let want = std::f64::consts::PI;
+        let diff = (composed.rotation - want).abs().min(want - composed.rotation.abs());
+        assert!(diff < 1e-9, "π/2 + π/2 must compose to π, got {}", composed.rotation);
+        assert!(
+            (composed.scale.x - 6.0).abs() < 1e-9 && (composed.scale.y - 6.0).abs() < 1e-9,
+            "T·R·S composition crosses non-uniform scales: sx·sy = 6 both axes, got ({},{})",
+            composed.scale.x,
+            composed.scale.y
+        );
+        // Uniform scales compose axis-wise, the intuitive case.
+        let uni = WorldTransform {
+            translation: DVec2::ZERO,
+            rotation: 0.0,
+            scale: DVec2::new(2.0, 2.0),
+            depth: 0.0,
+        };
+        let uni2 = multiply_world(&uni, uni);
+        assert!(
+            (uni2.scale.x - 4.0).abs() < 1e-9 && (uni2.scale.y - 4.0).abs() < 1e-9,
+            "uniform 2·2 must give 4·4, got ({},{})",
+            uni2.scale.x,
+            uni2.scale.y
+        );
+    }
+
+    /// The engine's matrix math is plain row-major [[f64;3];3] (the same
+    /// representation anim_scene::hierarchy and anim_sim use), NOT glam
+    /// Mat3: in this glam build `from_cols` stores its arguments as ROWS
+    /// while `Mat3 * Vec3` reads COLUMNS — the two disagree, so composition
+    /// through Mat3 silently applies transforms in the wrong order. This
+    /// test pins the convention: a translated parent must carry its
+    /// child's translation.
+    #[test]
+    fn composition_applies_parent_after_child() {
+        let parent = WorldTransform {
+            translation: DVec2::new(5.0, 0.0),
+            rotation: 0.0,
+            scale: DVec2::ONE,
+            depth: 0.0,
+        };
+        let child = WorldTransform {
+            translation: DVec2::ZERO,
+            rotation: std::f64::consts::FRAC_PI_2,
+            scale: DVec2::ONE,
+            depth: 0.0,
+        };
+        let composed = multiply_world(&parent, child);
+        assert!(
+            (composed.translation.x - 5.0).abs() < 1e-12
+                && composed.translation.y.abs() < 1e-12,
+            "translate(5,0) then rotate must keep the offset at (5,0), got ({},{})",
+            composed.translation.x,
+            composed.translation.y
+        );
+        assert!(
+            (composed.rotation - std::f64::consts::FRAC_PI_2).abs() < 1e-12,
+            "rotation must pass through, got {}",
+            composed.rotation
+        );
     }
 }

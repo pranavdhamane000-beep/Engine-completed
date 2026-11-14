@@ -76,15 +76,14 @@ pub fn resolve_socket(
 
     let m_bone = crate::pose::world_to_matrix(bone_world);
     let m_local = socket_local.to_matrix();
-    let m = m_bone * m_local;
-
-    let translation = DVec2::new(m.z_axis.x, m.z_axis.y);
-    let rotation = m.y_axis.y.atan2(m.x_axis.y);
-    let scale_x = m.x_axis.length();
-    let scale_y = m.y_axis.length();
+    // ADR-0022: plain-array composition (glam Mat3 * Mat3 returns the
+    // transposed product in the linked glam 0.30.10 — parent∘child was
+    // silently reversed).
+    let m = crate::pose::mat_mul(&m_bone, &m_local);
+    let (rotation, scale_x, scale_y, tx, ty) = crate::pose::decompose_trs(&m);
 
     Ok(WorldTransform {
-        translation,
+        translation: DVec2::new(tx, ty),
         rotation,
         scale: DVec2::new(scale_x, scale_y),
         depth: bone_world.depth + socket_local.depth,

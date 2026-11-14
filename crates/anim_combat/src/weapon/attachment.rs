@@ -5,7 +5,10 @@
 
 use crate::error::CombatResult;
 use crate::types::{AttachState, GripId, WeaponTrack};
-use anim_character::{pose::world_to_matrix, Socket, SocketId, WorldPose};
+use anim_character::{
+    pose::{decompose_trs, mat_mul, world_to_matrix},
+    Socket, SocketId, WorldPose,
+};
 
 /// Resolve weapon world transform from hand socket and grip offset.
 ///
@@ -22,15 +25,14 @@ pub fn resolve_attachment(
     let m_bone = world_to_matrix(bone_world);
     let m_local = socket.local.to_matrix();
     let m_grip = grip.offset.to_matrix();
-    let m = m_bone * m_local * m_grip;
-
-    let translation = glam::DVec2::new(m.z_axis.x, m.z_axis.y);
-    let rotation = m.y_axis.y.atan2(m.x_axis.y);
-    let scale_x = m.x_axis.length();
-    let scale_y = m.y_axis.length();
+    // ADR-0022: bone ∘ socket ∘ grip in plain-array column-vector math
+    // (glam Mat3*Mat3 returns the transposed product — composition was
+    // silently reversed).
+    let m = mat_mul(&mat_mul(&m_bone, &m_local), &m_grip);
+    let (rotation, scale_x, scale_y, tx, ty) = decompose_trs(&m);
 
     Ok(anim_character::WorldTransform {
-        translation,
+        translation: glam::DVec2::new(tx, ty),
         rotation,
         scale: glam::DVec2::new(scale_x, scale_y),
         depth: bone_world.depth + socket.local.depth + grip.offset.depth,

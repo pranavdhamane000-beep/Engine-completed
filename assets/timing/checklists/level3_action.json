@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "name": "level3_action",
+  "purpose": "Default WP21 (spec §43) review checklist for a readable Level 3 action: anticipation -> contact -> follow-through -> recovery. Durations are measured on the project frame grid; the numbers below are the rule windows, expressed in frames at 24 fps. These are measurement thresholds, NOT quality judgements: passing every row means the phases are present and within the declared durations, nothing more.",
+  "rules": {
+    "accept_inferred": false,
+    "windows": [
+      { "leg": "Anticipation", "min_frames": 2, "max_frames": 12 },
+      { "leg": "Windup", "min_frames": 1, "max_frames": 10 },
+      { "leg": "Strike", "min_frames": 1, "max_frames": 8 },
+      { "leg": "Contact", "min_frames": 1, "max_frames": 6 },
+      { "leg": "FollowThrough", "min_frames": 2, "max_frames": 16 },
+      { "leg": "Settle", "min_frames": 1, "max_frames": 12 },
+      { "leg": "Recovery", "min_frames": 2, "max_frames": 24 }
+    ],
+    "required": ["Anticipation", "Contact", "FollowThrough", "Recovery"]
+  },
+  "checks": [
+    {
+      "id": "phases_present",
+      "text": "Every required phase has measured data.",
+      "source": "review_action rows",
+      "blocking": true
+    },
+    {
+      "id": "phase_source",
+      "text": "Each reported phase names its source: authored, generated (WP20 bake) or inferred. Inferred data satisfies no required phase unless the reviewer opts in explicitly.",
+      "source": "LegMeasure.source",
+      "blocking": true
+    },
+    {
+      "id": "spacing_readable",
+      "text": "The contact frame is followed by at least one wider-spaced frame (slow-out) so the impact reads.",
+      "source": "spacing::measure_row_spacing",
+      "blocking": false
+    },
+    {
+      "id": "arc_continuity",
+      "text": "The struck limb's staged path has no sharp-turn issue at the contact frame.",
+      "source": "arcs::measure_arc",
+      "blocking": false
+    },
+    {
+      "id": "silhouette_separation",
+      "text": "At contact, the attacker's topmost part keeps visible separation from what is behind it.",
+      "source": "silhouette::measure_silhouette (foreground_background_contrast)",
+      "blocking": false
+    },
+    {
+      "id": "hold_review",
+      "text": "No pose holds longer than the Recovery window maximum.",
+      "source": "exposure::detect_holds",
+      "blocking": false
+    },
+    {
+      "id": "overlays_off_in_export",
+      "text": "Annotations, ghosts, onion layers and review rows are editor-only: toggling them must not change the exported media hash.",
+      "source": "anim_export::timing_isolation",
+      "blocking": true
+    }
+  ]
+}

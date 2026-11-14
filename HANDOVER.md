@@ -2,7 +2,7 @@
 
 **Project root**: `Fight animation/animation_engine/`
 **Branch**: main (all work committed; `Cargo.lock` frozen at 1.99.1)
-**Last verified**: 2026-11-14 — **full workspace gate GREEN** (fmt=0 / clippy=0 errors / test=0, 1098 tests; wp00_gpu pre-gate = DiscreteGpu; G5 goldens 8/8 + smoke 2/2 live)
+**Last verified**: 2026-11-15 — **full workspace gate GREEN** (fmt=0 / clippy=0 errors / test=0, 1109 tests; wp00_gpu pre-gate = DiscreteGpu; G5 goldens 8/8 + smoke 2/2 live). WP21-R Tier 1 repair pass COMPLETE (ADR-0021); Tier 2 (engine semantics) awaits user approval. Build cache now at `D:\spare\anim_engine_target` (C: filled; nothing purged).
 
 ---
 
@@ -18,7 +18,7 @@ git clone <repo>
 cd "Fight animation/animation_engine"
 
 # Build cache outside OneDrive (already in .cargo/config.toml)
-$env:CARGO_TARGET_DIR = 'C:\Users\<you>\AppData\Local\anim_engine_target'
+$env:CARGO_TARGET_DIR = 'D:\spare\anim_engine_target'   # migrated 2026-11-15 (C: filled; mirror of the old C: cache, nothing purged)
 
 # Full gate (takes 3–5 min)
 cmd /c '"%USERPROFILE%\.cargo\bin\cargo.exe" fmt --all --check'
@@ -48,11 +48,26 @@ cmd /c '"%USERPROFILE%\.cargo\bin\cargo.exe" run --bin wp00_gpu'
 | **§42** | **WP20** | ✅ **Character Action Mechanics Library** (20 mechanics, bake pipeline, commands, sim stage) | `anim_actions` |
 | **§43** | **WP21** | ✅ **Timing, Spacing & Dope-Sheet Tools** (dope sheet, X-sheet, spacing, curves, exposure, onion, ghosts, markers, arcs, silhouette, review, clipboard, export isolation) | `anim_editor/src/timing/`, `anim_project::schema::{timing,annotations}`, `anim_commands::commands::timing`, `anim_export::timing_isolation` |
 
-**Total**: 19 crates, 1098 tests, 0 failures.
+**Total**: 19 crates, 1109 tests, 0 failures.
 
 ---
 
 ## Remaining Work (in order)
+
+### WP21-R — Correctness repair pass, Tier 1 — ✅ COMPLETE (2026-11-15)
+Eleven confirmed WP21 defects repaired, each with failing-test-first evidence
+against baseline `e79b402` and a post-green negative control (fix disabled →
+test must go red again). Commits: 37099c6 (MoveKeys carry-pairing), 3bb0f1a
+(PlaceKey undo byte-exactness), a49477e (bounded view windows,
+`MAX_WINDOW_FRAMES = 250_000`, X-sheet self-validation), cddf9cc (exposure
+key/group parity), 88e4d23 (onion depth capped at persistence), 91e8765
+(clipboard intake canonicalization), 515e2f6 (report digest length framing +
+`Diagnostic.at`), de7ef95 (spacing overflow honesty), 223c28f (ghost
+MissingScene, camera-name single sourcing, dead error variants removed,
+stale comments). Details + named debt (`to_cadence from=Ones`) in
+**ADR-0021**. **Tier 2 (engine semantics: sim tick formula, pose
+rotation/matrix, `todo!()` exports, [R] verification list) AWAITS USER
+APPROVAL; Tier 3 closes the blind spots.**
 
 ### WP21 — spec §43: Dope Sheet / X-Sheet Tools — ✅ COMPLETE (2026-11-14)
 Delivered: 19 modules + mod.rs in `crates/anim_editor/src/timing/` (`model`, `cache`,
@@ -164,6 +179,8 @@ cargo test -p anim_sim --test cross_process
 | `Cargo.lock` must stay frozen | `cargo update` only with user approval |
 | Derived `Default` on a versioned schema section sets `version: 0` → migration test fails | Hand-write `Default` calling `new()` (WP19 + WP21 recurrence) |
 | A `Vec<T>` "canonically ordered" by derived `Ord` may be id-ordered, not time-ordered | Make field declaration order the canonical order (`KeySlot` is time-major), or sort explicitly by the real key |
+| Multi-item moves that rewrite times must NEVER re-find items by (rewritten) time | Pair carried payloads to requests BY INDEX (ADR-0021 R1); a contiguous chain (1→2, 2→3) silently aliases with `find(|k| k.time == from)` |
+| `Rational::new` reduces by GCD — adjacent huge-time fixtures collapse (i64::MAX/1 and MAX+1/1 both become 1/1) | Construct overflow fixtures with a prime denominator and a ≥2^120 numerator difference, then VERIFY the red before trusting the green (ADR-0021 R8) |
 | A digest over an identity+order subset silently passes when nothing differs | Add a negative control that a REAL change must be caught, and a fixture self-check that the inputs vary — `timing_isolation.rs` tests do both |
 | STATUS.md rows are single very long lines with mixed LF/CRLF | Anchor edits on a unique substring; verify with `grep -oE "^\| WP.. — .* ✅ PASS \| date \|"` that no row header was consumed |
 | Disk fills during large gate runs (100% C:, `rustc-LLVM ERROR: IO failure`) | Delete rebuildable `debug/incremental` with user approval (D-12); do NOT purge `debug/deps` without asking |
@@ -176,6 +193,7 @@ cargo test -p anim_sim --test cross_process
 |---|---|
 | **Source of truth** | `STATUS.md` (gate log, session journal, next actions) |
 | **WP20 decisions** | `docs/adr/0019_wp20_character_action_mechanics_library.md` |
+| **WP21-R repair decisions** | `docs/adr/0021_wp21_correctness_repair_pass.md` |
 | **WP14 decisions** | `docs/adr/0018_wp14_secondary_motion_cinematic_vfx.md` |
 | **WP19 face integration** | `docs/adr/0017_wp19_face_integration_layer.md` |
 | **Spec extract** | `docs/spec/des_v3.2_extract.txt` |

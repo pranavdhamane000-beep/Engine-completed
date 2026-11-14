@@ -140,7 +140,7 @@ pub fn process_emitters(
         // ---- exact emission accumulator: emission += spawn_rate · dt ----
         let add = rate_times_dt(settings.spawn_rate, &state.clock)?;
         let entry = state.emission.entry(*emitter_id).or_insert(Rational::zero());
-        let current = entry.clone();
+        let current = *entry;
         *entry =
             current.checked_add(add).map_err(|e| SimError::InvalidRate(e.to_string()))?;
 
@@ -149,8 +149,7 @@ pub fn process_emitters(
             .floor_to_i64()
             .map_err(|e| SimError::InvalidRate(format!("emission floor: {e}")))?
             .max(0) as u32;
-        let remainder = entry
-            .clone()
+        let remainder = (*entry)
             .checked_sub(
                 Rational::new(int_part as i128, 1)
                     .map_err(|e| SimError::InvalidRate(e.to_string()))?,
@@ -179,7 +178,7 @@ pub fn process_emitters(
         // only the un-adopted fractional remainder into later ticks.
         let adopted = Rational::new(spawn_count as i128, 1)
             .map_err(|e| SimError::InvalidRate(e.to_string()))?;
-        let current = entry.clone();
+        let current = *entry;
         *entry = current
             .checked_sub(adopted)
             .map_err(|e| SimError::InvalidRate(e.to_string()))?;

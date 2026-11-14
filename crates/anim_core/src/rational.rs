@@ -8,7 +8,7 @@ use num_integer::Integer;
 use num_traits::{Signed, ToPrimitive, Zero};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rational {
     num: i128,
     den: i128,
@@ -65,6 +65,12 @@ impl std::fmt::Display for Rational {
     }
 }
 
+impl Default for Rational {
+    fn default() -> Self {
+        Self { num: 0, den: 1 }
+    }
+}
+
 impl Rational {
     pub fn is_zero(&self) -> bool {
         self.num == 0
@@ -74,6 +80,11 @@ impl Rational {
     /// Fallible construction round trip.
     pub fn zero() -> Self {
         Self { num: 0, den: 1 }
+    }
+
+    /// Convert to f64 (lossy, for display/approximation only).
+    pub fn to_f64(&self) -> f64 {
+        self.num as f64 / self.den as f64
     }
 
     /// Exact addition;BigInt intermediate, checked i128 result.

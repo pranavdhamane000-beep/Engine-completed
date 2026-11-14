@@ -98,7 +98,7 @@ pub struct SceneSnapshot {
 pub(crate) fn cut_markers(markers: &[SceneMarker]) -> Vec<&SceneMarker> {
     let mut cuts: Vec<&SceneMarker> =
         markers.iter().filter(|m| m.kind == MarkerKind::Cut).collect();
-    cuts.sort_by(|a, b| a.at.cmp(&b.at));
+    cuts.sort_by_key(|a| a.at);
     cuts
 }
 

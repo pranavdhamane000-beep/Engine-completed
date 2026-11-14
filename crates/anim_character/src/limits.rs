@@ -4,7 +4,8 @@ use crate::error::{CharError, CharResult};
 use serde::{Deserialize, Serialize};
 
 /// Joint limit types.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum JointLimit {
     /// No limits (free joint).
     Free,

@@ -50,7 +50,7 @@ impl SceneEvaluator {
         crate::camera::validate_camera_roles(scene)?;
 
         // exact time of THIS position (never accumulated across frames)
-        let t = time_of(position.clone(), document.frame_rate)?;
+        let t = time_of(position, document.frame_rate)?;
         // the WHOLE-frame window this position lies in (event ownership);
         // borrowed sentinel keeps the bindings alive in release builds
         let (window_start, window_end) =
@@ -99,7 +99,7 @@ impl SceneEvaluator {
         }
 
         // 5. cameras (cut-resolved) and audio cues + sim inputs from events
-        let cameras = evaluate_cameras(scene, position.clone(), &t)?;
+        let cameras = evaluate_cameras(scene, position, &t)?;
 
         // 6. events OWNED by the whole frame n = [time_of(n), time_of(n+1))
         //    (spec §13.6 ownership rule; subframe positions do NOT redefine
@@ -112,13 +112,13 @@ impl SceneEvaluator {
                 let usize_idx = u32::try_from(idx).map_err(|_| {
                     SceneError::EventOrderOverflow(format!("definition {def_id}"))
                 })?;
-                let containing = document.frame_rate.frame_containing(time.clone())?;
+                let containing = document.frame_rate.frame_containing(*time)?;
                 if containing.frame() != position.frame() {
                     continue;
                 }
                 // exact-time membership asserted against the window (defense
                 // in depth for the ownership rule)
-                let time_exact = document.frame_rate.time_of(containing.clone())?;
+                let time_exact = document.frame_rate.time_of(containing)?;
                 debug_assert!(time_exact >= window_start && time_exact < window_end);
 
                 match def.kind {
@@ -227,7 +227,7 @@ fn override_bool_or(
 
 /// Rational param passthrough with overflow typing.
 fn time_exact_param(t: &Rational) -> SceneResult<Rational> {
-    Ok(t.clone())
+    Ok(*t)
 }
 
 /// Event-definition validation on the evaluation path (typed, per §13.11).

@@ -37,6 +37,14 @@ pub enum SimError {
     StreamVersionMismatch(u32),
     #[error("checkpoint cache corrupt at tick {0}: {1}")]
     CacheCorrupt(i64, String),
+    #[error("invalid secondary motion stiffness: {0}")]
+    InvalidStiffness(f64),
+    #[error("invalid secondary motion damping: {0}")]
+    InvalidDamping(f64),
+    #[error("invalid secondary motion chain: {0}")]
+    InvalidChain(String),
+    #[error("invalid draw packet: {0}")]
+    InvalidDrawPacket(String),
 }
 
 pub type SimResult<T> = Result<T, SimError>;

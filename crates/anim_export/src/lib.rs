@@ -15,6 +15,7 @@ pub mod progress;
 pub mod publish;
 pub mod readback;
 pub mod settings;
+pub mod timing_isolation;
 pub mod verify;
 
 pub use error::{ExportError, ExportResult};
@@ -28,6 +29,10 @@ pub use readback::{ReadbackRing, ReadbackSlot, RingStats, SlotState};
 pub use settings::{
     AudioMode, CodecId, CodecProfile, ContainerFormat, ExportAlphaMode, ExportSettings,
     FFmpegTools, QualityProfile, ResolvedExport,
+};
+pub use timing_isolation::{
+    has_overlays, media_inputs, strip_overlays, verify_overlay_isolation, IsolationReport,
+    MediaInputs,
 };
 pub use verify::{verify_output, verify_video_decoded};
 

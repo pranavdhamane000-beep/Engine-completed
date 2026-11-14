@@ -39,6 +39,61 @@ pub struct SceneData {
     /// `serde(default)` keeps former documents loadable.
     #[serde(default)]
     pub springs: BTreeMap<SpringEdgeId, SpringEdge>,
+    /// WP14 secondary motion chains. Ordered by ChainId; `serde(default)`
+    /// keeps former documents loadable.
+    #[serde(default)]
+    pub chains:
+        BTreeMap<anim_core::ChainId, crate::schema::secondary::SecondaryChainComponent>,
+    /// WP14 particle emitters. Ordered by EmitterId.
+    #[serde(default)]
+    pub vfx_emitters:
+        BTreeMap<crate::schema::vfx::EmitterId, crate::schema::vfx::EmitterSpec>,
+    /// WP14 stylized effect requests. Ordered by StylizedEffectId.
+    #[serde(default)]
+    pub stylized: BTreeMap<
+        crate::schema::vfx::StylizedEffectId,
+        crate::schema::vfx::StylizedEffectRequest,
+    >,
+    /// WP14 post-effect requests. Ordered by PostEffectId.
+    #[serde(default)]
+    pub post_effects:
+        BTreeMap<crate::schema::vfx::PostEffectId, crate::schema::vfx::PostEffectRequest>,
+    /// WP14 collider shapes. Ordered by ColliderId.
+    #[serde(default)]
+    pub colliders: BTreeMap<
+        crate::schema::secondary::ColliderId,
+        crate::schema::secondary::ColliderShape,
+    >,
+    /// WP14 follow drivers. Ordered by NodeId.
+    #[serde(default)]
+    pub follow_drivers: BTreeMap<NodeId, crate::schema::secondary::FollowDriverComponent>,
+    /// WP14 registered cinematic effect templates, keyed by name.
+    #[serde(default)]
+    pub cinematic_effects: BTreeMap<String, crate::schema::vfx::CinematicEffect>,
+    /// WP14 per-effect intensity curves, keyed by stylized effect id.
+    #[serde(default)]
+    pub intensity_curves:
+        BTreeMap<crate::schema::vfx::StylizedEffectId, crate::schema::vfx::IntensityCurve>,
+    /// WP20 applied mechanic instances. Ordered by MechanicInstanceId;
+    /// `serde(default)` keeps former documents loadable (additive field, no
+    /// schema-version bump).
+    #[serde(default)]
+    pub mechanic_instances:
+        BTreeMap<anim_core::MechanicInstanceId, crate::schema::actions::MechanicInstance>,
+    /// WP20 bake provenance per instance (the generated keys + digest).
+    #[serde(default)]
+    pub bake_records:
+        BTreeMap<anim_core::MechanicInstanceId, crate::schema::actions::BakeRecord>,
+    /// WP21 timing-section (markers, ghosts, exposure maps, preferences).
+    /// Editor overlay data only — never evaluated, never exported.
+    /// `serde(default)` keeps former documents loadable (additive field,
+    /// no schema-version bump).
+    #[serde(default)]
+    pub timing: crate::schema::timing::TimingData,
+    /// WP21 review annotations. Editor overlay data only — never evaluated,
+    /// never exported.
+    #[serde(default)]
+    pub annotations: crate::schema::annotations::TimingAnnotations,
 }
 
 /// What an event occurrence MEANS downstream (kept in the authoritative
@@ -123,6 +178,18 @@ impl SceneData {
             events: BTreeMap::new(),
             emitters: BTreeMap::new(),
             springs: BTreeMap::new(),
+            chains: BTreeMap::new(),
+            vfx_emitters: BTreeMap::new(),
+            stylized: BTreeMap::new(),
+            post_effects: BTreeMap::new(),
+            colliders: BTreeMap::new(),
+            follow_drivers: BTreeMap::new(),
+            cinematic_effects: BTreeMap::new(),
+            intensity_curves: BTreeMap::new(),
+            mechanic_instances: BTreeMap::new(),
+            bake_records: BTreeMap::new(),
+            timing: crate::schema::timing::TimingData::new(),
+            annotations: crate::schema::annotations::TimingAnnotations::new(),
         }
     }
 

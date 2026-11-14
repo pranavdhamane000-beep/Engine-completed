@@ -11,8 +11,11 @@
 
 pub mod error;
 pub mod ink;
+pub mod overlays;
+pub mod panels;
 pub mod preview_quality;
 pub mod session;
+pub mod timing;
 pub mod transport;
 
 pub use anim_commands::CommandError;
@@ -23,11 +26,17 @@ pub use ink::{
     PointerEventKind, RawPoint, StrokePayloadV1, StrokeSetup, StrokeState, Tool,
     MAX_STROKE_POINTS,
 };
+pub use overlays::{MechanicPreview, PreviewTick};
+pub use panels::{MechanicBrowser, MechanicBrowserEntry, MechanicInspector, ParameterRow};
 pub use preview_quality::{
     PreviewQuality, PreviewQualityController, QualityScale, EMA_ALPHA,
     OVER_BUDGET_DOWNGRADE_FRAMES, UNDER_BUDGET_FRACTION, UNDER_BUDGET_UPGRADE_FRAMES,
 };
 pub use session::EditorSession;
+pub use timing::{
+    derive_dope_sheet, DopeSheetModel, KeyHandle, KeyOrigin, KeyRow, KeySlot, TimingError,
+    TimingResult, TimingViewCache, ViewConfig, XSheetFilter, XSheetView,
+};
 pub use transport::{EditorTransport, TransportSnapshot};
 
 /// Client-supplied job id for an export request (spec 19.9 `JobId`).

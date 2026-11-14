@@ -1,11 +1,10 @@
 //! Core types for anim_character (spec §27 Data structures).
 //!
-//! Uses glam::Vec2 for 2D vectors. Types that contain Vec2 cannot derive
-//! Serialize/Deserialize unless glam has serde feature enabled.
-
+//! Uses glam::DVec2 for 2D vectors.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
+use uuid::Uuid;
 
 /// Bone identifier (newtype wrapper around anim_core::NodeId).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -37,7 +36,7 @@ impl fmt::Display for BoneId {
 
 /// Rig definition identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct RigDefinitionId(pub uuid::Uuid);
+pub struct RigDefinitionId(pub Uuid);
 
 impl RigDefinitionId {
     pub fn from_u128(v: u128) -> Self {
@@ -59,7 +58,7 @@ impl fmt::Display for RigDefinitionId {
 
 /// IK chain identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct IkChainId(pub uuid::Uuid);
+pub struct IkChainId(pub Uuid);
 
 impl IkChainId {
     pub fn from_u128(v: u128) -> Self {
@@ -81,7 +80,7 @@ impl fmt::Display for IkChainId {
 
 /// Socket identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct SocketId(pub uuid::Uuid);
+pub struct SocketId(pub Uuid);
 
 impl SocketId {
     pub fn from_u128(v: u128) -> Self {
@@ -102,7 +101,7 @@ impl fmt::Display for SocketId {
 }
 
 /// IK chain configuration (spec §27 Data structures).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IkChain {
     pub id: IkChainId,
     pub bones: Vec<BoneId>,
@@ -123,7 +122,7 @@ impl IkChain {
 }
 
 /// Solver algorithm variants.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum SolverKind {
     TwoBone { pole: crate::ik::two_bone::PoleSource },
     Fabrik { tolerance: f64 },
@@ -138,7 +137,7 @@ impl Default for SolverKind {
 }
 
 /// IK target specification.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IkTarget {
     pub chain: IkChainId,
     pub position: DVec2,
@@ -153,7 +152,7 @@ impl IkTarget {
 }
 
 /// Solver outcome.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SolveOutcome {
     pub success: bool,
     pub iterations: usize,
@@ -162,7 +161,7 @@ pub struct SolveOutcome {
 }
 
 /// IK solver diagnostics.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum IkDiagnostic {
     Unreachable { chain: IkChainId, requested: f64, max_reach: f64 },
     Singular { chain: IkChainId, detail: String },
@@ -171,7 +170,7 @@ pub enum IkDiagnostic {
 }
 
 /// Character state for simulation.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct CharacterState {
     pub skeleton: crate::skeleton::Skeleton,
     pub current_pose: crate::pose::Pose,
@@ -197,7 +196,7 @@ impl CharacterState {
 }
 
 /// Resolved character data for scene snapshot.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct ResolvedCharacter {
     pub skeleton_id: RigDefinitionId,
     pub pose: crate::pose::Pose,

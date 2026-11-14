@@ -64,8 +64,8 @@ WP12 → WP13 → WP15 → WP14 → WP18 ∥ WP19 → WP20 → WP21 → WP22    
 | 5b | WP15 (authored camera) → WP14 (secondary motion/VFX) | **M3+M4** — Test E (G12–G13) |
 | 5c | WP16 (action-aware auto-camera) → WP17 (advanced camera) | **M5+M6** — planner + no-drift/collision/trauma proofs (G14–G15) |
 | 5d | WP18 (hands/grips) ∥ WP19 (face/acting) | G16–G17 |
-| 5e | WP20 (action library) → WP21 (dope sheet/X-sheet tools) | G18–G19 |
-| 5f | WP22 (Level 3 hardware envelope) | G20 — telemetry on RTX 3050A at 1080p envelope |
+| 5e | WP20 (action library) → WP21 (dope sheet/X-sheet tools) | G18–G19 — ✅ **WP20 + WP21 COMPLETE (2026-11-13 / 2026-11-14)**: anim_actions 20 mechanics + bake pipeline; anim_editor/src/timing/ 21 modules (dope sheet, X-sheet, spacing, derivatives, curves, exposure, onion, ghosts, markers, arcs, silhouette, review, clipboard, selection, analysis, painter), 19 timing commands with exact inverses, export overlay isolation verified against the draw list (ADR-0019, ADR-0020) |
+| 5f | WP22 (Level 3 hardware envelope) | G20 — telemetry on RTX 3050A at 1080p envelope. **NEXT** (needs WP21 integration + RTX 3050A telemetry; cross-WP face/VFX render integration is still deferred backlog) |
 
 **Final acceptance:** one Level-3 action scene with readable anticipation → contact → follow-through → recovery (spec §39.5).
 

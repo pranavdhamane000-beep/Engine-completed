@@ -84,6 +84,402 @@ pub enum Command {
         node_id: NodeId,
         data: NodeData,
     },
+
+    // ------------------------------------------------------- face (WP19)
+    /// Add (or replace) one keyed face channel value.
+    AddFaceKey {
+        key: anim_project::schema::face_timeline::FaceKeyframe,
+    },
+    /// Remove the keyed face values at the given ticks of one channel.
+    RemoveFaceKeys {
+        channel: anim_project::schema::face_rig::FaceChannelId,
+        ticks: Vec<anim_core::FramePos>,
+    },
+    /// Restore keyed face values verbatim (the undo side of a removal).
+    RestoreFaceKeys {
+        keys: Vec<anim_project::schema::face_timeline::FaceKeyframe>,
+    },
+    /// Apply the baseline expression of the face.
+    ApplyExpression {
+        preset: anim_project::schema::expression_library::ExpressionPresetId,
+        intensity: f64,
+    },
+    /// Set (or replace) an acting lane.
+    SetActingLane {
+        lane: anim_project::schema::face_timeline::ActingLane,
+    },
+    /// Remove an acting lane.
+    RemoveActingLane {
+        id: anim_project::schema::face_timeline::ActingLaneId,
+    },
+    /// Restore the whole face timeline verbatim.
+    RestoreFaceTimeline {
+        timeline: anim_project::schema::face_timeline::FaceTimeline,
+    },
+    /// Restore the whole face container verbatim.
+    RestoreFaceData {
+        face: anim_project::schema::face_data::FaceData,
+    },
+    /// Add a blink to the stored schedule.
+    AddBlink {
+        blink: anim_project::schema::face_blink::BlinkEvent,
+    },
+    /// Remove a blink from the stored schedule.
+    RemoveBlink {
+        start: anim_core::FramePos,
+    },
+    /// Replace the stored blink schedule (the generator is NOT re-run).
+    RegenerateBlinks {
+        profile: anim_project::schema::face_blink::BlinkProfile,
+        blinks: Vec<anim_project::schema::face_blink::BlinkEvent>,
+    },
+    /// Add an authored gaze fixation.
+    AddGazeFixation {
+        fixation: anim_project::schema::face_gaze::GazeFixation,
+    },
+    /// Remove an authored gaze fixation.
+    RemoveGazeFixation {
+        onset: anim_core::FramePos,
+    },
+    /// Add a viseme cue to a dialogue line.
+    AddVisemeCue {
+        line: usize,
+        cue: anim_project::schema::dialogue::VisemeCue,
+    },
+    /// Remove a viseme cue from a dialogue line.
+    RemoveVisemeCue {
+        line: usize,
+        id: anim_project::schema::dialogue::StableId,
+    },
+    /// Replace the whole viseme cue list of a dialogue line.
+    ReplaceVisemeCues {
+        line: usize,
+        cues: Vec<anim_project::schema::dialogue::VisemeCue>,
+    },
+    /// Attach a dialogue line (with its viseme cues) to the project.
+    AttachDialogue {
+        line: anim_project::schema::dialogue::DialogueLine,
+    },
+    /// Remove an attached dialogue line.
+    RemoveDialogueLine {
+        index: usize,
+    },
+    /// Add a close-up cel override.
+    AddFaceCelOverride {
+        record: anim_project::schema::face_override::FaceCelOverride,
+    },
+    /// Remove a close-up cel override.
+    RemoveFaceCelOverride {
+        key: anim_project::schema::face_override::FaceKey,
+    },
+    /// Set the global face amplitude.
+    SetFaceAmplitude {
+        amplitude: f64,
+    },
+
+    // ------------------------------------------------------- vfx (WP14)
+    /// Attach a secondary motion chain to a scene.
+    AttachSecondaryChain {
+        scene_id: SceneId,
+        chain: anim_project::schema::secondary::SecondaryChainComponent,
+    },
+    /// Remove a secondary motion chain from a scene.
+    DetachSecondaryChain {
+        scene_id: SceneId,
+        chain: anim_core::ChainId,
+    },
+    /// Set the parameters of a secondary motion chain.
+    SetChainParams {
+        scene_id: SceneId,
+        chain: anim_core::ChainId,
+        params: anim_project::schema::secondary::ChainParams,
+    },
+    /// Set the collider filter of a secondary motion chain.
+    SetChainColliderFilter {
+        scene_id: SceneId,
+        chain: anim_core::ChainId,
+        colliders: Vec<anim_project::schema::secondary::ColliderId>,
+    },
+    /// Register a collider shape in a scene.
+    RegisterCollider {
+        scene_id: SceneId,
+        id: anim_project::schema::secondary::ColliderId,
+        shape: anim_project::schema::secondary::ColliderShape,
+    },
+    /// Remove a collider shape from a scene.
+    RemoveCollider {
+        scene_id: SceneId,
+        id: anim_project::schema::secondary::ColliderId,
+    },
+    /// Set a follow driver on a node.
+    SetFollowDriver {
+        scene_id: SceneId,
+        bone: NodeId,
+        driver: anim_project::schema::secondary::FollowDriverComponent,
+    },
+    /// Remove a follow driver.
+    RemoveFollowDriver {
+        scene_id: SceneId,
+        bone: NodeId,
+    },
+    /// Attach a particle emitter to a scene.
+    AttachEmitter {
+        scene_id: SceneId,
+        emitter: anim_project::schema::vfx::EmitterSpec,
+    },
+    /// Remove a particle emitter.
+    RemoveEmitter {
+        scene_id: SceneId,
+        id: anim_project::schema::vfx::EmitterId,
+    },
+    /// Set the preset of a particle emitter.
+    SetEmitterPreset {
+        scene_id: SceneId,
+        id: anim_project::schema::vfx::EmitterId,
+        preset: String,
+    },
+    /// Queue a stylized effect request.
+    QueueVfx {
+        scene_id: SceneId,
+        request: anim_project::schema::vfx::StylizedEffectRequest,
+    },
+    /// Remove a queued stylized effect.
+    RemoveVfx {
+        scene_id: SceneId,
+        id: anim_project::schema::vfx::StylizedEffectId,
+    },
+    /// Set the intensity curve of a stylized effect.
+    SetVfxIntensityCurve {
+        scene_id: SceneId,
+        id: anim_project::schema::vfx::StylizedEffectId,
+        curve: anim_project::schema::vfx::IntensityCurve,
+    },
+    /// Push a post-effect request onto the stack.
+    PushPostEffect {
+        scene_id: SceneId,
+        request: anim_project::schema::vfx::PostEffectRequest,
+    },
+    /// Remove a post-effect request.
+    RemovePostEffect {
+        scene_id: SceneId,
+        id: anim_project::schema::vfx::PostEffectId,
+    },
+    /// Replace a post-effect request.
+    ReplacePostEffect {
+        scene_id: SceneId,
+        id: anim_project::schema::vfx::PostEffectId,
+        request: anim_project::schema::vfx::PostEffectRequest,
+    },
+    /// Register a reusable cinematic effect template.
+    RegisterCinematicEffect {
+        scene_id: SceneId,
+        effect: anim_project::schema::vfx::CinematicEffect,
+    },
+    /// Remove a registered cinematic effect template.
+    RemoveCinematicEffect {
+        scene_id: SceneId,
+        name: String,
+    },
+    /// Clear every VFX request that is active at a frame.
+    ClearVfxAt {
+        scene_id: SceneId,
+        at: anim_core::FramePos,
+    },
+    /// Restore removed VFX requests verbatim (the undo side of a clear).
+    RestoreVfx {
+        scene_id: SceneId,
+        stylized: Vec<anim_project::schema::vfx::StylizedEffectRequest>,
+        post: Vec<anim_project::schema::vfx::PostEffectRequest>,
+    },
+    /// ------------------------------------------------- actions (WP20)
+    /// Apply a mechanic: bake it into the scene as ordinary keyframe data.
+    ApplyMechanic {
+        scene_id: SceneId,
+        instance: anim_core::MechanicInstanceId,
+        template: anim_core::MechanicTemplateId,
+        params:
+            Vec<(anim_core::MechanicParamId, anim_project::schema::actions::ParamValue)>,
+        anchor: anim_core::FramePos,
+        character: anim_core::NodeId,
+    },
+    /// Update the parameters of a mechanic instance.
+    UpdateMechanicParams {
+        scene_id: SceneId,
+        instance: anim_core::MechanicInstanceId,
+        params:
+            Vec<(anim_core::MechanicParamId, anim_project::schema::actions::ParamValue)>,
+    },
+    /// Reapply a mechanic after a parameter or template change.
+    ReapplyMechanic {
+        scene_id: SceneId,
+        instance: anim_core::MechanicInstanceId,
+    },
+    /// Enable or disable a mechanic instance.
+    SetMechanicEnabled {
+        scene_id: SceneId,
+        instance: anim_core::MechanicInstanceId,
+        enabled: bool,
+    },
+    /// Detach a mechanic instance (the generated keys stay in the document).
+    DetachMechanic {
+        scene_id: SceneId,
+        instance: anim_core::MechanicInstanceId,
+    },
+    /// Delete a mechanic instance and the keys it generated.
+    DeleteMechanic {
+        scene_id: SceneId,
+        instance: anim_core::MechanicInstanceId,
+    },
+    /// Toggle a correction kind on a mechanic instance.
+    ToggleCorrection {
+        scene_id: SceneId,
+        instance: anim_core::MechanicInstanceId,
+        kind: anim_project::schema::actions::CorrectionKind,
+        enabled: bool,
+    },
+    /// Reparent the anchor (and character) of a mechanic instance.
+    ReparentMechanicAnchor {
+        scene_id: SceneId,
+        instance: anim_core::MechanicInstanceId,
+        anchor: anim_core::FramePos,
+        character: anim_core::NodeId,
+    },
+    /// Resolve a merge conflict explicitly.
+    ResolveMergeConflict {
+        scene_id: SceneId,
+        instance: anim_core::MechanicInstanceId,
+        property: String,
+        time: anim_core::Rational,
+        resolution: anim_project::schema::actions::ConflictResolution,
+    },
+    /// Restore a mechanic instance, its provenance and its key values.
+    RestoreMechanic {
+        scene_id: SceneId,
+        instance: anim_project::schema::actions::MechanicInstance,
+        record: Option<anim_project::schema::actions::BakeRecord>,
+        keys: Vec<anim_project::schema::actions::MechanicKeyValue>,
+    },
+    /// Restore the key values a reapply changed.
+    RestoreMechanicKeys {
+        scene_id: SceneId,
+        instance: anim_core::MechanicInstanceId,
+        previous: Vec<anim_project::schema::actions::MechanicKeyValue>,
+        record: Option<anim_project::schema::actions::BakeRecord>,
+    },
+
+    // ------------------------------------------------------- timing (WP21)
+    /// Relocate keys along the timeline (spec §43).
+    MoveKeys {
+        scene_id: SceneId,
+        moves: Vec<crate::commands::timing::KeyMove>,
+    },
+    /// Stretch/compress key times about an exact anchor.
+    ScaleKeys {
+        scene_id: SceneId,
+        keys: Vec<crate::commands::timing::KeyRef>,
+        anchor: anim_core::Rational,
+        factor: anim_core::Rational,
+    },
+    /// Shift keys by an exact relative delta.
+    NudgeKeys {
+        scene_id: SceneId,
+        keys: Vec<crate::commands::timing::KeyRef>,
+        delta: anim_core::Rational,
+    },
+    /// Place (or replace) one authored key.
+    PlaceKey {
+        scene_id: SceneId,
+        node: NodeId,
+        property: String,
+        key: PropertyKey,
+    },
+    /// Remove every key in the selection.
+    DeleteSelection {
+        scene_id: SceneId,
+        keys: Vec<crate::commands::timing::KeyRef>,
+    },
+    /// Re-insert keys removed by a timing command (undo side).
+    RestoreKeys {
+        scene_id: SceneId,
+        keys: Vec<anim_project::schema::timing::ClipboardKey>,
+    },
+    /// Step-hold every key in `[start, end)`.
+    HoldRange {
+        scene_id: SceneId,
+        node: NodeId,
+        property: String,
+        start: anim_core::Rational,
+        end: anim_core::Rational,
+    },
+    /// Set explicit per-key easings (also the inverse of `HoldRange`).
+    SetKeyEasings {
+        scene_id: SceneId,
+        node: NodeId,
+        property: String,
+        easings: Vec<(anim_core::Rational, anim_project::property::Easing)>,
+    },
+    /// Compact away duplicate-value hold keys in a range.
+    RemoveHolds {
+        scene_id: SceneId,
+        node: NodeId,
+        property: String,
+        start: anim_core::Rational,
+        end: anim_core::Rational,
+    },
+    /// Install or clear a group's exposure schedule (`None` = clear).
+    ReexposeRange {
+        scene_id: SceneId,
+        group: anim_project::schema::timing::DrawableGroupId,
+        map: Option<anim_project::schema::timing::ExposureMapData>,
+    },
+    /// Place or replace a persisted phase marker.
+    PlaceMarker {
+        scene_id: SceneId,
+        marker: anim_project::schema::timing::PhaseMarker,
+    },
+    /// Remove a persisted phase marker.
+    RemoveMarker {
+        scene_id: SceneId,
+        id: anim_project::schema::timing::MarkerId,
+    },
+    /// Place or replace a review annotation.
+    EditAnnotation {
+        scene_id: SceneId,
+        annotation: anim_project::schema::annotations::Annotation,
+    },
+    /// Remove a review annotation.
+    RemoveAnnotation {
+        scene_id: SceneId,
+        id: anim_project::schema::annotations::AnnotationId,
+    },
+    /// Persist a captured pose ghost.
+    SetGhost {
+        scene_id: SceneId,
+        ghost: anim_project::schema::timing::PoseGhostData,
+    },
+    /// Remove a pose ghost.
+    RemoveGhost {
+        scene_id: SceneId,
+        id: anim_project::schema::timing::PoseGhostId,
+    },
+    /// Paste a canonical clipboard payload under an explicit policy.
+    ClipboardPaste {
+        scene_id: SceneId,
+        payload: anim_project::schema::timing::ClipboardPayloadV1,
+        offset: anim_core::Rational,
+        policy: crate::commands::timing::PastePolicy,
+    },
+    /// Undo a paste: remove inserted keys, restore overwritten originals.
+    RemovePastedKeys {
+        scene_id: SceneId,
+        placed: Vec<anim_project::schema::timing::ClipboardKey>,
+        overwritten: Vec<anim_project::schema::timing::ClipboardKey>,
+    },
+    /// Replace the scene's persisted timing preferences.
+    SetTimingPreferences {
+        scene_id: SceneId,
+        preferences: anim_project::schema::timing::TimingPreferences,
+    },
 }
 
 impl Command {
@@ -102,6 +498,81 @@ impl Command {
             Command::SetFrameRate { .. } => "set_frame_rate",
             Command::RestoreSceneData { .. } => "restore_scene_data",
             Command::RestoreNodeData { .. } => "restore_node_data",
+            Command::AddFaceKey { .. } => "add_face_key",
+            Command::RemoveFaceKeys { .. } => "remove_face_keys",
+            Command::RestoreFaceKeys { .. } => "restore_face_keys",
+            Command::ApplyExpression { .. } => "apply_expression",
+            Command::SetActingLane { .. } => "set_acting_lane",
+            Command::RemoveActingLane { .. } => "remove_acting_lane",
+            Command::RestoreFaceTimeline { .. } => "restore_face_timeline",
+            Command::RestoreFaceData { .. } => "restore_face_data",
+            Command::AddBlink { .. } => "add_blink",
+            Command::RemoveBlink { .. } => "remove_blink",
+            Command::RegenerateBlinks { .. } => "regenerate_blinks",
+            Command::AddGazeFixation { .. } => "add_gaze_fixation",
+            Command::RemoveGazeFixation { .. } => "remove_gaze_fixation",
+            Command::AddVisemeCue { .. } => "add_viseme_cue",
+            Command::RemoveVisemeCue { .. } => "remove_viseme_cue",
+            Command::ReplaceVisemeCues { .. } => "replace_viseme_cues",
+            Command::AttachDialogue { .. } => "attach_dialogue",
+            Command::RemoveDialogueLine { .. } => "remove_dialogue_line",
+            Command::AddFaceCelOverride { .. } => "add_face_cel_override",
+            Command::RemoveFaceCelOverride { .. } => "remove_face_cel_override",
+            Command::SetFaceAmplitude { .. } => "set_face_amplitude",
+            // ------------------------------------------------- vfx (WP14)
+            Command::AttachSecondaryChain { .. } => "attach_secondary_chain",
+            Command::DetachSecondaryChain { .. } => "detach_secondary_chain",
+            Command::SetChainParams { .. } => "set_chain_params",
+            Command::SetChainColliderFilter { .. } => "set_chain_collider_filter",
+            Command::RegisterCollider { .. } => "register_collider",
+            Command::RemoveCollider { .. } => "remove_collider",
+            Command::SetFollowDriver { .. } => "set_follow_driver",
+            Command::RemoveFollowDriver { .. } => "remove_follow_driver",
+            Command::AttachEmitter { .. } => "attach_emitter",
+            Command::RemoveEmitter { .. } => "remove_emitter",
+            Command::SetEmitterPreset { .. } => "set_emitter_preset",
+            Command::QueueVfx { .. } => "queue_vfx",
+            Command::RemoveVfx { .. } => "remove_vfx",
+            Command::SetVfxIntensityCurve { .. } => "set_vfx_intensity_curve",
+            Command::PushPostEffect { .. } => "push_post_effect",
+            Command::RemovePostEffect { .. } => "remove_post_effect",
+            Command::ReplacePostEffect { .. } => "replace_post_effect",
+            Command::RegisterCinematicEffect { .. } => "register_cinematic_effect",
+            Command::RemoveCinematicEffect { .. } => "remove_cinematic_effect",
+            Command::ClearVfxAt { .. } => "clear_vfx_at",
+            Command::RestoreVfx { .. } => "restore_vfx",
+            // ---------------------------------------------- actions (WP20)
+            Command::ApplyMechanic { .. } => "apply_mechanic",
+            Command::UpdateMechanicParams { .. } => "update_mechanic_params",
+            Command::ReapplyMechanic { .. } => "reapply_mechanic",
+            Command::SetMechanicEnabled { .. } => "set_mechanic_enabled",
+            Command::DetachMechanic { .. } => "detach_mechanic",
+            Command::DeleteMechanic { .. } => "delete_mechanic",
+            Command::ToggleCorrection { .. } => "toggle_correction",
+            Command::ReparentMechanicAnchor { .. } => "reparent_mechanic_anchor",
+            Command::ResolveMergeConflict { .. } => "resolve_merge_conflict",
+            Command::RestoreMechanic { .. } => "restore_mechanic",
+            Command::RestoreMechanicKeys { .. } => "restore_mechanic_keys",
+            // ---------------------------------------------- timing (WP21)
+            Command::MoveKeys { .. } => "move_keys",
+            Command::ScaleKeys { .. } => "scale_keys",
+            Command::NudgeKeys { .. } => "nudge_keys",
+            Command::PlaceKey { .. } => "place_key",
+            Command::DeleteSelection { .. } => "delete_selection",
+            Command::RestoreKeys { .. } => "restore_keys",
+            Command::HoldRange { .. } => "hold_range",
+            Command::SetKeyEasings { .. } => "set_key_easings",
+            Command::RemoveHolds { .. } => "remove_holds",
+            Command::ReexposeRange { .. } => "reexpose_range",
+            Command::PlaceMarker { .. } => "place_marker",
+            Command::RemoveMarker { .. } => "remove_marker",
+            Command::EditAnnotation { .. } => "edit_annotation",
+            Command::RemoveAnnotation { .. } => "remove_annotation",
+            Command::SetGhost { .. } => "set_ghost",
+            Command::RemoveGhost { .. } => "remove_ghost",
+            Command::ClipboardPaste { .. } => "clipboard_paste",
+            Command::RemovePastedKeys { .. } => "remove_pasted_keys",
+            Command::SetTimingPreferences { .. } => "set_timing_preferences",
         }
     }
 
@@ -147,6 +618,349 @@ impl Command {
                 }
                 scene_mut(txn, *scene_id)?.nodes.insert(*node_id, data.clone());
                 Ok(Command::RemoveNode { scene_id: *scene_id, node_id: *node_id })
+            }
+            // ---------------------------------------------------- face (WP19)
+            Command::AddFaceKey { key } => {
+                crate::commands::face::add_face_key(txn, key.clone())
+            }
+            Command::RemoveFaceKeys { channel, ticks } => {
+                crate::commands::face::remove_face_keys(txn, *channel, ticks)
+            }
+            Command::RestoreFaceKeys { keys } => {
+                crate::commands::face::restore_face_keys(txn, keys.clone())
+            }
+            Command::ApplyExpression { preset, intensity } => {
+                crate::commands::face::apply_expression(txn, *preset, *intensity)
+            }
+            Command::SetActingLane { lane } => {
+                crate::commands::face::set_acting_lane(txn, lane.clone())
+            }
+            Command::RemoveActingLane { id } => {
+                crate::commands::face::remove_acting_lane(txn, *id)
+            }
+            Command::RestoreFaceTimeline { timeline } => {
+                crate::commands::face::restore_face_timeline(txn, timeline.clone())
+            }
+            Command::RestoreFaceData { face } => {
+                crate::commands::face::restore_face_data(txn, face.clone())
+            }
+            Command::AddBlink { blink } => {
+                crate::commands::face::add_blink(txn, blink.clone())
+            }
+            Command::RemoveBlink { start } => {
+                crate::commands::face::remove_blink(txn, *start)
+            }
+            Command::RegenerateBlinks { profile, blinks } => {
+                crate::commands::face::regenerate_blinks(txn, *profile, blinks.clone())
+            }
+            Command::AddGazeFixation { fixation } => {
+                crate::commands::face::add_gaze_fixation(txn, *fixation)
+            }
+            Command::RemoveGazeFixation { onset } => {
+                crate::commands::face::remove_gaze_fixation(txn, *onset)
+            }
+            Command::AddVisemeCue { line, cue } => {
+                crate::commands::face::add_viseme_cue(txn, *line, cue.clone())
+            }
+            Command::RemoveVisemeCue { line, id } => {
+                crate::commands::face::remove_viseme_cue(txn, *line, *id)
+            }
+            Command::ReplaceVisemeCues { line, cues } => {
+                crate::commands::face::replace_viseme_cues(txn, *line, cues.clone())
+            }
+            Command::AttachDialogue { line } => {
+                crate::commands::face::attach_dialogue(txn, line.clone())
+            }
+            Command::RemoveDialogueLine { index } => {
+                crate::commands::face::remove_dialogue_line(txn, *index)
+            }
+            Command::AddFaceCelOverride { record } => {
+                crate::commands::face::add_face_cel_override(txn, record.clone())
+            }
+            Command::RemoveFaceCelOverride { key } => {
+                crate::commands::face::remove_face_cel_override(txn, *key)
+            }
+            Command::SetFaceAmplitude { amplitude } => {
+                crate::commands::face::set_face_amplitude(txn, *amplitude)
+            }
+            // ------------------------------------------------- vfx (WP14)
+            Command::AttachSecondaryChain { scene_id, chain } => {
+                crate::commands::vfx::attach_secondary_chain(txn, *scene_id, chain.clone())
+            }
+            Command::DetachSecondaryChain { scene_id, chain } => {
+                crate::commands::vfx::detach_secondary_chain(txn, *scene_id, *chain)
+            }
+            Command::SetChainParams { scene_id, chain, params } => {
+                crate::commands::vfx::set_chain_params(txn, *scene_id, *chain, *params)
+            }
+            Command::SetChainColliderFilter { scene_id, chain, colliders } => {
+                crate::commands::vfx::set_chain_collider_filter(
+                    txn,
+                    *scene_id,
+                    *chain,
+                    colliders.clone(),
+                )
+            }
+            Command::RegisterCollider { scene_id, id, shape } => {
+                crate::commands::vfx::register_collider(txn, *scene_id, *id, *shape)
+            }
+            Command::RemoveCollider { scene_id, id } => {
+                crate::commands::vfx::remove_collider(txn, *scene_id, *id)
+            }
+            Command::SetFollowDriver { scene_id, bone, driver } => {
+                crate::commands::vfx::set_follow_driver(txn, *scene_id, *bone, *driver)
+            }
+            Command::RemoveFollowDriver { scene_id, bone } => {
+                crate::commands::vfx::remove_follow_driver(txn, *scene_id, *bone)
+            }
+            Command::AttachEmitter { scene_id, emitter } => {
+                crate::commands::vfx::attach_emitter(txn, *scene_id, emitter.clone())
+            }
+            Command::RemoveEmitter { scene_id, id } => {
+                crate::commands::vfx::remove_emitter(txn, *scene_id, *id)
+            }
+            Command::SetEmitterPreset { scene_id, id, preset } => {
+                crate::commands::vfx::set_emitter_preset(
+                    txn,
+                    *scene_id,
+                    *id,
+                    preset.clone(),
+                )
+            }
+            Command::QueueVfx { scene_id, request } => {
+                crate::commands::vfx::queue_vfx(txn, *scene_id, request.clone())
+            }
+            Command::RemoveVfx { scene_id, id } => {
+                crate::commands::vfx::remove_vfx(txn, *scene_id, *id)
+            }
+            Command::SetVfxIntensityCurve { scene_id, id, curve } => {
+                crate::commands::vfx::set_vfx_intensity_curve(
+                    txn,
+                    *scene_id,
+                    *id,
+                    curve.clone(),
+                )
+            }
+            Command::PushPostEffect { scene_id, request } => {
+                crate::commands::vfx::push_post_effect(txn, *scene_id, request.clone())
+            }
+            Command::RemovePostEffect { scene_id, id } => {
+                crate::commands::vfx::remove_post_effect(txn, *scene_id, *id)
+            }
+            Command::ReplacePostEffect { scene_id, id, request } => {
+                crate::commands::vfx::replace_post_effect(
+                    txn,
+                    *scene_id,
+                    *id,
+                    request.clone(),
+                )
+            }
+            Command::RegisterCinematicEffect { scene_id, effect } => {
+                crate::commands::vfx::register_cinematic_effect(
+                    txn,
+                    *scene_id,
+                    effect.clone(),
+                )
+            }
+            Command::RemoveCinematicEffect { scene_id, name } => {
+                crate::commands::vfx::remove_cinematic_effect(txn, *scene_id, name.clone())
+            }
+            Command::ClearVfxAt { scene_id, at } => {
+                crate::commands::vfx::clear_vfx_at(txn, *scene_id, *at)
+            }
+            Command::RestoreVfx { scene_id, stylized, post } => {
+                crate::commands::vfx::restore_vfx(
+                    txn,
+                    *scene_id,
+                    stylized.clone(),
+                    post.clone(),
+                )
+            }
+            // ---------------------------------------------- actions (WP20)
+            Command::ApplyMechanic {
+                scene_id,
+                instance,
+                template,
+                params,
+                anchor,
+                character,
+            } => crate::commands::actions::apply_mechanic(
+                txn,
+                *scene_id,
+                *instance,
+                *template,
+                params.clone(),
+                *anchor,
+                *character,
+            ),
+            Command::UpdateMechanicParams { scene_id, instance, params } => {
+                crate::commands::actions::update_mechanic_params(
+                    txn,
+                    *scene_id,
+                    *instance,
+                    params.clone(),
+                )
+            }
+            Command::ReapplyMechanic { scene_id, instance } => {
+                crate::commands::actions::reapply_mechanic(txn, *scene_id, *instance)
+            }
+            Command::SetMechanicEnabled { scene_id, instance, enabled } => {
+                crate::commands::actions::set_mechanic_enabled(
+                    txn, *scene_id, *instance, *enabled,
+                )
+            }
+            Command::DetachMechanic { scene_id, instance } => {
+                crate::commands::actions::detach_mechanic(txn, *scene_id, *instance)
+            }
+            Command::DeleteMechanic { scene_id, instance } => {
+                crate::commands::actions::delete_mechanic(txn, *scene_id, *instance)
+            }
+            Command::ToggleCorrection { scene_id, instance, kind, enabled } => {
+                crate::commands::actions::toggle_correction(
+                    txn, *scene_id, *instance, *kind, *enabled,
+                )
+            }
+            Command::ReparentMechanicAnchor { scene_id, instance, anchor, character } => {
+                crate::commands::actions::reparent_mechanic_anchor(
+                    txn, *scene_id, *instance, *anchor, *character,
+                )
+            }
+            Command::ResolveMergeConflict {
+                scene_id,
+                instance,
+                property,
+                time,
+                resolution,
+            } => crate::commands::actions::resolve_merge_conflict(
+                txn,
+                *scene_id,
+                *instance,
+                property.clone(),
+                *time,
+                *resolution,
+            ),
+            Command::RestoreMechanic { scene_id, instance, record, keys } => {
+                crate::commands::actions::restore_mechanic(
+                    txn,
+                    *scene_id,
+                    instance.clone(),
+                    record.clone(),
+                    keys.clone(),
+                )
+            }
+            Command::RestoreMechanicKeys { scene_id, instance, previous, record } => {
+                crate::commands::actions::restore_mechanic_keys(
+                    txn,
+                    *scene_id,
+                    *instance,
+                    previous.clone(),
+                    record.clone(),
+                )
+            }
+            // ---------------------------------------------- timing (WP21)
+            Command::MoveKeys { scene_id, moves } => {
+                crate::commands::timing::move_keys(txn, *scene_id, moves.clone())
+            }
+            Command::ScaleKeys { scene_id, keys, anchor, factor } => {
+                crate::commands::timing::scale_keys(
+                    txn,
+                    *scene_id,
+                    keys.clone(),
+                    *anchor,
+                    *factor,
+                )
+            }
+            Command::NudgeKeys { scene_id, keys, delta } => {
+                crate::commands::timing::nudge_keys(txn, *scene_id, keys.clone(), *delta)
+            }
+            Command::PlaceKey { scene_id, node, property, key } => {
+                crate::commands::timing::place_key(
+                    txn,
+                    *scene_id,
+                    *node,
+                    property.clone(),
+                    key.clone(),
+                )
+            }
+            Command::DeleteSelection { scene_id, keys } => {
+                crate::commands::timing::delete_selection(txn, *scene_id, keys.clone())
+            }
+            Command::RestoreKeys { scene_id, keys } => {
+                crate::commands::timing::restore_keys(txn, *scene_id, keys.clone())
+            }
+            Command::HoldRange { scene_id, node, property, start, end } => {
+                crate::commands::timing::hold_range(
+                    txn,
+                    *scene_id,
+                    *node,
+                    property.clone(),
+                    *start,
+                    *end,
+                )
+            }
+            Command::SetKeyEasings { scene_id, node, property, easings } => {
+                crate::commands::timing::set_key_easings(
+                    txn,
+                    *scene_id,
+                    *node,
+                    property.clone(),
+                    easings.clone(),
+                )
+            }
+            Command::RemoveHolds { scene_id, node, property, start, end } => {
+                crate::commands::timing::remove_holds(
+                    txn,
+                    *scene_id,
+                    *node,
+                    property.clone(),
+                    *start,
+                    *end,
+                )
+            }
+            Command::ReexposeRange { scene_id, group, map } => {
+                crate::commands::timing::reexpose_range(txn, *scene_id, *group, map.clone())
+            }
+            Command::PlaceMarker { scene_id, marker } => {
+                crate::commands::timing::place_marker(txn, *scene_id, marker.clone())
+            }
+            Command::RemoveMarker { scene_id, id } => {
+                crate::commands::timing::remove_marker(txn, *scene_id, *id)
+            }
+            Command::EditAnnotation { scene_id, annotation } => {
+                crate::commands::timing::edit_annotation(txn, *scene_id, annotation.clone())
+            }
+            Command::RemoveAnnotation { scene_id, id } => {
+                crate::commands::timing::remove_annotation(txn, *scene_id, *id)
+            }
+            Command::SetGhost { scene_id, ghost } => {
+                crate::commands::timing::set_ghost(txn, *scene_id, ghost.clone())
+            }
+            Command::RemoveGhost { scene_id, id } => {
+                crate::commands::timing::remove_ghost(txn, *scene_id, *id)
+            }
+            Command::ClipboardPaste { scene_id, payload, offset, policy } => {
+                crate::commands::timing::clipboard_paste(
+                    txn,
+                    *scene_id,
+                    payload.clone(),
+                    *offset,
+                    *policy,
+                )
+            }
+            Command::RemovePastedKeys { scene_id, placed, overwritten } => {
+                crate::commands::timing::remove_pasted_keys(
+                    txn,
+                    *scene_id,
+                    placed.clone(),
+                    overwritten.clone(),
+                )
+            }
+            Command::SetTimingPreferences { scene_id, preferences } => {
+                crate::commands::timing::set_timing_preferences(
+                    txn,
+                    *scene_id,
+                    preferences.clone(),
+                )
             }
         }
     }
@@ -426,7 +1240,7 @@ fn set_node_property(
             scene_id,
             node_id,
             property: property.to_string(),
-            key_time: key.time.clone(),
+            key_time: key.time,
         },
     })
 }

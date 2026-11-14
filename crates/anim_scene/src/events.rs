@@ -51,7 +51,7 @@ pub(crate) fn occurrences_in_frame(
                     "definition {def_id}: occurrence index {idx} exceeds u32"
                 ))
             })?;
-            let containing = fps.frame_containing(t.clone())?;
+            let containing = fps.frame_containing(*t)?;
             if containing.frame() == frame {
                 let event_time = containing; // event time STAMPED at its frame
                 out.push(SceneEvent {

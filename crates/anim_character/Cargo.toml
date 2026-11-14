@@ -14,6 +14,7 @@ anim_scene = { path = "../anim_scene" }
 anim_sim = { path = "../anim_sim" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+serde_derive = "1"
 thiserror = { workspace = true }
 blake3 = { workspace = true }
 bytemuck = { workspace = true }

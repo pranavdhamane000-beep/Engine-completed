@@ -74,7 +74,7 @@ impl LocalTransform {
 }
 
 /// World-space transform (absolute, not relative to parent).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct WorldTransform {
     pub translation: DVec2,
     pub rotation: f64,
@@ -89,7 +89,7 @@ impl WorldTransform {
 }
 
 /// Immutable pose: local transforms for all bones (spec §27 Pose).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Pose {
     pub locals: BTreeMap<BoneId, LocalTransform>,
 }
@@ -135,7 +135,7 @@ impl Default for Pose {
 }
 
 /// Immutable world pose: world transforms for all bones (spec §27 WorldPose).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorldPose {
     pub world: BTreeMap<BoneId, WorldTransform>,
 }

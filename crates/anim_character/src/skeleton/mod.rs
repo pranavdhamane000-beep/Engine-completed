@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Bone definition in the skeleton.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Bone {
     pub id: BoneId,
     pub parent: Option<BoneId>,
@@ -36,7 +36,7 @@ impl Bone {
 }
 
 /// Complete skeleton with cached topological order.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Skeleton {
     bones: Vec<Bone>,
     index: BTreeMap<BoneId, usize>,

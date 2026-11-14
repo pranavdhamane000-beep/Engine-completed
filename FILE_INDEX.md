@@ -1,0 +1,498 @@
+# FILE INDEX — 2D/2.5D Animation Engine
+
+Generated: 2026-11-14
+Root: Fight animation/animation_engine/
+
+## TOP-LEVEL
+- `Cargo.toml`
+- `Cargo.lock`
+- `HANDOVER.md`
+- `ROADMAP.md`
+- `STATUS.md`
+- `DECISIONS.md`
+- `FILE_INDEX.md`
+
+Directories:
+- `artifacts/`
+- `benchmarks/`
+- `config/`
+- `crates/`
+- `docs/`
+- `packaging/`
+- `schemas/`
+- `tests/`
+- `tools/`
+
+## CRATES (19)
+
+### anim_core
+- `Cargo.toml`
+- `src/error.rs`
+- `src/hash.rs`
+- `src/id.rs`
+- `src/lib.rs`
+- `src/philox.rs`
+- `src/rational.rs`
+- `src/sim_config.rs`
+- `src/time.rs`
+- `src/atomic_replace.rs`
+- `src/mod.rs`
+- `src/windows.rs`
+
+### anim_assets
+- `Cargo.toml`
+- `src/audio.rs`
+- `src/decode.rs`
+- `src/hash.rs`
+- `src/image.rs`
+- `src/import.rs`
+- `src/lib.rs`
+- `src/manifest.rs`
+- `src/resolver.rs`
+- `src/store.rs`
+
+### anim_project
+- `Cargo.toml`
+- `src/document.rs`
+- `src/lib.rs`
+- `src/migrate.rs`
+- `src/property.rs`
+- `src/recovery.rs`
+- `src/save.rs`
+- `src/scene.rs`
+- `src/import/animvis.rs`
+- `src/import/mod.rs`
+- `src/import/pcm_envelope.rs`
+- `src/import/phonetic_text.rs`
+- `src/import/viseme_csv.rs`
+- `src/schema/actions.rs`
+- `src/schema/dialogue.rs`
+- `src/schema/expression_library.rs`
+- `src/schema/face_blink.rs`
+- `src/schema/face_data.rs`
+- `src/schema/face_gaze.rs`
+- `src/schema/face_override.rs`
+- `src/schema/face_rig.rs`
+- `src/schema/face_timeline.rs`
+- `src/schema/mod.rs`
+- `src/schema/secondary.rs`
+- `src/schema/timing.rs`
+- `src/schema/annotations.rs`
+- `src/schema/vfx.rs`
+
+### anim_commands
+- `Cargo.toml`
+- `src/command.rs`
+- `src/dry_run.rs`
+- `src/envelope.rs`
+- `src/history.rs`
+- `src/lib.rs`
+- `src/models.rs`
+- `src/processor.rs`
+- `src/registry.rs`
+- `src/commands/actions.rs`
+- `src/commands/face.rs`
+- `src/commands/mod.rs`
+- `src/commands/timing.rs`
+- `src/commands/vfx.rs`
+
+### anim_scene
+- `Cargo.toml`
+- `src/action_events.rs`
+- `src/animation.rs`
+- `src/cache.rs`
+- `src/camera.rs`
+- `src/components/secondary.rs`
+- `src/components/vfx.rs`
+- `src/evaluator.rs`
+- `src/events.rs`
+- `src/error.rs`
+- `src/hierarchy.rs`
+- `src/lib.rs`
+- `src/properties.rs`
+- `src/snapshot.rs`
+
+### anim_sim
+- `Cargo.toml`
+- `src/checkpoint.rs`
+- `src/clock.rs`
+- `src/error.rs`
+- `src/events.rs`
+- `src/lib.rs`
+- `src/mode.rs`
+- `src/particles.rs`
+- `src/random.rs`
+- `src/seek.rs`
+- `src/springs.rs`
+- `src/state.rs`
+- `src/step.rs`
+- `src/vfx_state.rs`
+- `src/secondary/collision.rs`
+- `src/secondary/follow.rs`
+- `src/secondary/integration.rs`
+- `src/secondary/mod.rs`
+- `src/secondary/params.rs`
+- `src/secondary/stage.rs`
+- `src/secondary/state.rs`
+- `src/secondary/topology.rs`
+- `src/secondary/warmup.rs`
+- `src/steps/mod.rs`
+- `src/steps/vfx_step.rs`
+- `src/stages/action_phase.rs`
+- `src/stages/mod.rs`
+
+### anim_render
+- `Cargo.toml`
+- `src/alpha.rs`
+- `src/camera.rs`
+- `src/device.rs`
+- `src/draw_list.rs`
+- `src/error.rs`
+- `src/gpu_arena.rs`
+- `src/graph.rs`
+- `src/instance.rs`
+- `src/lib.rs`
+- `src/memory.rs`
+- `src/passes/mod.rs`
+- `src/passes/opaque.rs`
+- `src/passes/ordered_2d.rs`
+- `src/passes/output.rs`
+- `src/passes/particles.rs`
+- `src/passes/post.rs`
+- `src/passes/post_chain.rs`
+- `src/passes/secondary.rs`
+- `src/passes/stylized.rs`
+- `src/passes/transparent.rs`
+- `src/readback.rs`
+- `src/shaders/chain_ribbon.wgsl`
+- `src/shaders/ordered_2d.wgsl`
+- `src/shaders/output.wgsl`
+- `src/shaders/particle_billboard.wgsl`
+- `src/shaders/post.wgsl`
+- `src/shaders/scene.wgsl`
+- `src/shaders/shockwave.wgsl`
+- `src/shaders/speed_lines.wgsl`
+- `src/shaders/transparent.wgsl`
+- `src/targets.rs`
+
+### anim_vfx
+- `Cargo.toml`
+- `src/error.rs`
+- `src/gpu_abi.rs`
+- `src/lib.rs`
+- `src/particles/emitter.rs`
+- `src/particles/integration.rs`
+- `src/particles/mod.rs`
+- `src/particles/presets.rs`
+- `src/particles/presets.rs`
+- `src/post/mod.rs`
+- `src/post/order.rs`
+- `src/post/spec.rs`
+- `src/registry.rs`
+- `src/stylized/impact_flash.rs`
+- `src/stylized/mod.rs`
+- `src/stylized/shockwave.rs`
+- `src/stylized/smear.rs`
+- `src/stylized/speed_lines.rs`
+- `src/stylized/sword_trail.rs`
+
+### anim_actions
+- `Cargo.toml`
+- `src/baker.rs`
+- `src/contacts.rs`
+- `src/corrections.rs`
+- `src/error.rs`
+- `src/layers.rs`
+- `src/lib.rs`
+- `src/library.rs`
+- `src/mechanics/combat.rs`
+- `src/mechanics/lateral.rs`
+- `src/mechanics/locomotion.rs`
+- `src/mechanics/mod.rs`
+- `src/mechanics/reactive.rs`
+- `src/mechanics/turn.rs`
+- `src/mechanics/vertical.rs`
+- `src/merge.rs`
+- `src/overrides.rs`
+- `src/params.rs`
+- `src/phases.rs`
+- `src/registry.rs`
+- `src/resample.rs`
+- `src/root_motion.rs`
+- `src/template.rs`
+- `src/types.rs`
+
+### anim_character
+- `Cargo.toml`
+- `src/error.rs`
+- `src/face/channels.rs`
+- `src/face/envelope.rs`
+- `src/face/eval.rs`
+- `src/face/gaze.rs`
+- `src/face/mod.rs`
+- `src/face/phonemes.rs`
+- `src/face/presets.rs`
+- `src/face/rig.rs`
+- `src/face/visemes.rs`
+- `src/face/blink.rs`
+- `src/hand/chain.rs`
+- `src/hand/contacts.rs`
+- `src/hand/error.rs`
+- `src/hand/grips.rs`
+- `src/hand/interpenetration.rs`
+- `src/hand/limits.rs`
+- `src/hand/lod.rs`
+- `src/hand/mod.rs`
+- `src/hand/object_fit.rs`
+- `src/hand/pose_library.rs`
+- `src/hand/secondary.rs`
+- `src/hand/solve.rs`
+- `src/ik/ccd.rs`
+- `src/ik/fabrik.rs`
+- `src/ik/jacobian.rs`
+- `src/ik/mod.rs`
+- `src/ik/switch.rs`
+- `src/ik/two_bone.rs`
+- `src/lib.rs`
+- `src/limits.rs`
+- `src/motion.rs`
+- `src/pose.rs`
+- `src/skeleton.rs`
+- `src/socket.rs`
+- `src/types.rs`
+
+### anim_combat
+- `Cargo.toml`
+- `src/combat/anti_penetration.rs`
+- `src/combat/contacts.rs`
+- `src/combat/manual_override.rs`
+- `src/combat/mod.rs`
+- `src/combat/ordering.rs`
+- `src/combat/paired_tracks.rs`
+- `src/combat/participants.rs`
+- `src/combat/reactions.rs`
+- `src/combat/root_align.rs`
+- `src/error.rs`
+- `src/lib.rs`
+- `src/weapon/actions.rs`
+- `src/weapon/anchor.rs`
+- `src/weapon/attachment.rs`
+- `src/weapon/grip.rs`
+- `src/weapon/mod.rs`
+- `src/weapon/trail.rs`
+
+### anim_camera
+- `Cargo.toml`
+- `src/choreography/mod.rs`
+- `src/choreography/types.rs`
+- `src/lib.rs`
+- `src/movement/adaptive_framing.rs`
+- `src/movement/arc_pan.rs`
+- `src/movement/collision.rs`
+- `src/movement/config.rs`
+- `src/movement/controller.rs`
+- `src/movement/crane.rs`
+- `src/movement/dolly_zoom.rs`
+- `src/movement/handheld.rs`
+- `src/movement/history.rs`
+- `src/movement/lens.rs`
+- `src/movement/lead_follow.rs`
+- `src/movement/mod.rs`
+- `src/movement/movement.rs`
+- `src/movement/occlusion.rs`
+- `src/movement/orbital.rs`
+- `src/movement/post_params.rs`
+- `src/movement/rack_focus.rs`
+- `src/movement/speed_ramp.rs`
+- `src/movement/trauma.rs`
+- `src/movement/whip_pan.rs`
+- `src/camera.rs`
+- `src/framing.rs`
+- `src/focus.rs`
+- `src/motion.rs`
+- `src/params.rs`
+- `src/track.rs`
+
+### anim_editor
+- `Cargo.toml`
+- `src/error.rs`
+- `src/ink.rs`
+- `src/lib.rs`
+- `src/overlays/mechanic_preview.rs`
+- `src/overlays/mod.rs`
+- `src/panels/mechanic_browser.rs`
+- `src/panels/mechanic_inspector.rs`
+- `src/panels/mod.rs`
+- `src/preview_quality.rs`
+- `src/session.rs`
+- `src/timing/mod.rs`
+- `src/timing/analysis.rs`
+- `src/timing/arcs.rs`
+- `src/timing/cache.rs`
+- `src/timing/clipboard.rs`
+- `src/timing/curves.rs`
+- `src/timing/derivatives.rs`
+- `src/timing/dope_sheet.rs`
+- `src/timing/error.rs`
+- `src/timing/exposure.rs`
+- `src/timing/ghosts.rs`
+- `src/timing/markers.rs`
+- `src/timing/model.rs`
+- `src/timing/onion.rs`
+- `src/timing/painter.rs`
+- `src/timing/review.rs`
+- `src/timing/selection.rs`
+- `src/timing/silhouette.rs`
+- `src/timing/spacing.rs`
+- `src/timing/x_sheet.rs`
+- `src/transport.rs`
+
+### anim_audio
+- `Cargo.toml`
+- `src/decode.rs`
+- `src/error.rs`
+- `src/lib.rs`
+- `src/mix.rs`
+- `src/offline.rs`
+- `src/output.rs`
+- `src/plan.rs`
+- `src/preview.rs`
+- `src/resample.rs`
+- `src/time.rs`
+- `src/wav.rs`
+
+### anim_export
+- `Cargo.toml`
+- `src/error.rs`
+- `src/ffmpeg.rs`
+- `src/lib.rs`
+- `src/manifest.rs`
+- `src/pipeline.rs`
+- `src/progress.rs`
+- `src/publish.rs`
+- `src/readback.rs`
+- `src/settings.rs`
+- `src/timing_isolation.rs`
+- `src/verify.rs`
+- `src/write_wav.rs`
+
+### anim_headless
+- `Cargo.toml`
+- `src/budget_report.rs`
+- `src/lib.rs`
+- `src/main.rs`
+
+### anim_app
+- `Cargo.toml`
+- `src/main.rs`
+- `src/window.rs`
+- `src/win32_ink.rs`
+
+### anim_test_support
+- `Cargo.toml`
+- `src/benchmark.rs`
+- `src/determinism.rs`
+- `src/faults.rs`
+- `src/golden.rs`
+- `src/gpu_memory.rs`
+- `src/lib.rs`
+- `src/scenes.rs`
+
+## TESTS (per crate)
+
+### anim_actions/tests/
+- `bake_determinism.rs` (9 tests)
+- `common/mod.rs`
+- `correction_bounds.rs` (7 tests)
+- `migration.rs` (3 tests)
+- `reapply_merge.rs` (4 tests)
+
+### anim_commands/tests/
+- `face_commands.rs` (18 tests)
+- `vfx_commands.rs` (12 tests)
+
+### anim_vfx/tests/
+- `determinism.rs` (15 tests)
+
+### anim_render/tests/
+- `g6_memory.rs` (16 tests)
+- `golden.rs` (8 tests)
+- `post_chain.rs` (7 tests)
+- `smoke.rs` (2 tests)
+
+### anim_scene/tests/
+- `evaluation.rs` (9 tests)
+
+### anim_sim/tests/
+- `cross_process.rs` (1 test)
+- `determinism.rs` (8 tests)
+
+### anim_editor/tests/
+- `arc_silhouette_goldens.rs` (25 tests)
+- `common/mod.rs` (WP21 fixture: property + camera + action/bake + face rows, markers, annotations)
+- `end_to_end.rs` (3 tests)
+- `ink.rs` (10 tests)
+- `preview_quality.rs` (6 tests)
+- `timing_purity.rs` (11 tests)
+- `timing_spacing.rs` (26 tests)
+- `timing_undo.rs` (28 tests)
+
+### anim_export/tests/
+- `faults.rs` (2 tests, feature=test-faults)
+- `timing_isolation.rs` (7 tests)
+
+### anim_headless/tests/
+- `determinism.rs` (2 tests)
+
+### anim_audio/tests/
+- `offline.rs` (6 tests)
+- `preview.rs` (7 tests)
+
+### anim_project/tests/
+- `face_persistence.rs` (8 tests)
+- `persistence.rs` (11 tests)
+
+### anim_character/tests/
+- `face_blink_gaze.rs` (13 tests)
+- `face_channels.rs` (13 tests)
+- `face_pipeline.rs` (7 tests)
+- `face_visemes.rs` (11 tests)
+- `hand_limits.rs` (17 tests)
+
+### anim_combat/tests/
+- (integration tests)
+
+### anim_test_support/tests/
+- (22 tests)
+
+## BENCHMARKS
+- `benchmarks/scenes/test_a/manifest.json` + `scene.frozen`
+- `benchmarks/scenes/test_b/manifest.json` + `scene.frozen`
+- `benchmarks/scenes/test_c/manifest.json` + `scene.frozen`
+- `benchmarks/scenes/test_d/manifest.json` + `scene.frozen`
+- `benchmarks/scenes/test_e/manifest.json` + `scene.frozen`
+
+## DOCS / SPECS
+- `docs/adr/0001_workspace_toolchain.md` → `0020_wp21_timing_spacing_dope_sheet_tools.md`
+- `docs/spec/des_v3.2_extract.txt` (full spec v3.2)
+- `HANDOVER.md`
+- `ROADMAP.md`
+- `STATUS.md` (gate log, session journal, next actions)
+- `DECISIONS.md`
+
+## CONFIG / TOOLS
+- `config/default.toml` (FFmpeg paths, etc.)
+- `tools/verify_release.ps1`
+- `packaging/windows/layout.ps1`
+- `.cargo/config.toml` (build cache outside OneDrive)
+
+## SCHEMAS (external JSON for migration)
+- `schemas/project/project_v1.json`
+- `schemas/commands/command_envelope_v1.json`
+
+## VFX PRESETS
+- `crates/anim_vfx/presets/particles/presets.json`
+- `crates/anim_vfx/presets/stylized/presets.json`
+
+## TIMING ASSETS (WP21)
+- `assets/timing/checklists/level3_action.json` (version 1; bundled via `include_str!`, pinned to `ReviewRules::default()` by test)

@@ -71,15 +71,12 @@ impl SceneCache {
         scene_id: SceneId,
         position: FramePos,
     ) -> SceneResult<Arc<SceneSnapshot>> {
-        let key = CacheKey {
-            scene: scene_id,
-            revision: document.revision.as_u64(),
-            position: position.clone(),
-        };
+        let key =
+            CacheKey { scene: scene_id, revision: document.revision.as_u64(), position };
         if let Some((arc, _)) = self.entries.get(&key) {
             return Ok(Arc::clone(arc));
         }
-        let snapshot = SceneEvaluator::evaluate(document, scene_id, position.clone())?;
+        let snapshot = SceneEvaluator::evaluate(document, scene_id, position)?;
         self.insertion += 1;
         self.entries.insert(key, (Arc::clone(&snapshot), self.insertion));
         if self.entries.len() > self.capacity {

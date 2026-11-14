@@ -192,7 +192,7 @@ fn time_and_frame_round_trip() {
     for fps in [rate(24, 1), rate(24000, 1001), rate(30000, 1001), rate(60, 1)] {
         for frame in [-1000i64, -7, -1, 0, 1, 999, 50_000] {
             let pos = FramePos::new(frame, Rational::zero()).unwrap();
-            let t = fps.time_of(pos.clone()).unwrap();
+            let t = fps.time_of(pos).unwrap();
             let back = fps.frame_containing(t).unwrap();
             assert_eq!(back, pos, "round trip failed for frame {frame}");
         }

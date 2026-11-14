@@ -109,6 +109,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4b46cbb362ab8752921c97e041f5e366ee6297bd428a31275b9fcf1e380f7299"
 
 [[package]]
+name = "anim_actions"
+version = "0.1.0"
+dependencies = [
+ "anim_assets",
+ "anim_core",
+ "anim_project",
+ "anim_test_support",
+ "blake3",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "anim_app"
 version = "0.1.0"
 dependencies = [
@@ -164,6 +178,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "anim_camera"
+version = "0.1.0"
+dependencies = [
+ "anim_commands",
+ "anim_core",
+ "anim_project",
+ "anim_scene",
+ "anim_sim",
+ "anim_test_support",
+ "bitflags 2.13.2",
+ "blake3",
+ "bytemuck",
+ "criterion",
+ "glam",
+ "nalgebra",
+ "serde",
+ "serde_derive",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "anim_character"
 version = "0.1.0"
 dependencies = [
@@ -179,7 +215,26 @@ dependencies = [
  "criterion",
  "glam",
  "serde",
+ "serde_derive",
  "serde_json",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "anim_combat"
+version = "0.1.0"
+dependencies = [
+ "anim_character",
+ "anim_commands",
+ "anim_core",
+ "anim_project",
+ "anim_scene",
+ "anim_sim",
+ "anim_test_support",
+ "criterion",
+ "glam",
+ "serde",
  "thiserror 2.0.21",
  "uuid",
 ]
@@ -188,6 +243,7 @@ dependencies = [
 name = "anim_commands"
 version = "0.1.0"
 dependencies = [
+ "anim_actions",
  "anim_assets",
  "anim_core",
  "anim_project",
@@ -221,11 +277,14 @@ dependencies = [
 name = "anim_editor"
 version = "0.1.0"
 dependencies = [
+ "anim_actions",
+ "anim_assets",
  "anim_audio",
  "anim_commands",
  "anim_core",
  "anim_export",
  "anim_project",
+ "anim_scene",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -300,8 +359,10 @@ version = "0.1.0"
 dependencies = [
  "anim_assets",
  "anim_core",
+ "anim_project",
  "anim_scene",
  "anim_sim",
+ "anim_vfx",
  "bytemuck",
  "glam",
  "half",
@@ -318,6 +379,7 @@ dependencies = [
  "anim_assets",
  "anim_core",
  "anim_project",
+ "serde",
  "tempfile",
  "thiserror 2.0.21",
 ]
@@ -326,11 +388,15 @@ dependencies = [
 name = "anim_sim"
 version = "0.1.0"
 dependencies = [
+ "anim_actions",
  "anim_assets",
  "anim_core",
  "anim_project",
  "anim_scene",
+ "glam",
  "num-bigint",
+ "serde",
+ "serde_derive",
  "tempfile",
  "thiserror 2.0.21",
  "uuid",
@@ -358,6 +424,24 @@ dependencies = [
  "thiserror 2.0.21",
  "wgpu",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "anim_vfx"
+version = "0.1.0"
+dependencies = [
+ "anim_character",
+ "anim_core",
+ "anim_project",
+ "anim_scene",
+ "anim_sim",
+ "anim_test_support",
+ "bytemuck",
+ "criterion",
+ "glam",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -415,6 +499,15 @@ name = "anyhow"
 version = "1.0.104"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
+
+[[package]]
+name = "approx"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cab112f0a86d568ea0e627cc1d6be74a1e9cd55214684db5561995f6dad897c6"
+dependencies = [
+ "num-traits",
+]
 
 [[package]]
 name = "arrayref"
@@ -500,6 +593,9 @@ name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
+dependencies = [
+ "serde_core",
+]
 
 [[package]]
 name = "blake3"
@@ -1626,6 +1722,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "matrixmultiply"
+version = "0.3.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f607c237553f086e7043417a51df26b2eb899d3caff94e6a67592ff992fedc7"
+dependencies = [
+ "autocfg",
+ "rawpointer",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1729,6 +1835,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "nalgebra"
+version = "0.33.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d43ddcacf343185dfd6de2ee786d9e8b1c2301622afab66b6c73baf9882abfd"
+dependencies = [
+ "approx",
+ "matrixmultiply",
+ "nalgebra-macros",
+ "num-complex",
+ "num-rational",
+ "num-traits",
+ "serde",
+ "simba",
+ "typenum",
+]
+
+[[package]]
+name = "nalgebra-macros"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "254a5372af8fc138e36684761d3c0cdb758a4410e938babcff1c860ce14ddbfc"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "ndk"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1794,6 +1928,17 @@ version = "0.1.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7ce2d95d4b3734dc35aa2f45e1aa22cd416814592a4f9d9205e11affd5b8e10b"
 dependencies = [
+ "num-traits",
+]
+
+[[package]]
+name = "num-rational"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f83d14da390562dca69fc84082e73e548e1ad308d24accdedd2720017cb37824"
+dependencies = [
+ "num-bigint",
+ "num-integer",
  "num-traits",
 ]
 
@@ -2441,6 +2586,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
+name = "rawpointer"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "60a357793950651c4ed0f3f52338f53b2f809f32d83a07f72909fa13e4c6c1e3"
+
+[[package]]
 name = "rayon"
 version = "1.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2628,6 +2779,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "safe_arch"
+version = "0.7.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "96b02de82ddbe1b636e6170c21be622223aea188ef2e139be0a5b219ec215323"
+dependencies = [
+ "bytemuck",
+]
+
+[[package]]
 name = "same-file"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2724,6 +2884,19 @@ checksum = "c4db69cba1110affc0e9f7bcd48bbf87b3f4fc7c61fc9155afd4c469eb3d6c1b"
 dependencies = [
  "errno",
  "libc",
+]
+
+[[package]]
+name = "simba"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c99284beb21666094ba2b75bbceda012e610f5479dfcc2d6e2426f53197ffd95"
+dependencies = [
+ "approx",
+ "num-complex",
+ "num-traits",
+ "paste",
+ "wide",
 ]
 
 [[package]]
@@ -3204,6 +3377,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 
 [[package]]
+name = "typenum"
+version = "1.20.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
 name = "unarray"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3630,6 +3809,16 @@ dependencies = [
  "home",
  "rustix 0.38.44",
  "winsafe",
+]
+
+[[package]]
+name = "wide"
+version = "0.7.33"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0ce5da8ecb62bcd8ec8b7ea19f69a51275e91299be594ea5cc6ef7819e16cd03"
+dependencies = [
+ "bytemuck",
+ "safe_arch",
 ]
 
 [[package]]

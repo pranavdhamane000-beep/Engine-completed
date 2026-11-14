@@ -56,10 +56,39 @@ pub fn migrate_document(bytes: &[u8]) -> Result<crate::ProjectDocument, ProjectE
 fn migration_step(from: u32, value: Value) -> Result<Value, ProjectError> {
     match from {
         0 => migrate_v0_to_v1(value),
+        1 => migrate_v1_to_v2(value),
         other => Err(ProjectError::Migration(format!(
             "no migration path from schema version {other}"
         ))),
     }
+}
+
+/// v1 → v2 adds the WP19 face data.
+///
+/// A v1 document has no face at all; the migration adds the EMPTY face
+/// container so the rest of the document is carried over verbatim. Nothing
+/// is invented — no rig, no presets, no cues.
+fn migrate_v1_to_v2(value: Value) -> Result<Value, ProjectError> {
+    let mut obj = value
+        .as_object()
+        .ok_or_else(|| ProjectError::Migration("v1 document is not an object".into()))?
+        .clone();
+
+    obj.insert("schema_version".into(), json!(2));
+    // A v1 document that already carries face data (hand-edited) keeps it.
+    if !obj.contains_key("face") {
+        obj.insert(
+            "face".into(),
+            json!({
+                "rig": null,
+                "expressions": { "version": 1, "presets": {} },
+                "timeline": { "version": 1, "keys": [], "lanes": [] },
+                "cels": { "entries": {} },
+                "dialogue": { "version": 1, "lines": [] },
+            }),
+        );
+    }
+    Ok(Value::Object(obj))
 }
 
 /// v0 document shape (hex-documented historical draft):

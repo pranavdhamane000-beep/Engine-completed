@@ -9,15 +9,24 @@
 
 use crate::error::{SimError, SimResult};
 use anim_core::{FramePos, FrameRate, Rational};
+use serde::{Deserialize, Serialize};
 
 /// Absolute simulation tick (signed for timeline arithmetic; stateful
 /// replay supports ticks at or above zero — §14.7 "SimTick(0) is the
 /// initialized state").
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct SimTick(pub i64);
 
 impl SimTick {
     pub const ZERO: SimTick = SimTick(0);
+}
+
+impl Default for SimTick {
+    fn default() -> Self {
+        Self::ZERO
+    }
 }
 
 /// Fixed-rate simulation clock.

@@ -13,7 +13,11 @@
 pub(crate) mod opaque;
 pub(crate) mod ordered_2d;
 pub(crate) mod output;
+pub(crate) mod particles;
 pub(crate) mod post;
+pub(crate) mod post_chain;
+pub(crate) mod secondary;
+pub(crate) mod stylized;
 pub(crate) mod transparent;
 
 use crate::draw_list::DrawItem;

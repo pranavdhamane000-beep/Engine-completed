@@ -8,6 +8,7 @@
 //! No dependency on evaluation, rendering or editor crates.
 
 pub mod document;
+pub mod import;
 pub mod migrate;
 pub mod property;
 pub mod recovery;
@@ -26,6 +27,10 @@ pub use anim_core::{
 };
 
 pub use document::{ProjectDocument, PROJECT_SCHEMA_VERSION};
+pub use import::{
+    cues_from_table, envelope_from_pcm, import_animvis, viseme_by_name, viseme_name,
+    visemes_from_csv, visemes_from_phonetic_text, ImportError, VISEME_SET,
+};
 pub use migrate::migrate_document;
 pub use property::{Easing, PropertyKey, PropertyTrack, PropertyValue};
 pub use recovery::{
@@ -37,6 +42,24 @@ pub use save::{
 };
 pub use scene::{
     EventDefinition, EventKind, MarkerKind, NodeData, SceneData, SceneMarker, TrackData,
+};
+pub use schema::dialogue::{
+    CueSource, DialogueLine, DialogueScript, StableId, VisemeCue, VisemeId,
+    DIALOGUE_VERSION,
+};
+pub use schema::expression_library::{
+    EmotionFamily, ExpressionLibrary, ExpressionPreset, ExpressionPresetId,
+    EXPRESSION_LIBRARY_VERSION,
+};
+pub use schema::face_override::{
+    CelRef, DeformMask, FaceCelBlend, FaceCelLayer, FaceCelLibrary, FaceCelOverride,
+    FaceKey, OverrideId, FACE_OVERRIDE_VERSION,
+};
+pub use schema::face_rig::{
+    FaceChannel, FaceChannelId, FaceRig, FaceRigId, FaceZone, FACE_RIG_VERSION,
+};
+pub use schema::face_timeline::{
+    ActingLane, ActingLaneId, FaceKeyframe, FaceTimeline, FACE_TIMELINE_VERSION,
 };
 pub use schema::{
     canonical_json, document_hash, load_document, parse_document, validate_document,

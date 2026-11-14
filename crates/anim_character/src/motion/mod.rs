@@ -6,10 +6,12 @@ use crate::BoneId;
 use anim_core::Rational;
 use glam::DVec2;
 use serde::{Deserialize, Serialize};
+
 use std::collections::BTreeMap;
 
 /// Root transform.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RootTransform {
     pub position: DVec2,
     pub rotation: f64,
@@ -23,7 +25,8 @@ impl RootTransform {
 }
 
 /// Root motion delta between two poses.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+
+#[derive(Debug, Clone)]
 pub struct RootDelta {
     pub translation: DVec2,
     pub rotation: f64,
@@ -37,7 +40,8 @@ impl RootDelta {
 }
 
 /// Contact lock release condition.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+
+#[derive(Debug, Clone)]
 pub enum LockRelease {
     /// Release at specific frame.
     Frame(anim_core::FramePos),
@@ -48,7 +52,8 @@ pub enum LockRelease {
 }
 
 /// Contact lock for hand/foot pinning.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+
+#[derive(Debug, Clone)]
 pub struct ContactLock {
     pub active: bool,
     pub world_pin: DVec2,

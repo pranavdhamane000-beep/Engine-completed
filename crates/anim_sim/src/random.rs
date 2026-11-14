@@ -21,13 +21,14 @@ use anim_core::{domain_hash, NodeId};
 pub const RANDOM_ALGORITHM_VERSION: u32 = 1;
 /// Domain separator pinned here and in ADR-0009; changing it re-keys ALL
 /// streams (a version bump, not an edit).
-pub const PHILOX_KEY_DOMAIN: &[u8] = b"anim_engine/philox/v1";
+pub const PHILOX_KEY_DOMAIN: &[u8] = anim_core::philox::PHILOX_KEY_DOMAIN;
 
-const PHILOX_M0: u32 = 0xD2511F53;
-const PHILOX_M1: u32 = 0xCD9E8D57;
-const PHILOX_W0: u32 = 0x9E3779B9;
-const PHILOX_W1: u32 = 0xBB67AE85;
-pub const ROUNDS: u32 = 10;
+/// The pinned round count of the engine.
+pub use anim_core::philox::PHILOX_ROUNDS as ROUNDS;
+
+/// The ONE Philox implementation lives in `anim_core` so pure subsystems
+/// (WP19 face blink) can draw from it without depending on this crate.
+pub use anim_core::philox::philox4x32;
 
 /// Address of a random stream: WHO draws, for WHAT semantic purpose, at
 /// WHICH derivation version. Draw indices come from fixed semantic channel
@@ -86,29 +87,6 @@ impl StreamKey {
         ];
         (k_64, k2_64)
     }
-}
-
-/// The PUBLISHED Random123 KAT translation: philox4x32 with `rounds`
-/// applications. Counter is 4 u32 words, key 2 u32 words. Key bump happens
-/// AFTER each round application (known-answer-verified below); the u64
-/// stream keys split LITTLE-ENDIAN into the u32 key pair at call time.
-pub fn philox4x32(counter: [u32; 4], key: [u32; 2], rounds: u32) -> [u32; 4] {
-    let mut c = counter;
-    let mut k = [key[0], key[1]];
-    for _ in 0..rounds {
-        // one 64-bit product gives both halves
-        let p0 = (c[0] as u64) * (PHILOX_M0 as u64);
-        let p1 = (c[2] as u64) * (PHILOX_M1 as u64);
-        let hi0 = (p0 >> 32) as u32;
-        let lo0 = p0 as u32;
-        let hi1 = (p1 >> 32) as u32;
-        let lo1 = p1 as u32;
-        let out = [hi1 ^ c[1] ^ k[0], lo1, hi0 ^ c[3] ^ k[1], lo0];
-        // key bump AFTER each round application
-        k = [k[0].wrapping_add(PHILOX_W0), k[1].wrapping_add(PHILOX_W1)];
-        c = out;
-    }
-    c
 }
 
 /// Address-based u32 draw (spec §14.9). Counter words:

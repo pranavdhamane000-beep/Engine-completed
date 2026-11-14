@@ -1,0 +1,86 @@
+{
+  "registry_version": 1,
+  "particle_presets": {
+    "default": {
+      "emission_rate": 60.0,
+      "life_seconds": 1.0,
+      "speed": 50.0,
+      "spread": 0.5,
+      "gravity": [0.0, 98.0],
+      "drag": 0.98,
+      "wind": [0.0, 0.0],
+      "start_size": 4.0,
+      "end_size": 0.0,
+      "start_color": [1.0, 1.0, 1.0, 1.0],
+      "end_color": [1.0, 1.0, 1.0, 0.0],
+      "max_particles": 1024
+    },
+    "spark": {
+      "emission_rate": 120.0,
+      "life_seconds": 0.4,
+      "speed": 120.0,
+      "spread": 0.9,
+      "gravity": [0.0, 98.0],
+      "drag": 0.98,
+      "wind": [0.0, 0.0],
+      "start_size": 3.0,
+      "end_size": 0.0,
+      "start_color": [1.0, 0.85, 0.4, 1.0],
+      "end_color": [1.0, 0.3, 0.0, 0.0],
+      "max_particles": 1024
+    },
+    "smoke": {
+      "emission_rate": 20.0,
+      "life_seconds": 2.0,
+      "speed": 12.0,
+      "spread": 0.3,
+      "gravity": [0.0, 98.0],
+      "drag": 0.86,
+      "wind": [0.0, 0.0],
+      "start_size": 8.0,
+      "end_size": 24.0,
+      "start_color": [0.6, 0.6, 0.65, 0.8],
+      "end_color": [0.4, 0.4, 0.45, 0.0],
+      "max_particles": 1024
+    },
+    "dust": {
+      "emission_rate": 30.0,
+      "life_seconds": 1.5,
+      "speed": 8.0,
+      "spread": 1.2,
+      "gravity": [0.0, 12.0],
+      "drag": 0.98,
+      "wind": [0.0, 0.0],
+      "start_size": 2.0,
+      "end_size": 1.0,
+      "start_color": [0.8, 0.75, 0.65, 0.9],
+      "end_color": [0.7, 0.68, 0.6, 0.0],
+      "max_particles": 1024
+    }
+  },
+  "stylized_presets": {
+    "impact_flash": {
+      "duration_seconds": 0.25,
+      "layers": ["core", "halo", "sparks", "rim"],
+      "radius_scale": 1.5
+    },
+    "smear": {
+      "max_aspect": 6.0,
+      "orientation_blend": 0.5
+    },
+    "speed_lines": {
+      "count": 24,
+      "length": 40.0,
+      "jitter_domain": "anim_engine/vfx_speed_lines/v1"
+    },
+    "sword_trail": {
+      "max_points": 64,
+      "width_quantum": 0.25,
+      "degenerate_epsilon": 0.0001
+    },
+    "shockwave": {
+      "duration_seconds": 0.4,
+      "ease": "quadratic-out"
+    }
+  }
+}

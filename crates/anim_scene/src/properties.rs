@@ -61,14 +61,13 @@ fn u_exact(
     right: &anim_project::PropertyKey,
     t: &Rational,
 ) -> SceneResult<Rational> {
-    let span =
-        right.time.clone().checked_sub(left.time.clone()).map_err(SceneError::from)?;
+    let span = right.time.checked_sub(left.time).map_err(SceneError::from)?;
     if span.is_zero() {
         // duplicate times are a document invariant violation; fall back to
         // the left key rather than dividing by zero (defensive)
         return Ok(Rational::zero());
     }
-    let offset = t.clone().checked_sub(left.time.clone()).map_err(SceneError::from)?;
+    let offset = (*t).checked_sub(left.time).map_err(SceneError::from)?;
     offset.checked_div(span).map_err(SceneError::from)
 }
 

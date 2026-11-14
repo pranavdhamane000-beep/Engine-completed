@@ -132,10 +132,24 @@ fn floor_bigint_i64(n: &BigInt, d: i128) -> Result<i64, CoreError> {
 /// normalization, so fields are private and construction goes through
 /// `FramePos::new`.
 /// WP04 addition (ADR-0008): `PartialOrd`/`Ord` over (frame, subframe) —
+use std::ops::Sub;
+
 /// the canonical event sort key needs exact FramePos ordering; rational
 /// field ordering makes the derived ordering mathematically correct
 /// (frame-major, then exact subframe).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Default,
+    Serialize,
+    Deserialize,
+)]
 pub struct FramePos {
     frame: i64,
     subframe: Rational,
@@ -179,50 +193,45 @@ impl FramePos {
     pub fn subframe(&self) -> &Rational {
         &self.subframe
     }
+
+    /// Convert to f64 (lossy, for display/approximation only).
+    pub fn to_f64(&self) -> f64 {
+        self.frame as f64 + self.subframe.to_f64()
+    }
+
+    /// Construct from f64 (lossy, for display/approximation only).
+    ///
+    /// The subframe fraction is preserved to 1 part in 1_000_000 of a frame;
+    /// truncating it to zero would silently move the position to the frame
+    /// boundary.
+    pub fn from_f64(v: f64) -> Self {
+        const DEN: i128 = 1_000_000;
+        let frame = v.floor();
+        let frac = v - frame;
+        let mut num = (frac * DEN as f64).round() as i128;
+        if num >= DEN {
+            num = DEN - 1;
+        }
+        if num < 0 {
+            num = 0;
+        }
+        let subframe = Rational::new(num, DEN).unwrap_or_default();
+        Self { frame: frame as i64, subframe }
+    }
+}
+
+impl Sub for FramePos {
+    type Output = f64;
+
+    fn sub(self, rhs: Self) -> Self::Output {
+        self.to_f64() - rhs.to_f64()
+    }
 }
 
 impl Canonical for FramePos {
     fn append_canonical(&self, out: &mut Vec<u8>) {
         crate::hash::append_i64(out, self.frame);
         self.subframe.append_canonical(out);
-    }
-}
-
-impl Serialize for FramePos {
-    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct;
-        let mut st = s.serialize_struct("FramePos", 2)?;
-        st.serialize_field("frame", &self.frame)?;
-        st.serialize_field("subframe", &self.subframe)?;
-        st.end()
-    }
-}
-
-impl<'de> Deserialize<'de> for FramePos {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        #[derive(serde::Deserialize)]
-        struct Raw {
-            frame: i64,
-            subframe: Rational,
-        }
-        let raw = Raw::deserialize(d)?;
-        // Canonical round trip required: subframe must be in [0,1); a
-        // non-canonical encoding is rejected rather than silently carried
-        // (spec 10.11: never clamp invalid user data).
-        let in_range = raw.subframe.is_zero() || {
-            raw.subframe.num() >= 0
-                && raw.subframe.den() >= raw.subframe.num()
-                && raw.subframe.num() > 0
-        };
-        if !in_range {
-            return Err(serde::de::Error::custom(CoreError::SubframeOutOfRange(format!(
-                "{}+{}",
-                raw.frame,
-                raw.subframe.num()
-            ))));
-        }
-        FramePos::new(raw.frame, raw.subframe)
-            .map_err(|e| serde::de::Error::custom(e.to_string()))
     }
 }
 

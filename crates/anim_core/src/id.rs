@@ -98,6 +98,18 @@ typed_id!(
     /// A command in the undo history (WP04).
     CommandId, "command"
 );
+typed_id!(
+    /// A mechanic template in the action mechanics library (WP20).
+    MechanicTemplateId, "mechanictemplate"
+);
+typed_id!(
+    /// A mechanic instance applied to a character (WP20).
+    MechanicInstanceId, "mechanicinstance"
+);
+typed_id!(
+    /// A parameter of a mechanic template (WP20).
+    MechanicParamId, "mechanicparam"
+);
 
 // From implementations for TrackId conversions
 impl From<EventDefinitionId> for TrackId {
@@ -136,9 +148,63 @@ impl Canonical for Revision {
     }
 }
 
+/// A secondary motion chain identifier (spec §29, WP14).
+///
+/// The id lives in `anim_core` so the SCENE component and the COMMAND layer
+/// can reference a chain: `anim_scene` must not depend on `anim_sim`.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Default,
+    Serialize,
+    Deserialize,
+)]
+pub struct ChainId(pub u64);
+
+impl ChainId {
+    pub fn from_u64(v: u64) -> Self {
+        Self(v)
+    }
+
+    pub fn as_u64(self) -> u64 {
+        self.0
+    }
+}
+
+impl fmt::Display for ChainId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "chain:{}", self.0)
+    }
+}
+
+impl Canonical for ChainId {
+    fn append_canonical(&self, out: &mut Vec<u8>) {
+        crate::hash::append_u64(out, self.0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chain_ids_are_ordered_and_canonical() {
+        let a = ChainId::from_u64(1);
+        let b = ChainId::from_u64(2);
+        assert!(a < b);
+        assert_eq!(a.to_string(), "chain:1");
+        let mut out = Vec::new();
+        a.append_canonical(&mut out);
+        let mut out2 = Vec::new();
+        ChainId::from_u64(1).append_canonical(&mut out2);
+        assert_eq!(out, out2);
+    }
 
     #[test]
     fn revision_overflow_is_an_error_not_a_wrap() {

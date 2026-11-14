@@ -6,6 +6,7 @@
 //! `schema::validate_document` regardless of how fields were touched.
 
 use crate::scene::SceneData;
+use crate::schema::face_data::FaceData;
 use crate::{ProjectError, ProjectResult};
 use anim_assets::AssetManifest;
 use anim_core::{FrameRate, ProjectId, Revision, SceneId, SimulationSettings};
@@ -13,7 +14,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Bumped by migrations only (spec 12.5: sequential schema migrations).
-pub const PROJECT_SCHEMA_VERSION: u32 = 1;
+///
+/// v2 adds the WP19 face data (rig, expression library, face timeline, cel
+/// library and dialogue script).
+pub const PROJECT_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectDocument {
@@ -31,6 +35,10 @@ pub struct ProjectDocument {
     /// exactly as authored; validation checks invariants, never replaces).
     #[serde(default)]
     pub simulation: SimulationSettings,
+    /// WP19 face data (spec §41). `serde(default)` keeps pre-WP19 documents
+    /// loadable with an EMPTY face — the v1 → v2 migration adds exactly this.
+    #[serde(default)]
+    pub face: FaceData,
 }
 
 impl ProjectDocument {
@@ -45,6 +53,7 @@ impl ProjectDocument {
             assets: AssetManifest::new(),
             scenes: BTreeMap::new(),
             simulation: SimulationSettings::default(),
+            face: FaceData::new(),
         }
     }
 

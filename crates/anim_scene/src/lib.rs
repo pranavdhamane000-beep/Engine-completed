@@ -11,9 +11,11 @@
 //! Consumers (anim_sim/anim_render/anim_audio/editor/export) read
 //! snapshots read-only; this crate depends on NONE of them.
 
+pub mod action_events;
 pub mod animation;
 pub mod cache;
 pub mod camera;
+pub mod components;
 pub mod error;
 pub mod evaluator;
 pub mod events;
@@ -21,11 +23,18 @@ pub mod hierarchy;
 pub mod properties;
 pub mod snapshot;
 
+pub use action_events::{canonical_order, events_at, leg_at};
 pub use anim_core::{
     AssetId, EventOccurrenceId, FramePos, NodeId, Rational, Revision, SceneId,
 };
 pub use anim_project::{EventDefinition, EventKind};
 pub use cache::SceneCache;
+pub use components::{
+    ChainParams, ColliderId, ColliderShape, EmitterId, EmitterSpec, FollowDriverComponent,
+    PostEffectId, PostEffectKind, PostEffectRequest, SecondaryChainComponent,
+    StylizedEffectId, StylizedEffectKind, StylizedEffectRequest, WarmupSpec,
+    MAX_ENABLED_POST_EFFECTS,
+};
 pub use error::SceneError;
 pub use evaluator::{events_for_frame, SceneEvaluator};
 pub use snapshot::{

@@ -5,12 +5,13 @@
 //! FABRIK/CCD options and a damped-least-squares Jacobian option. Adds joint
 //! limits, IK/FK switching, root motion, contact locking, weighted pose
 //! blending, full-body stabilization, and hand/face-ready socket contracts.
-
 #![deny(clippy::all)]
 #![allow(clippy::multiple_crate_versions)]
 #![allow(clippy::indexing_slicing)]
 
 pub mod error;
+pub mod face;
+pub mod hand;
 pub mod ik;
 pub mod limits;
 pub mod motion;
@@ -100,8 +101,8 @@ mod tests {
 
     #[test]
     fn solver_constants_are_reasonable() {
-        assert!(solver_constants::FABRIK_MAX_ITERATIONS > 0);
-        assert!(solver_constants::CCD_MAX_ITERATIONS > 0);
-        assert!(solver_constants::JACOBIAN_MAX_ITERATIONS > 0);
+        assert!((1..=1000).contains(&solver_constants::FABRIK_MAX_ITERATIONS));
+        assert!((1..=10_000).contains(&solver_constants::CCD_MAX_ITERATIONS));
+        assert!((1..=1000).contains(&solver_constants::JACOBIAN_MAX_ITERATIONS));
     }
 }

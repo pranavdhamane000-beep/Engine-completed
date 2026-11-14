@@ -7,8 +7,11 @@ publish.workspace = true
 
 [dependencies]
 anim_core = { path = "../anim_core" }
+anim_actions = { path = "../anim_actions" }
+anim_assets = { path = "../anim_assets" }
 anim_project = { path = "../anim_project" }
 anim_commands = { path = "../anim_commands" }
+anim_scene = { path = "../anim_scene" }
 anim_audio = { path = "../anim_audio" }
 anim_export = { path = "../anim_export" }
 thiserror.workspace = true
@@ -18,6 +21,8 @@ serde_json.workspace = true
 
 [dev-dependencies]
 anim_core = { path = "../anim_core" }
+anim_actions = { path = "../anim_actions" }
+anim_assets = { path = "../anim_assets" }
 anim_project = { path = "../anim_project" }
 anim_commands = { path = "../anim_commands" }
 anim_export = { path = "../anim_export" }

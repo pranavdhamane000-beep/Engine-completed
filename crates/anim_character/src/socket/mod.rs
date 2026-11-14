@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Socket kind for different attachment types.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SocketKind {
     Hand { is_left: bool },
@@ -40,7 +41,7 @@ pub enum FaceSocketKind {
 }
 
 /// Socket definition.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Socket {
     pub id: SocketId,
     pub bone: BoneId,

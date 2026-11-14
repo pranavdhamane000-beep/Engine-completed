@@ -15,6 +15,10 @@ members = [
     "crates/anim_headless",
     "crates/anim_test_support",
     "crates/anim_character",
+    "crates/anim_combat",
+    "crates/anim_vfx",
+    "crates/anim_camera",
+    "crates/anim_actions",
 ]
 
 [workspace.package]
@@ -26,6 +30,7 @@ publish = false
 [workspace.dependencies]
 # Versions recorded per spec 5.1; each becomes referenced when its WP lands.
 serde = { version = "1", features = ["derive"] }
+serde_derive = "1"
 serde_json = "1"
 ash = "0.38"
 windows = { version = "0.62", features = ["Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Storage_FileSystem", "Win32_Foundation", "Win32_Security", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
@@ -56,6 +61,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 proptest = "1"
 criterion = "0.5"
 tempfile = "3"
+nalgebra = { version = "0.33", features = ["serde"] }
+bitflags = { version = "2", features = ["serde"] }
 pollster = "0.4"
 tokio = { version = "1", features = ["full"] }
 which = "6"

@@ -12,14 +12,13 @@ use crate::CharError;
 use crate::RigDefinitionId;
 use crate::SocketId;
 use crate::SocketKind;
-use serde::{Deserialize, Serialize};
+
 use std::collections::BTreeMap;
 
 /// Rig definition schema version.
 pub const RIG_SCHEMA_VERSION: u32 = 1;
 
 /// Authored rig definition (spec §27 "rest-pose authoring schema").
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RigDefinition {
     pub id: RigDefinitionId,
     pub schema_version: u32,

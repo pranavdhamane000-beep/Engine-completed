@@ -18,10 +18,14 @@ pub mod events;
 pub mod mode;
 pub mod particles;
 pub mod random;
+pub mod secondary;
 pub mod seek;
 pub mod springs;
+pub mod stages;
 pub mod state;
 pub mod step;
+pub mod steps;
+pub mod vfx_state;
 
 pub use anim_core::{FrameRate, NodeId, Rational, SimulationSettings};
 pub use checkpoint::{capture_checkpoint, restore_checkpoint, Checkpoint, CheckpointCache};
@@ -30,10 +34,17 @@ pub use error::SimError;
 pub use events::{TickSchedule, SIMULATION_INPUT_VERSION};
 pub use mode::SimulationMode;
 pub use random::{channel, purpose, random_f32, random_u32, StreamKey, ROUNDS};
+pub use secondary::{
+    build_chain_topology, compute_follow_through, integrate_spring_chain, stage_secondary,
+    warmup_chain, ChainId, SecondaryState, SpringNode, SpringParams,
+};
 pub use seek::seek;
+pub use stages::ActionPhaseStage;
 pub use state::{
     derive_particle_id, extract_frame, initial_state, Particle, SimState,
     SimulationContext, SimulationFrame, Spring, SpringBody, PARTICLE_HASH_DOMAIN,
     SIM_ALGORITHM_VERSION,
 };
 pub use step::{advance, prepare_export, step_once};
+pub use steps::{vfx_step, VfxStepOutput};
+pub use vfx_state::VfxState;

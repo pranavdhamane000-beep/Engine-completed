@@ -9,6 +9,7 @@ publish.workspace = true
 anim_core = { path = "../anim_core" }
 anim_assets = { path = "../anim_assets" }
 anim_project = { path = "../anim_project" }
+serde = { workspace = true, features = ["derive"] }
 thiserror.workspace = true
 
 [dev-dependencies]

@@ -122,8 +122,10 @@ fn write_failure_preserves_original_destination() {
 
 #[test]
 fn unsupported_schema_version_rejected_on_parse() {
+    // One version AHEAD of the supported version is rejected; the current
+    // version (2) is accepted.
     let full = serde_json::json!({
-        "schema_version": 2,
+        "schema_version": 3,
         "project_id": ProjectId::from_u128(1),
         "revision": 0,
         "frame_rate": "24/1",
@@ -134,7 +136,7 @@ fn unsupported_schema_version_rejected_on_parse() {
     let doc_result = parse_document(&bytes);
     assert!(matches!(
         doc_result,
-        Err(ProjectError::UnsupportedSchema { found: 2, supported: 1 })
+        Err(ProjectError::UnsupportedSchema { found: 3, supported: 2 })
     ));
 }
 
@@ -213,7 +215,7 @@ fn recovery_parse_error_preserves_files_and_reports_detail() {
 // ------------------------------------------------------------ migration
 
 #[test]
-fn migration_chain_v0_to_v1() {
+fn migration_chain_v0_to_current() {
     let v0 = serde_json::json!({
         "schema_version": 0,
         "project_id": ProjectId::from_u128(42),
@@ -230,13 +232,22 @@ fn migration_chain_v0_to_v1() {
     });
     let bytes = serde_json::to_vec(&v0).unwrap();
     let doc = migrate_document(&bytes).unwrap();
-    assert_eq!(doc.schema_version, 1);
+    assert_eq!(doc.schema_version, 2);
     assert_eq!(doc.revision, Revision(3));
     assert_eq!(doc.frame_rate.num, 24);
     let scene = doc.scenes.get(&SceneId::from_u128(7)).unwrap();
     assert_eq!(scene.name, "v0 arena");
     let glove = scene.nodes.get(&NodeId::from_u128(9)).unwrap();
     assert_eq!(glove.parent, Some(NodeId::from_u128(8)));
+    // The migration invents NOTHING: a pre-WP19 document has an empty face.
+    assert!(doc.face.is_empty());
+    // WP21 additive fields likewise arrive EMPTY at the current version.
+    for scene in doc.scenes.values() {
+        assert!(scene.timing.is_empty());
+        assert_eq!(scene.timing.version, anim_project::schema::TIMING_VERSION);
+        assert!(scene.annotations.is_empty());
+        assert_eq!(scene.annotations.version, anim_project::schema::ANNOTATIONS_VERSION);
+    }
     // migrated doc round trips (valid + canonicalizable)
     let h1 = document_hash(&doc).unwrap();
     let h2 = document_hash(&load_project_from(doc.clone())).unwrap();
@@ -245,6 +256,29 @@ fn migration_chain_v0_to_v1() {
     // wrapped serde round trip through canonical bytes
     let can = canonical_json(&doc).unwrap();
     parse_document(&can).unwrap();
+}
+
+#[test]
+fn migration_v1_to_v2_adds_an_empty_face_and_keeps_the_rest() {
+    // A v1 document (no face field at all) migrates to v2 with an empty face.
+    let v1 = serde_json::json!({
+        "schema_version": 1,
+        "project_id": ProjectId::from_u128(11),
+        "revision": 5,
+        "frame_rate": "24/1",
+        "assets": {"schema_version": 1, "records": {}},
+        "scenes": {},
+    });
+    let bytes = serde_json::to_vec(&v1).unwrap();
+    let doc = migrate_document(&bytes).unwrap();
+    assert_eq!(doc.schema_version, 2);
+    assert_eq!(doc.revision, Revision(5));
+    assert_eq!(doc.project_id, ProjectId::from_u128(11));
+    assert!(doc.face.is_empty());
+    // The migrated document round trips through canonical bytes unchanged.
+    let canonical = canonical_json(&doc).unwrap();
+    let again = parse_document(&canonical).unwrap();
+    assert_eq!(doc, again);
 }
 
 fn load_project_from(d: ProjectDocument) -> ProjectDocument {
@@ -260,7 +294,7 @@ fn migration_rejects_bad_shapes_typed() {
     let bytes = serde_json::to_vec(&v3).unwrap();
     assert!(matches!(
         migrate_document(&bytes),
-        Err(ProjectError::UnsupportedSchema { found: 3, supported: 1 })
+        Err(ProjectError::UnsupportedSchema { found: 3, supported: 2 })
     ));
 
     // v0 with a zero denominator → Migration typed failure

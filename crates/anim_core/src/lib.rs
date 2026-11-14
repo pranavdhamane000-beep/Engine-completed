@@ -12,6 +12,7 @@ pub mod error;
 pub mod hash;
 pub mod id;
 pub mod io;
+pub mod philox;
 pub mod rational;
 pub mod sim_config;
 pub mod time;
@@ -19,9 +20,11 @@ pub mod time;
 pub use error::CoreError;
 pub use hash::{domain_hash, domain_hash_hex, Canonical};
 pub use id::{
-    AssetId, CommandId, EventDefinitionId, EventOccurrenceId, NodeId, ProjectId, Revision,
-    SceneId, SpringEdgeId, TrackId,
+    AssetId, ChainId, CommandId, EventDefinitionId, EventOccurrenceId, MechanicInstanceId,
+    MechanicParamId, MechanicTemplateId, NodeId, ProjectId, Revision, SceneId,
+    SpringEdgeId, TrackId,
 };
+pub use philox::{philox4x32, philox_f32, philox_u32, PHILOX_ROUNDS};
 pub use rational::Rational;
 pub use sim_config::{EmitterSettings, SimulationSettings, SpringEdge};
 pub use time::{FramePos, FrameRange, FrameRate, SampleInterval};

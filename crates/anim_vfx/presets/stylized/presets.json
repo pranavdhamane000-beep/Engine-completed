@@ -1,0 +1,28 @@
+{
+  "comment": "Versioned stylized-effect preset library (spec 29). Preset content is snapshotted into the export bundle.",
+  "presets": {
+    "impact_flash": {
+      "duration_seconds": 0.25,
+      "layers": ["core", "halo", "sparks", "rim"],
+      "radius_scale": 1.5
+    },
+    "smear": {
+      "max_aspect": 6.0,
+      "orientation_blend": 0.5
+    },
+    "speed_lines": {
+      "count": 24,
+      "length": 40.0,
+      "jitter_domain": "anim_engine/vfx_speed_lines/v1"
+    },
+    "sword_trail": {
+      "max_points": 64,
+      "width_quantum": 0.25,
+      "degenerate_epsilon": 0.0001
+    },
+    "shockwave": {
+      "duration_seconds": 0.4,
+      "ease": "quadratic-out"
+    }
+  }
+}

@@ -9,6 +9,7 @@
 //! (→ anim_assets → anim_core). No rendering/editor/evaluation deps.
 
 pub mod command;
+pub mod commands;
 pub mod dry_run;
 pub mod envelope;
 pub mod history;

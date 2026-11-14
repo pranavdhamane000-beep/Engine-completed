@@ -154,7 +154,11 @@ pub fn move_keys(
                 "move_keys: property {property} on node {node} has no keys"
             )));
         }
-        // Remove the movers, remember their payload.
+        // Remove the movers, remember their payload. `carried[i]` is the
+        // payload of `pairs[i]` by construction — pairing by index, never
+        // by re-searching times, because a contiguous chain ((1→2) then
+        // (2→3)) makes an earlier rewrite satisfy a later `from` and
+        // silently walk every payload one key too far.
         let mut carried: Vec<anim_project::property::PropertyKey> = Vec::new();
         for (from, _to) in pairs {
             require_key(&track, from, "move_keys")?;
@@ -165,11 +169,7 @@ pub fn move_keys(
                 .expect("presence checked above");
             carried.push(track.keys.remove(idx));
         }
-        for (from, to) in pairs {
-            let key = carried
-                .iter_mut()
-                .find(|k| k.time == *from)
-                .expect("source key captured above");
+        for (key, (_, to)) in carried.iter_mut().zip(pairs.iter()) {
             key.time = *to;
         }
         for key in carried {

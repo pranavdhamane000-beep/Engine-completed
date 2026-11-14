@@ -200,6 +200,65 @@ fn moving_a_whole_block_onto_itself_succeeds_because_sources_free_first() {
 }
 
 #[test]
+fn moving_keys_along_a_contiguous_chain_carries_each_payload_with_its_own_key() {
+    let node = plain_node();
+    // Distinct adjacent whole-second times so every `to` equals the next
+    // `from` — the shape that aliases a re-searched carry list. Fixture
+    // times (0, 601/576, 2) never have a `to` hit another `from`, so the
+    // existing move tests cannot see this pairing.
+    //
+    // The chain keys are staged into the document BEFORE the processor is
+    // created: a multi-transaction undo replays inverses in reverse order,
+    // and placing them as four separate transactions would make the
+    // chain-move's undo collide with the later placements' deletions.
+    let mut seed = build_document();
+    {
+        let scene = seed.scenes.get_mut(&scene_id()).unwrap();
+        let track =
+            scene.nodes.get_mut(&node).unwrap().properties.get_mut("opacity").unwrap();
+        for (t, v) in [(1i128, 10.0f64), (2, 20.0), (3, 30.0), (4, 40.0)] {
+            track.upsert_key(PropertyKey {
+                time: rat(t, 1),
+                value: PropertyValue::Float(v),
+                easing: Easing::Linear,
+            });
+        }
+    }
+    let mut proc = CommandProcessor::new(seed);
+    let base_doc = proc.document().clone();
+    let chain = [1i128, 2, 3, 4];
+    let moves: Vec<KeyMove> = chain
+        .iter()
+        .map(|t| KeyMove {
+            node,
+            property: "opacity".into(),
+            from: rat(*t, 1),
+            to: rat(t + 1, 1),
+        })
+        .collect();
+    apply(
+        &mut proc,
+        "chain shift",
+        vec![Command::MoveKeys { scene_id: scene_id(), moves }],
+    );
+    let after = track(proc.document(), node, "opacity");
+    // Assert the VALUE AT EACH RESULTING TIME, not just the time set.
+    for (t, v) in [(2i128, 10.0f64), (3, 20.0), (4, 30.0), (5, 40.0)] {
+        assert_eq!(
+            after.key_at(&rat(t, 1)).unwrap().value,
+            PropertyValue::Float(v),
+            "key from {t} s must land at {} s with its own payload",
+            t + 1
+        );
+    }
+    proc.undo().unwrap();
+    same_content(proc.document(), &base_doc, "undo restores the pre-chain state exactly");
+    proc.redo().unwrap();
+    let redone = track(proc.document(), node, "opacity");
+    assert_eq!(redone.keys, after.keys, "redo reproduces the same value-time pairing");
+}
+
+#[test]
 fn scale_keys_stretches_about_the_anchor_and_inverts_exactly() {
     let mut proc = CommandProcessor::new(build_document());
     let base_doc = proc.document().clone();

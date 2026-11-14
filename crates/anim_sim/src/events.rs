@@ -17,7 +17,12 @@ use std::collections::BTreeMap;
 /// Version of the compiled simulation input schema. Bump ONLY when the
 /// canonical sort key, payload encoding or emitted event set changes —
 /// never for internal optimizations.
-pub const SIMULATION_INPUT_VERSION: u32 = 1;
+///
+/// v2 (ADR-0022): the occurrence tick is `ceil(t × rate)`, computed on the
+/// exact rational. v1's expression divided by the rate (`ceil(t ÷ rate)`),
+/// collapsing nearly every event toward tick 0 at 24 fps — a wrong-but-
+/// deterministic schedule, so hash equality never exposed it.
+pub const SIMULATION_INPUT_VERSION: u32 = 2;
 
 /// One entry in the flat compiled schedule. `tick` is the ABSOLUTE tick
 /// this event fires (ceil(t·rate) for the event's time). `priority` is
@@ -81,13 +86,28 @@ impl TickSchedule {
             let kind = def.kind;
             // Each definition generates occurrences at its scheduled times.
             // Occurrence i fires at time t_i = def.times[i].
-            // tick = ceil(t_i * rate).
+            // tick = ceil(t_i * rate) — v2 exact-rational formula.
             let rate_num = clock.rate.num as i128;
             let rate_den = clock.rate.den as i128;
 
             for (local_seq, time) in def.times.iter().enumerate() {
-                let tick_val =
-                    (time.num() * rate_den + rate_num - 1) / (time.den() * rate_num);
+                // tick = ceil(t × rate) = ceil((t.num × rate.num) /
+                // (t.den × rate.den)) on exact rationals, positive operands
+                // throughout, ceiling bias added to the product NUMERATOR
+                // against the product DENOMINATOR. Checked — no silent wrap.
+                let num = (time.num() as i128).checked_mul(rate_num).ok_or(
+                    SimError::TickOverflow(format!(
+                        "tick numerator overflow from {time} × rate"
+                    )),
+                )?;
+                let den = (time.den() as i128).checked_mul(rate_den).ok_or(
+                    SimError::TickOverflow(format!(
+                        "tick denominator overflow from {time} × rate"
+                    )),
+                )?;
+                let tick_val = num.checked_add(den - 1).ok_or(SimError::TickOverflow(
+                    format!("tick ceiling bias overflow from {time} × rate"),
+                ))? / den;
                 let tick = SimTick(tick_val.try_into().map_err(|_| {
                     SimError::TickOverflow(format!("tick from {time} × rate"))
                 })?);

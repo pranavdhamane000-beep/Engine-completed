@@ -93,7 +93,20 @@ pub fn measure_spacing(keys: &[KeySlot], rate: FrameRate) -> SpacingChart {
         // clock the evaluator uses.
         match exact_frame_distance(&a.time, &b.time, &rate) {
             Ok(frames) => {
-                let whole = frames.floor_to_i64().unwrap_or(0);
+                // A floor that does not fit i64 is an overflow, NOT a
+                // zero spacing: `unwrap_or(0)` used to publish
+                // whole_frames = 0 and fabricate a CoincidentFrames
+                // reading for times that are astronomically far apart.
+                let whole = match frames.floor_to_i64() {
+                    Ok(w) => w,
+                    Err(_) => {
+                        chart.diagnostics.push(SpacingDiagnostic::DistanceOverflow {
+                            from: a.frame.frame(),
+                            to: b.frame.frame(),
+                        });
+                        continue;
+                    }
+                };
                 if whole == 0 {
                     chart.diagnostics.push(SpacingDiagnostic::CoincidentFrames {
                         frame: a.frame.frame(),
@@ -167,14 +180,21 @@ pub fn try_measure_spacing(
     }
     let chart = measure_spacing(keys, rate);
     if chart.gaps.is_empty() {
-        return Err(TimingError::InsufficientSamples(
-            chart
-                .diagnostics
-                .iter()
-                .filter(|d| matches!(d, SpacingDiagnostic::DistanceOverflow { .. }))
-                .count(),
-            1,
-        ));
+        // The refusal must name what actually happened. Counting
+        // overflow diagnostics and passing that number as "samples
+        // available" claimed an empty row was merely short of samples.
+        let overflows = chart
+            .diagnostics
+            .iter()
+            .filter(|d| matches!(d, SpacingDiagnostic::DistanceOverflow { .. }))
+            .count();
+        if overflows > 0 {
+            return Err(TimingError::Validation(format!(
+                "spacing: {overflows} key distance(s) overflowed the frame representation; \
+                 nothing measurable remained"
+            )));
+        }
+        return Err(TimingError::InsufficientSamples(keys.len(), 2));
     }
     Ok(chart)
 }

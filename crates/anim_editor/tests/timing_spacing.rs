@@ -840,3 +840,78 @@ fn group_ids_used_by_exposure_tools_match_the_scene_nodes() {
         "exposure schedules are addressed per drawable group, so two nodes never collide"
     );
 }
+
+#[test]
+fn spacing_overflow_is_reported_as_overflow_never_as_zero_or_sample_count() {
+    use anim_editor::timing::{KeyOrigin, KeySlot};
+    use anim_project::StableId;
+    // Times far enough apart that the exact frame distance does not fit
+    // i64. Prime denominator 1_000_000_007 keeps both fractions
+    // unreduced; the numerator difference 2^120 (ticks) gives
+    // distance = 24·2^120 / 1_000_000_007 ≈ 3.2e27 frames — exact in
+    // i128 (2^124·3 intermediate reduces back under i128::MAX), past
+    // i64::MAX when floored. (An i64-scale numerator difference is only
+    // ~3.6e10 frames after the division — it FITS; a false fixture.)
+    let lo: i128 = 1i128 << 65;
+    let hi: i128 = lo + (1i128 << 120);
+    let den: i128 = 1_000_000_007;
+    let t0 = Rational::new(lo, den).unwrap();
+    let t1 = Rational::new(hi, den).unwrap();
+    let slot = |time: Rational, id: u64| KeySlot {
+        time,
+        frame: FramePos::new(1, Rational::zero()).unwrap(),
+        origin: KeyOrigin::Authored,
+        flags: anim_editor::timing::KeyFlags(0),
+        key: StableId::from_u64(id),
+    };
+    let keys = [slot(t0, 1), slot(t1, 2)];
+    let chart = measure_spacing(&keys, rate());
+    // The distance does not fit i64 frames. That is an overflow — NOT a
+    // zero spacing, and NOT coincident frames.
+    assert!(
+        chart.gaps.is_empty(),
+        "an overflowing distance must never be published with whole_frames = 0"
+    );
+    assert!(
+        chart
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d, SpacingDiagnostic::DistanceOverflow { .. })),
+        "the overflow must be reported: {:?}",
+        chart.diagnostics
+    );
+    assert!(
+        !chart
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d, SpacingDiagnostic::CoincidentFrames { .. })),
+        "overflow must not masquerade as coincident frames: {:?}",
+        chart.diagnostics
+    );
+    assert!(!chart.has_samples(), "no measurable gaps survived");
+    // The Result-shaped entry point must not smuggle a diagnostic COUNT
+    // into InsufficientSamples as if it were a sample count.
+    let err = try_measure_spacing(&keys, rate()).unwrap_err();
+    match err {
+        TimingError::Validation(message) => {
+            assert!(
+                message.contains("overflow"),
+                "error must name the overflow, got: {message}"
+            );
+        }
+        other => panic!("expected an overflow-named refusal, got {other:?}"),
+    }
+    // A genuinely tiny (sub-frame) gap keeps the CoincidentFrames reading:
+    // zero floors are legitimate only for distances that FIT.
+    let near =
+        [slot(Rational::new(0, 1).unwrap(), 3), slot(Rational::new(1, 48).unwrap(), 4)];
+    let fine = measure_spacing(&near, rate());
+    assert_eq!(fine.gaps.len(), 1, "a 12-tick (0.5 frame) gap measures");
+    assert_eq!(fine.gaps[0].whole_frames, 0);
+    assert!(
+        fine.diagnostics
+            .iter()
+            .any(|d| matches!(d, SpacingDiagnostic::CoincidentFrames { .. })),
+        "sub-frame spacing still reports coincident frames"
+    );
+}

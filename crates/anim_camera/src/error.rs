@@ -76,6 +76,12 @@ pub enum CameraError {
     /// Look-at degenerate (camera position equals target).
     #[error("degenerate look-at for camera {camera}")]
     DegenerateLookAt { camera: CameraId },
+
+    /// Feature documented in the API surface but not implemented in this
+    /// build (ADR-0022): the honest alternative to `todo!()`, which would
+    /// abort the CALLER'S process from inside a library.
+    #[error("unsupported: {0}")]
+    Unsupported(String),
 }
 
 /// Camera identifier.

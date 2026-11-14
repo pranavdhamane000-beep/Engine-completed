@@ -239,17 +239,26 @@ impl ActionAwareCameraPlanner {
     }
 
     /// Dry-run: propose command batch without mutating project state (spec §31 Interfaces).
+    ///
+    /// NOT IMPLEMENTED (ADR-0022) — returns `Err(Unsupported)` instead of
+    /// the previous `todo!()`, which aborted the caller's process. The
+    /// signature is now fallible so callers must handle the absence.
     pub fn dry_run(
         &self,
         _now: FramePos,
         _snapshot: &crate::SceneSnapshot,
         _sim: &crate::SimState,
         _events: &[crate::SceneEvent],
-    ) -> DryRunResult {
-        todo!("dry_run requires scene queries and planner implementation")
+    ) -> crate::error::CameraResult<DryRunResult> {
+        Err(crate::error::CameraError::Unsupported(
+            "dry_run requires scene queries and the planner implementation (see ADR-0022)"
+                .into(),
+        ))
     }
 
     /// Run: validate and apply command batch through CommandProcessor (spec §31 Interfaces).
+    ///
+    /// NOT IMPLEMENTED (ADR-0022): typed `Err(Unsupported)`, never `todo!()`.
     pub fn run(
         &mut self,
         _now: FramePos,
@@ -258,7 +267,10 @@ impl ActionAwareCameraPlanner {
         _events: &[crate::SceneEvent],
         _processor: &mut crate::CommandProcessor,
     ) -> crate::error::CameraResult<()> {
-        todo!("run requires planner implementation and CommandProcessor")
+        Err(crate::error::CameraError::Unsupported(
+            "run requires the planner implementation and CommandProcessor wiring (see ADR-0022)"
+                .into(),
+        ))
     }
 
     /// Set manual override protecting a camera channel (spec §31 Interfaces).
@@ -276,6 +288,8 @@ impl ActionAwareCameraPlanner {
     }
 
     /// Full re-plan: regenerate all segments from scratch (spec §31 Interfaces).
+    ///
+    /// NOT IMPLEMENTED (ADR-0022): typed `Err(Unsupported)`, never `todo!()`.
     pub fn replan_all(
         &mut self,
         _snapshot: &crate::SceneSnapshot,
@@ -283,10 +297,14 @@ impl ActionAwareCameraPlanner {
         _events: &[crate::SceneEvent],
         _processor: &mut crate::CommandProcessor,
     ) -> crate::error::CameraResult<()> {
-        todo!("replan_all requires full planner implementation")
+        Err(crate::error::CameraError::Unsupported(
+            "replan_all requires the full planner implementation (see ADR-0022)".into(),
+        ))
     }
 
     /// Incremental re-plan from a token (spec §31 Interfaces).
+    ///
+    /// NOT IMPLEMENTED (ADR-0022): typed `Err(Unsupported)`, never `todo!()`.
     pub fn replan_from(
         &mut self,
         _token: ReplanToken,
@@ -295,7 +313,10 @@ impl ActionAwareCameraPlanner {
         _events: &[crate::SceneEvent],
         _processor: &mut crate::CommandProcessor,
     ) -> crate::error::CameraResult<()> {
-        todo!("replan_from requires incremental planner implementation")
+        Err(crate::error::CameraError::Unsupported(
+            "replan_from requires the incremental planner implementation (see ADR-0022)"
+                .into(),
+        ))
     }
 
     /// Query current plan segments (spec §31 Interfaces).

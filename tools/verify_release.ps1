@@ -18,7 +18,7 @@
 param(
     [switch]$SkipLongExport,
     [switch]$SkipDeterminism10k,
-    [string]$TargetDir = "C:\Users\Pranav\AppData\Local\anim_engine_target"
+    [string]$TargetDir = "D:\spare\anim_engine_target"
 )
 
 $ErrorActionPreference = "Stop"
@@ -53,6 +53,20 @@ $env:CARGO_TARGET_DIR = $TargetDir
 cargo fmt --all -- --check
 if ($LASTEXITCODE -ne 0) { Write-Fail "cargo fmt --check failed" }
 Write-Pass "Format check passed"
+
+# 3b. No todo!/unimplemented! in shipped library code (ADR-0022).
+# A todo!/unimplemented! in crates/*/src aborts the CALLER's process at
+# runtime; release candidates must carry typed errors instead.
+Write-Status "3b/12 Scanning crates/*/src for todo!/unimplemented!..."
+$macroHits = Get-ChildItem -Path (Join-Path $repoRoot "crates") -Recurse -Filter *.rs |
+    Where-Object { $_.FullName -like "*\src\*" } |
+    Select-String -Pattern '\b(todo|unimplemented)\s*!\s*\(' |
+    Where-Object { -not ($_.Line.TrimStart().StartsWith('//')) }
+if ($macroHits) {
+    $macroHits | ForEach-Object { Write-Host "    $($_.Path):$($_.LineNumber): $($_.Line.Trim())" -ForegroundColor Red }
+    Write-Fail "todo!/unimplemented! found in shipped library code (use typed Err(Unsupported) - ADR-0022)"
+}
+Write-Pass "No todo!/unimplemented! in crates/*/src"
 
 # 4. Cargo clippy --workspace --all-targets -D warnings
 Write-Status "4/12 Running cargo clippy --workspace --all-targets -D warnings..."

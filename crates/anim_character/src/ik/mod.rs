@@ -16,7 +16,7 @@ pub use switch::{blend_ik_fk, lerp_angle};
 pub use two_bone::solve_two_bone;
 // Types are re-exported from crate root (defined in types.rs)
 
-use crate::error::CharResult;
+use crate::error::{CharError, CharResult};
 use crate::pose::Pose;
 use crate::skeleton::Skeleton;
 use crate::{IkChain, IkTarget, SolveOutcome, SolverKind};
@@ -46,11 +46,19 @@ pub fn solve_ik(
 }
 
 /// Full-body solve entry point (spec §27 Internal logic).
+///
+/// NOT IMPLEMENTED in this build (ADR-0022): the full-body pass needs the
+/// anim_sim integration. Returns a typed `Err(Unsupported)` — a `todo!()`
+/// here aborted the caller's process, which for an export run killed the
+/// whole job.
 pub fn solve_full_body(
     _state: &crate::CharacterState,
     _at: anim_core::FramePos,
 ) -> CharResult<crate::ResolvedCharacter> {
-    todo!("solve_full_body requires anim_sim integration")
+    Err(CharError::Unsupported(
+        "solve_full_body requires the anim_sim integration (not implemented; see ADR-0022)"
+            .into(),
+    ))
 }
 
 #[cfg(test)]

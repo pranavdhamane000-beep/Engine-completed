@@ -58,6 +58,12 @@ pub enum CharError {
     #[error("IK diverged for chain {chain} after {iterations} iterations: reverted to last bounded pose")]
     Diverging { chain: IkChainId, iterations: usize },
 
+    /// Feature documented in the API surface but not implemented in this
+    /// build (ADR-0022): the honest alternative to `todo!()`, which would
+    /// abort the CALLER'S process from inside a library.
+    #[error("unsupported: {0}")]
+    Unsupported(String),
+
     /// Non-finite value detected.
     #[error("non-finite value in {context}: {value}")]
     NonFinite { context: String, value: f64 },

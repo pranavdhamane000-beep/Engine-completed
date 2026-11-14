@@ -344,7 +344,13 @@ impl TimingData {
             }
             g.validate().map_err(|e| ProjectError::Validation(format!("timing: {e}")))?;
         }
-        for map in self.exposures.values() {
+        for (group, map) in &self.exposures {
+            if map.group != *group {
+                return Err(ProjectError::Validation(format!(
+                    "timing: exposure map key {} disagrees with payload group {}",
+                    group.0, map.group.0
+                )));
+            }
             map.validate().map_err(|e| ProjectError::Validation(format!("timing: {e}")))?;
         }
         self.preferences

@@ -169,8 +169,13 @@ pub fn parse_external(json: &Value) -> TimingResult<ClipboardPayloadV1> {
             }
         }
     }
-    let payload: ClipboardPayloadV1 = serde_json::from_value(json.clone())
+    let mut payload: ClipboardPayloadV1 = serde_json::from_value(json.clone())
         .map_err(|e| TimingError::Validation(format!("clipboard: schema rejected: {e}")))?;
+    // Canonicalize BEFORE validating: `digest()` sorts internally, so
+    // rejecting a legitimate payload for its arrival order would make
+    // intake disagree with hashing (WP21 repair). Field/version gates
+    // above remain strict — this only forgives ORDER, nothing else.
+    payload.canonicalize();
     payload.validate().map_err(|e| TimingError::Validation(format!("clipboard: {e}")))?;
     Ok(payload)
 }

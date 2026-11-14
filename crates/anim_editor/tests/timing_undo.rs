@@ -750,6 +750,45 @@ fn external_clipboard_text_is_version_and_field_gated() {
     assert!(clipboard::parse_external(&serde_json::json!([])).is_err());
 }
 
+#[test]
+fn out_of_order_external_payload_is_canonicalized_not_rejected() {
+    // Two distinct entries so arrival order can actually differ.
+    let a = ClipboardKey {
+        node: plain_node(),
+        property: "opacity".into(),
+        time: rat(0, 1),
+        value: PropertyValue::Float(1.0),
+        easing: Easing::Linear,
+    };
+    let b = ClipboardKey {
+        node: plain_node(),
+        property: "translation_x".into(),
+        time: rat(1, 1),
+        value: PropertyValue::Float(2.0),
+        easing: Easing::Linear,
+    };
+    let canonical = ClipboardPayloadV1::new(vec![a.clone(), b.clone()]);
+    assert_eq!(canonical.entries[0].property, "opacity"); // sanity: sorted
+    let mut shuffled = clipboard::to_json(&canonical).unwrap();
+    let entries = shuffled["entries"].as_array_mut().unwrap();
+    entries.reverse();
+    // Same legitimate animation data, non-canonical arrival order: intake
+    // must canonicalize (the way digest() already sorts) rather than
+    // reject on arrival order.
+    let parsed = clipboard::parse_external(&shuffled)
+        .expect("out-of-order but legitimate payload must be accepted");
+    assert_eq!(parsed, canonical, "parsing lands on the canonical payload");
+    assert_eq!(
+        parsed.digest().unwrap(),
+        canonical.digest().unwrap(),
+        "intake and hashing must agree on the same data"
+    );
+    // Field/version gates above stay strict — acceptance is order-only.
+    let mut bad = shuffled.clone();
+    bad["entries"][0]["surprise"] = serde_json::json!(1);
+    assert!(clipboard::parse_external(&bad).is_err());
+}
+
 // ------------------------------------------------------- holds/compaction
 
 #[test]

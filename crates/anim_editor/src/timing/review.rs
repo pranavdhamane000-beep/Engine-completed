@@ -262,12 +262,19 @@ impl TimingReport {
     /// batch cache can prove a re-analysis produced the identical result
     /// across threads and cache states (§43 validation).
     pub fn digest(&self) -> [u8; 32] {
+        // Variable-length fields are LENGTH-FRAMED (u64 LE + bytes): raw
+        // concatenation collided ("ab","c") with ("a","bc") — different
+        // rows, same digest, a silently empty comparator.
+        fn framed(out: &mut Vec<u8>, s: &str) {
+            out.extend_from_slice(&(s.len() as u64).to_le_bytes());
+            out.extend_from_slice(s.as_bytes());
+        }
         let mut payload = Vec::new();
         payload.extend_from_slice(&self.document_digest.0);
         self.shot.append_canonical(&mut payload);
         for row in &self.rows {
-            payload.extend_from_slice(row.subject.as_bytes());
-            payload.extend_from_slice(row.leg.as_bytes());
+            framed(&mut payload, &row.subject);
+            framed(&mut payload, &row.leg);
             payload.extend_from_slice(&[row.verdict_code()]);
             for value in
                 [row.measured_frames, Some(row.minimum_frames), Some(row.maximum_frames)]
@@ -277,14 +284,17 @@ impl TimingReport {
             payload.push(row.source.confidence());
         }
         for phase in &self.phases {
-            payload.extend_from_slice(phase.leg.as_bytes());
+            framed(&mut payload, &phase.leg);
             payload.extend_from_slice(&phase.start.frame().to_le_bytes());
             payload.extend_from_slice(&phase.frames.to_le_bytes());
             payload.push(phase.source.confidence());
         }
         for warning in &self.warnings {
-            payload.extend_from_slice(warning.code.as_bytes());
-            payload.extend_from_slice(warning.message.as_bytes());
+            framed(&mut payload, &warning.code);
+            framed(&mut payload, &warning.message);
+            // `at` is part of the diagnostic identity: the same text at
+            // a different frame is a different finding.
+            payload.extend_from_slice(&warning.at.unwrap_or(i64::MIN).to_le_bytes());
         }
         // Silhouettes and arcs contribute their summary lines, which are
         // themselves deterministic functions of their inputs.

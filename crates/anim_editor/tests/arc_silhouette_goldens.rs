@@ -933,3 +933,51 @@ fn face_rows_are_visible_in_the_model_but_never_in_the_analysis_paths() {
     };
     assert!(analyze(&document, &bogus).is_err());
 }
+
+#[test]
+fn report_digest_frames_strings_and_includes_diagnostic_positions() {
+    use anim_editor::timing::review::{Diagnostic, ReviewRow, TimingReport, Verdict};
+    let digest = anim_project::schema::document_hash(&build_document()).unwrap();
+
+    let report_with = |subject: &str, leg: &str| TimingReport {
+        shot: scene_id(),
+        document_digest: digest,
+        rows: vec![ReviewRow {
+            subject: subject.into(),
+            leg: leg.into(),
+            verdict: Verdict::Pass,
+            measured_frames: Some(4),
+            minimum_frames: 2,
+            maximum_frames: 8,
+            source: anim_editor::timing::PhaseSource::Authored,
+        }],
+        arcs: Vec::new(),
+        silhouettes: Vec::new(),
+        phases: Vec::new(),
+        warnings: Vec::new(),
+    };
+    // ("ab","c") and ("a","bc") concatenate to the same byte run but are
+    // different rows — length framing must separate them.
+    let ab_c = report_with("ab", "c").digest();
+    let a_bc = report_with("a", "bc").digest();
+    assert_ne!(ab_c, a_bc, "digest must length-frame subject/leg boundaries");
+
+    let warn_with = |code: &str, message: &str, at: Option<i64>| TimingReport {
+        warnings: vec![Diagnostic { code: code.into(), message: message.into(), at }],
+        ..report_with("x", "y")
+    };
+    assert_ne!(
+        warn_with("la", "gb", None).digest(),
+        warn_with("l", "agb", None).digest(),
+        "digest must length-frame diagnostic code/message boundaries"
+    );
+    // `at` is part of a diagnostic's identity: omitting it made reports
+    // differing only in event position collide.
+    assert_ne!(
+        warn_with("c", "m", None).digest(),
+        warn_with("c", "m", Some(7)).digest(),
+        "digest must include Diagnostic.at"
+    );
+    // Identical reports still agree (framing must not destabilize).
+    assert_eq!(report_with("ab", "c").digest(), ab_c);
+}

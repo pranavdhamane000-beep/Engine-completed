@@ -22,7 +22,7 @@ pub fn download_texture(
     label: &'static str,
 ) -> RenderResult<Vec<u8>> {
     let extent = texture.size();
-    let bytes_per_pixel = block_bytes(texture.format());
+    let bytes_per_pixel = block_bytes(texture.format())?;
     let bytes_per_row = padded_bytes_per_row(bytes_per_pixel, extent.width);
     let buffer_size = u64::from(bytes_per_row) * u64::from(extent.height);
 
@@ -88,22 +88,26 @@ pub fn unpad_rows(
 
 /// Bytes per texel block of every format this crate produces or reads.
 /// Unknown formats are a hard error (never a silent guess).
-pub fn block_bytes(format: wgpu::TextureFormat) -> u32 {
+pub fn block_bytes(format: wgpu::TextureFormat) -> crate::error::RenderResult<u32> {
     match format {
         wgpu::TextureFormat::Rgba16Float
         | wgpu::TextureFormat::Rgba16Unorm
-        | wgpu::TextureFormat::Rgba16Uint => 8,
+        | wgpu::TextureFormat::Rgba16Uint => Ok(8),
         wgpu::TextureFormat::Rgba8Unorm
         | wgpu::TextureFormat::Rgba8UnormSrgb
         | wgpu::TextureFormat::Rgba8Uint
         | wgpu::TextureFormat::Bgra8Unorm
-        | wgpu::TextureFormat::Bgra8UnormSrgb => 4,
-        wgpu::TextureFormat::Rgba32Float | wgpu::TextureFormat::Rgba32Uint => 16,
+        | wgpu::TextureFormat::Bgra8UnormSrgb => Ok(4),
+        wgpu::TextureFormat::Rgba32Float | wgpu::TextureFormat::Rgba32Uint => Ok(16),
         other => {
             if let Some(size) = other.block_copy_size(None) {
-                return size;
+                return Ok(size);
             }
-            unreachable!("unhandled format {other:?} lacks a block size");
+            // Not unreachable: the format is caller-chosen (texture
+            // formats are open), and an exotic format lacking a block
+            // size must refuse typed, not abort the export process
+            // (ADR-0022 T2.f item 23).
+            Err(crate::error::RenderError::UnsupportedReadbackFormat(format!("{other:?}")))
         }
     }
 }

@@ -42,6 +42,12 @@ pub enum RenderError {
     #[error("node {0}: z {1} exceeds MAX_SCENE_Z (particle band would be defeated)")]
     ZOutOfRange(String, f64),
 
+    /// A caller-chosen texture format with no block copy size. The
+    /// pre-fix path called unreachable!() for it, aborting the export
+    /// process from a library (ADR-0022 T2.f item 23).
+    #[error("unsupported readback texture format: {0}")]
+    UnsupportedReadbackFormat(String),
+
     #[error("malformed snapshot: {0}")]
     InvalidSnapshot(String),
 

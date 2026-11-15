@@ -153,7 +153,7 @@ impl RenderedScene {
         queue: &wgpu::Queue,
     ) -> RenderResult<Vec<u8>> {
         let padded = self.readback_output(device, queue)?;
-        let bpp = crate::readback::block_bytes(self.format);
+        let bpp = crate::readback::block_bytes(self.format)?;
         crate::readback::unpad_rows(&padded, bpp, self.extent.width, self.extent.height)
     }
 }

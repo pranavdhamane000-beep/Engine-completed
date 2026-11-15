@@ -66,7 +66,14 @@ impl SceneEvaluator {
         let mut poses: BTreeMap<anim_core::NodeId, BasicPose> = BTreeMap::new();
 
         for id in order {
-            let node = scene.nodes.get(&id).expect("traversal proved existence");
+            // "traversal proved existence" held by construction, but a
+            // library expect() is still an abort the caller cannot
+            // handle: typed refusal (ADR-0022 T2.f item 23).
+            let node = scene.nodes.get(&id).ok_or_else(|| {
+                SceneError::HierarchyCycle(format!(
+                    "node {id} vanished between traversal and evaluation"
+                ))
+            })?;
             let pose: LocalPose = local_pose(node, &t)?;
             let local = pose.transform;
             let world = match node.parent {
@@ -121,10 +128,16 @@ impl SceneEvaluator {
                 if containing.frame() != position.frame() {
                     continue;
                 }
-                // exact-time membership asserted against the window (defense
-                // in depth for the ownership rule)
+                // exact-time membership VALIDATED against the window
+                // (a debug_assert panics debug builds - including a
+                // debug-build export run - and is invisible in release;
+                // typed refusal instead, ADR-0022 T2.f item 23).
                 let time_exact = document.frame_rate.time_of(containing)?;
-                debug_assert!(time_exact >= window_start && time_exact < window_end);
+                if !(time_exact >= window_start && time_exact < window_end) {
+                    return Err(SceneError::TimeOverflow(format!(
+                        "event frame {time_exact} outside position window [{window_start}, {window_end})"
+                    )));
+                }
 
                 match def.kind {
                     EventKind::Cue => audio_cues.push(AudioCue {

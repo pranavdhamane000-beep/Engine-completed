@@ -69,8 +69,13 @@ fn resolve_active_camera(
     camera_nodes: &[(NodeId, &anim_project::NodeData)],
     position: FramePos,
 ) -> SceneResult<NodeId> {
-    // default BEFORE any cut: the lowest-NodeId camera
-    let default = camera_nodes.iter().map(|(id, _)| *id).min().unwrap();
+    // default BEFORE any cut: the lowest-NodeId camera. The unwrap
+    // aborted the library on an empty camera set (defense-in-depth:
+    // the public evaluation path guards upstream); typed refusal
+    // instead (ADR-0022 T2.f item 23).
+    let Some(default) = camera_nodes.iter().map(|(id, _)| *id).min() else {
+        return Err(SceneError::UnknownCamera("scene has no camera nodes".into()));
+    };
 
     let cuts = cut_markers(&scene.markers);
     // the latest cut at or before the position

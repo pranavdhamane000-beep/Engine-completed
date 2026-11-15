@@ -135,7 +135,16 @@ pub fn process_emitters(
     let emitters = scene.emitters; // owned snapshot of settings
 
     for (emitter_id, settings) in &emitters {
-        let origin = origins.get(emitter_id).copied().unwrap_or([0.0; 3]);
+        // A dangling emitter (registered in scene.emitters but with no
+        // origin node in the evaluated frame) used to spawn silently at
+        // the WORLD ORIGIN via unwrap_or([0.0; 3]) - a fabricated
+        // position dressed as a default. Typed refusal instead
+        // (ADR-0022 T2.f item 23).
+        let origin = origins.get(emitter_id).copied().ok_or_else(|| {
+            SimError::MissingInput(format!(
+                "emitter {emitter_id} has no origin node in the evaluated frame"
+            ))
+        })?;
 
         // ---- exact emission accumulator: emission += spawn_rate · dt ----
         let add = rate_times_dt(settings.spawn_rate, &state.clock)?;
@@ -243,8 +252,14 @@ pub fn process_emitters(
             state.particles.insert(idx, particle);
         }
 
-        *state.next_generation.get_mut(emitter_id).unwrap() = generation + 1;
-        *state.next_ordinal.get_mut(emitter_id).unwrap() = ordinal_base + spawn_count;
+        // ENTRY writes, not get_mut().unwrap(): a state that was
+        // restored or hand-edited (anything not straight from
+        // initial_state) legitimately lacks counter entries; the reads
+        // above already treat absence as 0, so the writes must create
+        // the entry the same way instead of aborting the SIM with a
+        // panic (ADR-0022 T2.f item 23).
+        *state.next_generation.entry(*emitter_id).or_insert(0) = generation + 1;
+        *state.next_ordinal.entry(*emitter_id).or_insert(0) = ordinal_base + spawn_count;
         total_spawned += spawn_count;
     }
 

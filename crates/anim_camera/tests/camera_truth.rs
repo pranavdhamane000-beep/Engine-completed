@@ -441,3 +441,166 @@ fn rack_focus_progress_is_time_driven_not_call_driven() {
 
 #[allow(dead_code)]
 fn state_marker(_s: MovementState) {}
+
+// ---------------------------------------------------------------------------
+// T2.d3a: collision/occlusion Unsupported, trauma and CameraCut from
+// authored data instead of UUID bits (user decisions, ADR-0022 T2.d)
+// ---------------------------------------------------------------------------
+
+use anim_camera::CameraError;
+use anim_core::EventOccurrenceId;
+use anim_core::NodeId;
+
+fn input_at_events(
+    doc: &ProjectDocument,
+    scene_id: anim_core::SceneId,
+    frame: i64,
+    events: Vec<anim_camera::SceneEvent>,
+    cut_at_start: bool,
+) -> MovementInput {
+    let snapshot = SceneEvaluator::evaluate(doc, scene_id, fp(frame)).expect("evaluate");
+    MovementInput {
+        snapshot,
+        segment: ShotSegment {
+            id: SegmentId::from_u64(1),
+            shot_id: ShotId::from_u64(1),
+            start: fp(frame),
+            end: fp(1000),
+            subject: SubjectSelection {
+                primary: None,
+                secondary: None,
+                reason: SelectionReason::Authored,
+            },
+            distance: DistanceLevel::Medium,
+            beat_tag: None,
+            camera_solution: CameraSolution {
+                position: glam::DVec3::ZERO,
+                orientation: glam::DQuat::IDENTITY,
+                fov: Rational::new(45, 1).unwrap(),
+                ortho_size: None,
+                aspect: 16.0 / 9.0,
+                distance_level: DistanceLevel::Medium,
+            },
+            cut_at_start,
+        },
+        base_pose: CameraPose::default(),
+        events,
+    }
+}
+
+fn note_event(occur: u128, source: NodeId) -> anim_camera::SceneEvent {
+    anim_camera::SceneEvent {
+        occurrence_id: EventOccurrenceId::from_u128(occur),
+        time: fp(1),
+        priority: 0,
+        source_id: source,
+        local_sequence: 0,
+        kind: anim_project::EventKind::Note,
+    }
+}
+
+fn doc_with_node(
+    name: &str,
+    id: u128,
+    node: u128,
+) -> (ProjectDocument, anim_core::SceneId) {
+    let (mut doc, scene_id) = fixture_doc(name, id);
+    let scene = doc.scenes.get_mut(&scene_id).expect("scene");
+    scene.nodes.insert(
+        NodeId::from_u128(node),
+        anim_project::NodeData {
+            name: "subject".into(),
+            parent: None,
+            asset: None,
+            properties: Default::default(),
+        },
+    );
+    (doc, scene_id)
+}
+
+/// Decision (1): collision/occlusion have no collider source in
+/// MovementInput; the layers must refuse with a typed Unsupported
+/// instead of bumping a counter every tick while claiming to resolve.
+#[test]
+fn collision_and_occlusion_layers_refuse_with_typed_unsupported() {
+    let (doc, scene_id) = doc_with_node(
+        "cam_col",
+        0xD060_0000_0000_0000_0000_0000_0000_0001,
+        0xD060_0000_0000_0000_0000_0000_0000_00AA,
+    );
+    for layer in [LayerMask::COLLISION, LayerMask::OCCLUSION] {
+        let mut config = MovementConfig::default();
+        config.active_layers = layer;
+        let mut controller =
+            MovementController::new(CameraId::from_u64(21), config).expect("controller");
+        let result =
+            controller.step(SimTick(1), &input_at_events(&doc, scene_id, 1, vec![], false));
+        assert!(
+            matches!(result, Err(CameraError::Unsupported(_))),
+            "an active {:?} layer must refuse with Unsupported, got {:?}",
+            layer,
+            result.as_ref().map(|_| ())
+        );
+    }
+}
+
+/// Decision (2): trauma impact is the AUTHORED config scale applied at
+/// the event source node's REAL world position. Pre-fix, intensity and
+/// origin were fabricated from the occurrence UUID (seed % 1000 and
+/// bits >>10 / >>20), so two events at the same node produced
+/// different trauma purely from their id bits.
+#[test]
+fn trauma_impact_follows_authored_scale_not_event_id_bits() {
+    let (doc, scene_id) = doc_with_node(
+        "cam_trauma",
+        0xD061_0000_0000_0000_0000_0000_0000_0001,
+        0xD061_0000_0000_0000_0000_0000_0000_00BB,
+    );
+    let node = NodeId::from_u128(0xD061_0000_0000_0000_0000_0000_0000_00BB);
+
+    let trauma_for = |occur: u128| -> f64 {
+        let mut config = MovementConfig::default();
+        config.active_layers = LayerMask::TRAUMA;
+        let mut controller =
+            MovementController::new(CameraId::from_u64(22), config).expect("controller");
+        let input =
+            input_at_events(&doc, scene_id, 1, vec![note_event(occur, node)], false);
+        controller.step(SimTick(1), &input).expect("step");
+        controller.capture_state().expect("state").trauma.trauma
+    };
+
+    let a = trauma_for(1);
+    let b = trauma_for(50007); // different seed % 1000 bits, same authored event shape
+    assert!(a > 0.0 && b > 0.0, "an authored impact must register (a {a}, b {b})");
+    assert!(
+        (a - b).abs() < 1e-12,
+        "two identical authored events must produce IDENTICAL trauma (authored scale, real \
+         position); got {a} vs {b} - id-dependent values are the pre-fix UUID-bit fabrication"
+    );
+}
+
+/// Decision (2) continued: CameraCut history invalidation follows the
+/// AUTHORED segment.cut_at_start flag at the segment boundary, not
+/// `seed % 97 == 0` on the event UUID.
+#[test]
+fn camera_cut_invalidation_reads_the_authored_flag() {
+    let (doc, scene_id) = doc_with_node(
+        "cam_cut",
+        0xD062_0000_0000_0000_0000_0000_0000_0001,
+        0xD062_0000_0000_0000_0000_0000_0000_00CC,
+    );
+    let node = NodeId::from_u128(0xD062_0000_0000_0000_0000_0000_0000_00CC);
+    let mut config = MovementConfig::default();
+    config.active_layers = LayerMask::TRAUMA;
+    let mut controller =
+        MovementController::new(CameraId::from_u64(23), config).expect("controller");
+    // occurrence id 1 => seed % 97 != 0; pre-fix this NEVER invalidated.
+    // cut_at_start true at the segment start => post-fix it MUST.
+    let input = input_at_events(&doc, scene_id, 1, vec![note_event(1, node)], true);
+    let frame = controller.step(SimTick(1), &input).expect("step");
+    assert!(
+        frame.history_invalidated,
+        "an authored cut_at_start at the segment boundary must invalidate the history \
+         regardless of the event id bits (pre-fix the flag was ignored entirely)"
+    );
+}

@@ -80,11 +80,22 @@ impl MovementController {
         if self.config.active_layers.contains(LayerMask::RACK_FOCUS) {
             self.update_rack_focus(elapsed);
         }
+        // COLLISION and OCCLUSION refuse with a typed Unsupported
+        // (user decision, ADR-0022 T2.d): honest resolution needs a
+        // collider/occluder source and MovementInput carries none.
+        // The pre-fix updates bumped a counter EVERY tick while the
+        // layers claimed to resolve camera-vs-scene.
         if self.config.active_layers.contains(LayerMask::COLLISION) {
-            self.update_collision();
+            return Err(crate::CameraError::Unsupported(
+                "COLLISION layer needs a collider source that MovementInput does not carry \
+                 (see ADR-0022)".into(),
+            ));
         }
         if self.config.active_layers.contains(LayerMask::OCCLUSION) {
-            self.update_occlusion();
+            return Err(crate::CameraError::Unsupported(
+                "OCCLUSION layer needs an occluder source that MovementInput does not carry \
+                 (see ADR-0022)".into(),
+            ));
         }
         if self.config.active_layers.contains(LayerMask::ADAPTIVE_FRAME) {
             self.update_adaptive_framing();
@@ -325,15 +336,21 @@ impl MovementController {
         let config = &self.config.trauma;
         let state = &mut self.state.trauma;
 
+        // Impact data comes from AUTHORED inputs (user decision,
+        // ADR-0022 T2.d): the intensity is the authored config scale and
+        // the origin is the event source node's REAL world position from
+        // the snapshot. The pre-fix code fabricated both from the
+        // occurrence UUID (seed % 1000, bits >>10 / >>20 modulo 100) -
+        // pseudo-random values dressed up as authored intent the event
+        // schema never carried. Events whose source node is not in the
+        // snapshot contribute nothing (disclosed skip, no invented
+        // position).
         for event in &input.events {
             if matches!(event.kind, anim_project::EventKind::Note) {
-                // Impact intensity and origin are derived deterministically
-                // from the occurrence id so the same event always produces
-                // the same contribution.
-                let seed = event.occurrence_id.0.as_u128();
-                let intensity = ((seed % 1000) as f64 / 1000.0) * config.intensity_scale;
-                let origin =
-                    DVec2::new(((seed >> 10) % 100) as f64, ((seed >> 20) % 100) as f64);
+                let Some(origin) = note_source_position(input, event.source_id) else {
+                    continue;
+                };
+                let intensity = config.intensity_scale;
                 let camera_pos = self.state.orbital.center.truncate();
                 let distance = (origin - camera_pos).length();
                 let weight = trauma::trauma_weight(distance, config.decay_radius);
@@ -381,16 +398,6 @@ impl MovementController {
             .unwrap_or(state.target_distance);
         state.duration = config.interpolation_duration;
         state.easing = config.easing;
-    }
-
-    fn update_collision(&mut self) {
-        self.state.collision.collision_count =
-            self.state.collision.collision_count.saturating_add(1);
-    }
-
-    fn update_occlusion(&mut self) {
-        self.state.occlusion.occlusion_count =
-            self.state.occlusion.occlusion_count.saturating_add(1);
     }
 
     fn update_adaptive_framing(&mut self) {
@@ -542,18 +549,30 @@ impl MovementController {
     }
 
     fn history_invalidation(&mut self, input: &MovementInput) -> bool {
-        let mut invalidated = false;
-        for event in &input.events {
-            if matches!(event.kind, anim_project::EventKind::Note) {
-                let seed = event.occurrence_id.0.as_u128();
-                if seed % 97 == 0 {
-                    self.history.invalidate(history::HistoryResetReason::CameraCut);
-                    invalidated = true;
-                }
-            }
+        // A CameraCut is an AUTHORED boundary: the segment's
+        // cut_at_start flag evaluated AT the segment start. The
+        // pre-fix rule was `seed % 97 == 0` on the event occurrence
+        // UUID (ADR-0022 T2.d) - a pseudo-random trigger that ignored
+        // the flag the choreography actually carries.
+        if input.segment.cut_at_start
+            && input.snapshot.position.to_f64() == input.segment.start.to_f64()
+        {
+            self.history.invalidate(history::HistoryResetReason::CameraCut);
+            return true;
         }
-        invalidated
+        false
     }
+}
+
+/// The world (x, y) of a Note event's source node, read from the
+/// snapshot's evaluated nodes (row-major matrix, translation column).
+fn note_source_position(input: &MovementInput, source: anim_core::NodeId) -> Option<DVec2> {
+    input
+        .snapshot
+        .nodes
+        .iter()
+        .find(|n| n.id == source)
+        .map(|n| DVec2::new(n.world_transform[0][2], n.world_transform[1][2]))
 }
 
 #[cfg(test)]

@@ -84,17 +84,28 @@ fn fs_motion_blur(in: FsOut) -> FsColor {
     var acc = textureLoad(input_a, px, 0);
     if (valid && steps > 1) {
         var sum = acc.rgb;
+        // ADR-0022 item 24 (deferred half): taps that leave the frame
+        // are DROPPED and the mean renormalized over the taps that
+        // stayed in. The pre-fix code CLAMPED the offset to the
+        // border, smearing a weighted copy of the edge color inward
+        // (measured red: uniform-white/black boundary pixel 0.5000
+        // where the in-frame-tap mean is 0.6667, tests/
+        // motion_edge_renorm.rs). floor() not i32-truncation: the
+        // old clamp hid negatives; a raw truncation of -0.4 would
+        // yield 0 and fabricate a border tap.
+        var taps: i32 = 1;
         let size_f = vec2<f32>(f32(size.x), f32(size.y));
         for (var s: i32 = 1; s < steps; s = s + 1) {
             let t = f32(s) / f32(steps - 1);
             let offset_f = vec2<f32>(f32(px.x), f32(px.y)) - vd.xy * size_f * t;
-            let sample_px = vec2<i32>(
-                i32(clamp(offset_f.x, 0.0, f32(size.x) - 1.0)),
-                i32(clamp(offset_f.y, 0.0, f32(size.y) - 1.0)),
-            );
-            sum = sum + textureLoad(input_a, sample_px, 0).rgb;
+            let sample_px = vec2<i32>(i32(floor(offset_f.x)), i32(floor(offset_f.y)));
+            if (sample_px.x >= 0 && sample_px.x < i32(size.x)
+                && sample_px.y >= 0 && sample_px.y < i32(size.y)) {
+                sum = sum + textureLoad(input_a, sample_px, 0).rgb;
+                taps = taps + 1;
+            }
         }
-        acc = vec4<f32>(sum / f32(steps), acc.a);
+        acc = vec4<f32>(sum / f32(taps), acc.a);
     }
     var out: FsColor;
     out.color = acc;

@@ -78,10 +78,9 @@ fn pipeline_inputs() -> (SceneSnapshot, SimulationFrame, PreviousFrameState) {
     };
     let mut previous = PreviousFrameState::fresh();
     previous.history.valid = true;
-    previous.previous_node_transforms.insert(
-        node_id,
-        glam::Mat4::from_translation(glam::Vec3::new(1.9, 0.0, 0.0)),
-    );
+    previous
+        .previous_node_transforms
+        .insert(node_id, glam::Mat4::from_translation(glam::Vec3::new(1.9, 0.0, 0.0)));
     (snapshot, sim, previous)
 }
 
@@ -117,11 +116,8 @@ fn production_extraction_never_feeds_the_mrt_or_alpha_test_paths() {
         );
     }
     // The mover DOES carry a valid velocity pair per CPU contract...
-    let mover = frame
-        .items
-        .iter()
-        .find(|i| i.entity == NodeId::from_u128(7))
-        .expect("node item");
+    let mover =
+        frame.items.iter().find(|i| i.entity == NodeId::from_u128(7)).expect("node item");
     assert!(
         mover.velocity_valid,
         "CPU velocity_valid must be honest about the pair it has"
@@ -195,17 +191,13 @@ fn extracted_frames_leave_the_velocity_target_cleared_motion_blur_is_identity() 
     let mut renderer =
         anim_render::create_renderer(&device, &queue, &config).expect("renderer");
     let (snapshot, sim, previous) = pipeline_inputs();
-    let frame = extract_frame(&snapshot, &sim, &previous, RenderQuality::Preview)
-        .expect("extract");
+    let frame =
+        extract_frame(&snapshot, &sim, &previous, RenderQuality::Preview).expect("extract");
     // Sanity against the stale-golden blind spot: this frame has
     // ZERO MRT items.
-    assert!(frame
-        .items
-        .iter()
-        .all(|i| i.material_pass != MATERIAL_OPAQUE_MRT));
-    let _scene = renderer
-        .render_scene(&device, &queue, &frame)
-        .expect("render extracted frame");
+    assert!(frame.items.iter().all(|i| i.material_pass != MATERIAL_OPAQUE_MRT));
+    let _scene =
+        renderer.render_scene(&device, &queue, &frame).expect("render extracted frame");
     let vel = decode_f16_rgba(
         &renderer
             .readback_internal(&device, &queue, anim_render::InternalTarget::Velocity)

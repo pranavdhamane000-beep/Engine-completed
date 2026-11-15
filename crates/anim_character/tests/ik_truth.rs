@@ -261,3 +261,126 @@ fn pole_source_bone_selects_the_bend_side() {
          (cross down {down}, cross up {up})"
     );
 }
+
+// ---------------------------------------------------------------------------
+// T2.b2: FABRIK truth
+// ---------------------------------------------------------------------------
+
+use anim_character::ik::solve_fabrik;
+use anim_character::solver_constants::FABRIK_MAX_ITERATIONS;
+
+fn fabrik_chain() -> IkChain {
+    IkChain {
+        id: IkChainId::from_u128(0x2b01),
+        bones: vec![bid(B_A), bid(B_B)],
+        effector: bid(B_E),
+        solver: SolverKind::Fabrik { tolerance: 1e-6 },
+        blend: 1.0,
+    }
+}
+
+fn fabrik(target: &IkTarget, skeleton: &Skeleton, pose: &mut Pose) -> SolveOutcome {
+    let chain = fabrik_chain();
+    let mut diagnostics = Vec::new();
+    solve_fabrik(skeleton, pose, &chain, target, &mut diagnostics, 1e-6)
+        .expect("fabrik solves")
+}
+
+/// Items 5/6: FABRIK under a rotated parent must reach the target, and
+/// the reported iteration count must be the REAL one (the pre-fix code
+/// reported FABRIK_MAX_ITERATIONS even after an early break, never
+/// re-pinned the root before the forward pass, and aimed each bone at
+/// the segment ENTERING it instead of the one LEAVING it).
+#[test]
+fn fabrik_under_rotated_parent_reaches_target_with_honest_iterations() {
+    let skeleton = arm_rig(3.0, JointLimit::Free, false);
+    let mut pose = root_rotated_pose();
+    let world = fk_eval_world(&skeleton, &pose).expect("fk");
+    let head_a = world.get(bid(B_A)).expect("A head").translation;
+    let target = IkTarget {
+        chain: IkChainId::from_u128(0x2b01),
+        position: DVec2::new(head_a.x + 2.0, head_a.y + 1.5),
+        orientation: 0.0,
+        weight: 1.0,
+    };
+    let outcome = fabrik(&target, &skeleton, &mut pose);
+    let world = fk_eval_world(&skeleton, &pose).expect("fk after solve");
+    let achieved = world.get(bid(B_E)).expect("effector head").translation;
+    let error = (achieved - target.position).length();
+    assert!(error < 1e-4, "FABRIK must reach the target, error {error}");
+    assert!(
+        outcome.iterations < FABRIK_MAX_ITERATIONS,
+        "a converged solve must report its REAL iteration count, not the cap \
+         (got {}, cap {FABRIK_MAX_ITERATIONS})",
+        outcome.iterations
+    );
+}
+
+/// Item 9: a zero-length chain bone must be a typed refusal. The pre-fix
+/// `unwrap_or(0.0)` swallowed it into a silent zero-length link.
+#[test]
+fn fabrik_refuses_zero_length_bone_with_typed_error() {
+    let skeleton = arm_rig(0.0, JointLimit::Free, false);
+    let mut pose = root_rotated_pose();
+    let chain = fabrik_chain();
+    let target = IkTarget {
+        chain: IkChainId::from_u128(0x2b01),
+        position: DVec2::new(3.0, 2.0),
+        orientation: 0.0,
+        weight: 1.0,
+    };
+    let mut diagnostics = Vec::new();
+    let result =
+        solve_fabrik(&skeleton, &mut pose, &chain, &target, &mut diagnostics, 1e-6);
+    assert!(
+        matches!(result, Err(anim_character::CharError::InvalidRigDefinition(_))),
+        "a zero-length chain bone must be a typed refusal, got {result:?}"
+    );
+}
+
+/// Item 6: a LimitConflict from FABRIK must carry the REAL requested and
+/// clamped rotations (the pre-fix code emitted {requested: 0.0,
+/// clamped: 0.0} and fired every iteration because it compared new vs
+/// old instead of requested vs clamped).
+#[test]
+fn fabrik_limit_conflict_reports_the_real_pair() {
+    let skeleton = arm_rig(3.0, JointLimit::Revolute { min: -0.5, max: 0.5 }, false);
+    let mut pose = root_rotated_pose();
+    let world = fk_eval_world(&skeleton, &pose).expect("fk");
+    let head_a = world.get(bid(B_A)).expect("A head").translation;
+    // Beyond the -0.5..0.5 hinge: the straight-line direction needs a
+    // larger local rotation than the limit allows.
+    let target = IkTarget {
+        chain: IkChainId::from_u128(0x2b01),
+        position: DVec2::new(head_a.x - 1.5, head_a.y - 3.5),
+        orientation: 0.0,
+        weight: 1.0,
+    };
+    let outcome = fabrik(&target, &skeleton, &mut pose);
+    let conflicts: Vec<_> = outcome
+        .diagnostics
+        .iter()
+        .filter(
+            |d| matches!(d, IkDiagnostic::LimitConflict { bone, .. } if *bone == bid(B_A)),
+        )
+        .collect();
+    assert!(!conflicts.is_empty(), "the clamped hinge must report LimitConflict");
+    for conflict in &conflicts {
+        if let IkDiagnostic::LimitConflict { requested, clamped, .. } = conflict {
+            assert!(requested.is_finite() && clamped.is_finite());
+            assert!(
+                (requested - clamped).abs() > 1e-9,
+                "requested {requested} vs clamped {clamped} must be a REAL pair, \
+                 not the fabricated 0.0/0.0"
+            );
+        }
+    }
+    // One report per bone, not one per iteration.
+    assert!(
+        conflicts.len() == 1,
+        "each bone's clamp must be reported ONCE, got {}",
+        conflicts.len()
+    );
+}
+
+use anim_character::SolveOutcome;

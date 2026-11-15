@@ -237,3 +237,207 @@ fn motion_layers_tie_break_by_id_not_insertion_order() {
          order made this [3, 1] pre-fix)"
     );
 }
+
+// ---------------------------------------------------------------------------
+// T2.d2: movement controller purity + compose-ignored channels
+// ---------------------------------------------------------------------------
+
+use anim_camera::choreography::{
+    CameraSolution, DistanceLevel, SegmentId, SelectionReason, ShotId, ShotSegment,
+    SubjectSelection,
+};
+use anim_camera::movement::config::{LayerMask, MovementConfig};
+use anim_camera::movement::types::{MovementInput, MovementState};
+use anim_camera::movement::MovementController;
+use anim_camera::FramePos as CamFramePos;
+use anim_camera::{CameraId, CameraPose};
+use anim_core::FrameRate;
+use anim_project::{ProjectDocument, SceneData};
+use anim_scene::SceneEvaluator;
+use anim_sim::clock::SimTick;
+use std::sync::Arc;
+
+fn fp(frame: i64) -> CamFramePos {
+    CamFramePos::new(frame, Rational::zero()).expect("valid frame pos")
+}
+
+fn fixture_doc(name: &str, id: u128) -> (ProjectDocument, anim_core::SceneId) {
+    let mut doc = ProjectDocument::new(FrameRate::new(24, 1).expect("rate"));
+    let scene_id = anim_core::SceneId::from_u128(id);
+    doc.scenes.insert(scene_id, SceneData::new(name));
+    (doc, scene_id)
+}
+
+fn input_at(
+    doc: &ProjectDocument,
+    scene_id: anim_core::SceneId,
+    frame: i64,
+) -> MovementInput {
+    let snapshot = SceneEvaluator::evaluate(doc, scene_id, fp(frame)).expect("evaluate");
+    MovementInput {
+        snapshot,
+        segment: ShotSegment {
+            id: SegmentId::from_u64(1),
+            shot_id: ShotId::from_u64(1),
+            start: fp(0),
+            end: fp(1000),
+            subject: SubjectSelection {
+                primary: None,
+                secondary: None,
+                reason: SelectionReason::Authored,
+            },
+            distance: DistanceLevel::Medium,
+            beat_tag: None,
+            camera_solution: CameraSolution {
+                position: glam::DVec3::ZERO,
+                orientation: glam::DQuat::IDENTITY,
+                fov: Rational::new(45, 1).unwrap(),
+                ortho_size: None,
+                aspect: 16.0 / 9.0,
+                distance_level: DistanceLevel::Medium,
+            },
+            cut_at_start: false,
+        },
+        base_pose: CameraPose::default(),
+        events: Vec::new(),
+    }
+}
+
+/// Item 16: the orbital layer must be a PURE function of canonical time.
+/// Sequentially stepping frames 1..48 and jumping straight to frame 48
+/// must land on the same pose; the pre-fix controller re-fed
+/// state.angle as angle_0 every tick, so the orbit grew quadratically
+/// with the number of calls. The existing 10k no-drift test never
+/// called the controller at all - it compared the pure free function
+/// to itself.
+#[test]
+fn orbital_sequential_steps_equal_a_single_seek() {
+    let (doc, scene_id) =
+        fixture_doc("cam_orbital", 0xD051_0000_0000_0000_0000_0000_0000_0001);
+    let mut config = MovementConfig::default();
+    config.active_layers = LayerMask::ORBITAL;
+    let cam = CameraId::from_u64(7);
+
+    let mut seq = MovementController::new(cam, config.clone()).expect("controller");
+    let mut last_seq = None;
+    for f in 1..=48 {
+        let frame = seq.step(SimTick(f), &input_at(&doc, scene_id, f)).expect("step");
+        last_seq = Some(frame);
+    }
+    let mut jumped = MovementController::new(cam, config).expect("controller");
+    let jumped_frame =
+        jumped.step(SimTick(48), &input_at(&doc, scene_id, 48)).expect("step");
+
+    let seq_pose = last_seq.expect("stepped").pose;
+    let jump_pose = jumped_frame.pose;
+    let drift = (seq_pose.position - jump_pose.position).length();
+    assert!(
+        drift < 1e-9,
+        "sequential and seeked orbital poses must match, drift {drift}: sequential {:?} vs \
+         seeked {:?} (the pre-fix re-feed made drift grow with CALL COUNT, quadratic in time)",
+        seq_pose.position,
+        jump_pose.position
+    );
+}
+
+/// Item 16: an active ARC_PAN layer must actually MOVE the camera.
+/// compose_final_pose applied only ORBITAL/HANDHELD/TRAUMA; arc-pan,
+/// whip, crane, lead-follow and adaptive framing computed state and
+/// were then ignored - exists in code, absent in output.
+#[test]
+fn arc_pan_layer_moves_the_composed_pose() {
+    let (doc, scene_id) = fixture_doc("cam_arc", 0xD052_0000_0000_0000_0000_0000_0000_0001);
+    let mut config = MovementConfig::default();
+    config.active_layers = LayerMask::ARC_PAN;
+    config.arc_pan.start_angle = 0.0;
+    config.arc_pan.end_angle = 1.0;
+    config.arc_pan.duration = Rational::new(2, 1).expect("2s");
+    config.arc_pan.easing = Easing::Linear;
+    let mut controller =
+        MovementController::new(CameraId::from_u64(8), config).expect("controller");
+    // Elapsed 1s = frame 24 at 24fps => progress 0.5 => yaw 0.5 rad.
+    let frame = controller.step(SimTick(24), &input_at(&doc, scene_id, 24)).expect("step");
+    let (axis, angle) = frame.pose.rotation.to_axis_angle();
+    let signed = if axis.z >= 0.0 { angle as f64 } else { -(angle as f64) };
+    assert!(
+        (signed - 0.5).abs() < 1e-5,
+        "an active ARC_PAN layer at half progress must rotate the pose ~0.5 rad, got {signed} \
+         (pre-fix compose ignored the channel entirely)"
+    );
+}
+
+/// Item 16: whip and crane channels must also reach the pose; asserted
+/// at full progress where the answers are exact.
+#[test]
+fn whip_and_crane_channels_reach_the_pose() {
+    let (doc, scene_id) =
+        fixture_doc("cam_whip", 0xD053_0000_0000_0000_0000_0000_0000_0001);
+    let mut config = MovementConfig::default();
+    config.active_layers = LayerMask::WHIP_PAN;
+    let mut controller =
+        MovementController::new(CameraId::from_u64(9), config).expect("controller");
+    let frame =
+        controller.step(SimTick(400), &input_at(&doc, scene_id, 400)).expect("step");
+    let (axis, angle) = frame.pose.rotation.to_axis_angle();
+    let signed = if axis.z >= 0.0 { angle as f64 } else { -(angle as f64) };
+    let expected = 90.0_f64.to_radians(); // authored default arc, DEGREES
+    assert!(
+        (signed - expected).abs() < 1e-2,
+        "a finished whip must hold its authored 90-degree arc: got yaw {signed}, expected {expected}"
+    );
+
+    let mut config = MovementConfig::default();
+    config.active_layers = LayerMask::CRANE;
+    let mut controller =
+        MovementController::new(CameraId::from_u64(10), config).expect("controller");
+    // Crane default duration 120 => progress exactly 1 at elapsed 120s (frame 2880).
+    let frame =
+        controller.step(SimTick(2880), &input_at(&doc, scene_id, 2880)).expect("step");
+    let boom_rad = 30.0_f64.to_radians();
+    assert!(
+        (frame.pose.position.y - boom_rad.sin() as f32).abs() < 1e-5,
+        "a finished crane must rise sin(boom) = {}, got {}",
+        boom_rad.sin(),
+        frame.pose.position.y
+    );
+}
+
+/// Item 16: rack focus progress must be a function of canonical time,
+/// not of how many step calls happened. Pre-fix each call added
+/// 1/duration, so one long seek and ten short steps disagreed.
+#[test]
+fn rack_focus_progress_is_time_driven_not_call_driven() {
+    let (doc, scene_id) =
+        fixture_doc("cam_rack", 0xD054_0000_0000_0000_0000_0000_0000_0001);
+    let mut config = MovementConfig::default();
+    config.active_layers = LayerMask::RACK_FOCUS;
+    config.rack_focus.interpolation_duration = Rational::new(4, 1).expect("4s");
+    config.rack_focus.easing = Easing::Linear;
+
+    let seek = |calls: Vec<i64>| -> Rational {
+        let mut controller =
+            MovementController::new(CameraId::from_u64(11), config.clone())
+                .expect("controller");
+        let mut state = controller.capture_state().expect("capture");
+        state.rack_focus.target_distance = Rational::new(20, 1).expect("20");
+        controller.restore_state(&state).expect("restore");
+        let mut last = None;
+        for f in calls {
+            last = Some(
+                controller.step(SimTick(f), &input_at(&doc, scene_id, f)).expect("step"),
+            );
+        }
+        last.expect("stepped").focus_distance
+    };
+
+    let one_jump = seek(vec![120]); // elapsed 5s > duration 4s => finished
+    assert!(
+        (one_jump.to_f64() - 20.0).abs() < 1e-3,
+        "a rack must REACH its target once elapsed passes the duration, got {} (pre-fix \
+         progress advanced one-duration-step per CALL: one call = one tick of progress)",
+        one_jump.to_f64()
+    );
+}
+
+#[allow(dead_code)]
+fn state_marker(_s: MovementState) {}

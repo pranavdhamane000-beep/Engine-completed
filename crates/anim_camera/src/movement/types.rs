@@ -21,6 +21,12 @@ use crate::movement::config::SpeedRampCurve;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OrbitalState {
     pub angle: f64,
+    /// The t = 0 anchor `angle` is recomputed from every tick. The
+    /// pre-fix controller re-fed `angle` as the anchor while advancing
+    /// by ABSOLUTE elapsed, which grew the orbit quadratically with
+    /// call count (ADR-0022 T2.d item 16).
+    #[serde(default)]
+    pub base_angle: f64,
     pub center: DVec3,
     pub radius: f64,
     pub angular_velocity: f64,
@@ -33,6 +39,7 @@ impl Default for OrbitalState {
     fn default() -> Self {
         Self {
             angle: 0.0,
+            base_angle: 0.0,
             center: DVec3::ZERO,
             radius: 10.0,
             angular_velocity: 0.5,
@@ -70,9 +77,24 @@ impl Default for ArcPanState {
 pub struct DollyZoomState {
     pub current_distance: f64,
     pub current_fov: Rational,
+    /// The AUTHORED base the outputs are recomputed from every tick
+    /// (never the previous tick's outputs — the pre-fix self-feed
+    /// compounded and re-quantized forever, ADR-0022 T2.d item 16).
+    #[serde(default = "dolly_base_distance_default")]
+    pub base_distance: f64,
+    #[serde(default = "dolly_base_fov_default")]
+    pub base_fov: Rational,
     pub target_subject_half_height: f64,
     pub velocity: f64,
     pub weight: f64,
+}
+
+fn dolly_base_distance_default() -> f64 {
+    10.0
+}
+
+fn dolly_base_fov_default() -> Rational {
+    Rational::new(45, 1).expect("valid 45/1")
 }
 
 impl Default for DollyZoomState {
@@ -80,6 +102,8 @@ impl Default for DollyZoomState {
         Self {
             current_distance: 10.0,
             current_fov: Rational::new(45, 1).unwrap(),
+            base_distance: 10.0,
+            base_fov: Rational::new(45, 1).unwrap(),
             target_subject_half_height: 1.0,
             velocity: 0.0,
             weight: 1.0,
@@ -112,9 +136,19 @@ impl Default for CraneState {
 pub struct RackFocusState {
     pub current_distance: Rational,
     pub target_distance: Rational,
+    /// The distance the rack starts FROM (the state at rest), so the
+    /// interpolation is recomputed from the base every tick instead of
+    /// walking `current` toward `target` per call (ADR-0022 T2.d
+    /// item 16).
+    #[serde(default = "rack_start_default")]
+    pub start_distance: Rational,
     pub progress: f64,
     pub duration: Rational,
     pub easing: crate::Easing,
+}
+
+fn rack_start_default() -> Rational {
+    Rational::new(10, 1).expect("valid 10/1")
 }
 
 impl Default for RackFocusState {
@@ -122,6 +156,7 @@ impl Default for RackFocusState {
         Self {
             current_distance: Rational::new(10, 1).unwrap(),
             target_distance: Rational::new(10, 1).unwrap(),
+            start_distance: Rational::new(10, 1).unwrap(),
             progress: 0.0,
             duration: Rational::new(120, 1).unwrap(),
             easing: crate::Easing::EaseInOut,

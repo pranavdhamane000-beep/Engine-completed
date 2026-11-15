@@ -12,8 +12,8 @@ use glam::{DVec2, DVec3};
 use super::config::{LayerMask, MovementConfig};
 use super::types::{MovementFrame, MovementInput, MovementState};
 use super::{
-    adaptive_framing, dolly_zoom, handheld, history, orbital, post_params, rack_focus,
-    speed_ramp, trauma,
+    adaptive_framing, arc_pan, crane, dolly_zoom, handheld, history, orbital, post_params,
+    rack_focus, speed_ramp, trauma, whip_pan,
 };
 
 /// Movement controller (spec §32 Interfaces).
@@ -78,7 +78,7 @@ impl MovementController {
             self.update_trauma(input);
         }
         if self.config.active_layers.contains(LayerMask::RACK_FOCUS) {
-            self.update_rack_focus();
+            self.update_rack_focus(elapsed);
         }
         if self.config.active_layers.contains(LayerMask::COLLISION) {
             self.update_collision();
@@ -220,10 +220,14 @@ impl MovementController {
         let config = &self.config.orbital;
         let state = &mut self.state.orbital;
 
-        // `angle` holds the base angle (at t = 0); the current angle is a
-        // pure function of canonical time, so there is no accumulated drift.
+        // `angle` is RECOMPUTED from the t = 0 anchor every tick, so it
+        // is a pure function of canonical time: a seek equals
+        // sequential play. The pre-fix line fed `state.angle` back in
+        // as angle_0 while advancing it by the ABSOLUTE elapsed, so
+        // the orbit grew quadratically with call count while the doc
+        // claimed "no accumulated drift" (ADR-0022 T2.d item 16).
         state.angle = orbital::orbital_angle(
-            state.angle,
+            state.base_angle,
             config.angular_velocity_rad_per_sec,
             elapsed,
         );
@@ -258,11 +262,18 @@ impl MovementController {
         let config = &self.config.dolly_zoom;
         let state = &mut self.state.dolly_zoom;
 
-        let base_fov = state.current_fov.to_f64().to_radians();
-        let base_distance = state.current_distance;
+        // Outputs are recomputed from the AUTHORED BASE every tick,
+        // never from the previous tick's outputs: the pre-fix code
+        // read state.current_fov / current_distance back in, so the
+        // layer self-fed, compounded its deg/rad round-trip and
+        // re-quantized to 1/1000 forever (ADR-0022 T2.d item 16).
+        // NOTE: no authored distance driver exists in this config
+        // (only bounds), so this layer is currently a STATIC,
+        // bounds-checked dolly — disclosed here rather than dressed
+        // up as motion.
+        let base_fov_rad = state.base_fov.to_f64().to_radians();
+        let base_distance = state.base_distance;
 
-        // Distance follows the configured ramp; the FOV compensates so the
-        // projected subject half-height stays constant.
         let distance = dolly_zoom::clamp_distance(
             base_distance,
             config.min_distance,
@@ -270,11 +281,11 @@ impl MovementController {
         );
         dolly_zoom::validate_distance(distance)?;
 
-        let fov_rad = dolly_zoom::dolly_zoom_fov(base_fov, base_distance, distance);
+        let fov_rad = dolly_zoom::dolly_zoom_fov(base_fov_rad, base_distance, distance);
         let fov_deg = fov_rad.to_degrees();
         let fov_clamped = fov_deg.clamp(config.min_fov.to_f64(), config.max_fov.to_f64());
-        state.current_fov = Rational::new((fov_clamped * 1000.0) as i128, 1000)
-            .unwrap_or(state.current_fov);
+        state.current_fov =
+            Rational::new((fov_clamped * 1000.0) as i128, 1000).unwrap_or(state.base_fov);
         state.current_distance = distance;
         state.target_subject_half_height = config.target_subject_half_height;
         Ok(())
@@ -347,22 +358,27 @@ impl MovementController {
             trauma::shake_offset(state.trauma, &stream, stream.layer_id);
     }
 
-    fn update_rack_focus(&mut self) {
+    fn update_rack_focus(&mut self, elapsed: f64) {
         let config = &self.config.rack_focus;
         let state = &mut self.state.rack_focus;
 
+        // Progress is a PURE function of canonical elapsed time (the
+        // arc-pan/whip/crane convention). Pre-fix each step() call
+        // added 1/duration, so progress measured CALLS, not time, and
+        // one seek disagreed with sequential play (ADR-0022 T2.d
+        // item 16). The interpolation also runs from the captured
+        // START distance, not the previous tick's output.
         let duration = config.interpolation_duration.to_f64();
-        if duration > 0.0 {
-            state.progress = (state.progress + 1.0 / duration).clamp(0.0, 1.0);
-        }
+        state.progress =
+            if duration > 0.0 { (elapsed / duration).clamp(0.0, 1.0) } else { 1.0 };
         let result = rack_focus::interpolate_focus(
-            state.current_distance,
+            state.start_distance,
             state.target_distance,
             state.progress,
             state.easing,
         );
         state.current_distance = Rational::new((result.distance * 1000.0) as i128, 1000)
-            .unwrap_or(state.current_distance);
+            .unwrap_or(state.target_distance);
         state.duration = config.interpolation_duration;
         state.easing = config.easing;
     }
@@ -451,6 +467,44 @@ impl MovementController {
             pose.position =
                 glam::Vec3::new(position.x as f32, position.y as f32, position.z as f32);
             pose.rotation = glam::Quat::from_rotation_z(-yaw as f32);
+        }
+
+        // The channels below computed state that compose_final_pose
+        // then IGNORED (the pre-fix function applied only
+        // ORBITAL/HANDHELD/TRAUMA): "exists in code, absent in
+        // output", ADR-0022 T2.d item 16. Each now contributes the
+        // authored motion through its own module's documented math.
+        if self.config.active_layers.contains(LayerMask::ARC_PAN) {
+            let s = &self.state.arc_pan;
+            let yaw = arc_pan::arc_pan_angle(
+                s.start_angle,
+                s.end_angle,
+                s.progress,
+                self.config.arc_pan.easing,
+            );
+            pose.rotation *= glam::Quat::from_rotation_z((yaw - s.start_angle) as f32);
+        }
+
+        if self.config.active_layers.contains(LayerMask::WHIP_PAN) {
+            let s = &self.state.whip_pan;
+            // WhipPanSpec.arc is authored in DEGREES (the default 90
+            // is a right-angle whip); whip_yaw works in radians.
+            let yaw = whip_pan::whip_yaw(s.progress, s.arc.to_f64().to_radians());
+            pose.rotation *= glam::Quat::from_rotation_z(yaw as f32);
+        }
+
+        if self.config.active_layers.contains(LayerMask::CRANE) {
+            let s = &self.state.crane;
+            let d = crane::crane_delta(
+                s.boom_angle.to_f64(),
+                s.progress,
+                self.config.crane.easing,
+            );
+            pose.position += glam::Vec3::new(
+                d.translation.x as f32,
+                d.translation.y as f32,
+                d.translation.z as f32,
+            );
         }
 
         if self.config.active_layers.contains(LayerMask::HANDHELD) {

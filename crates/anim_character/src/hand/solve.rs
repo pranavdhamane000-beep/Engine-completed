@@ -74,16 +74,6 @@ pub struct HandSolution {
     pub culled_by_cel: bool,
 }
 
-/// Safe inverse cosine.
-fn safe_acos(x: f64) -> f64 {
-    x.clamp(-1.0, 1.0).acos()
-}
-
-/// Safe inverse sine.
-fn safe_asin(x: f64) -> f64 {
-    x.clamp(-1.0, 1.0).asin()
-}
-
 /// Result of the analytic three-link solve.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ThreeLinkSolution {
@@ -94,15 +84,36 @@ struct ThreeLinkSolution {
 /// Solve a three-link chain in a plane for a target distance.
 ///
 /// The chain bends by `bend_sign` (positive = palmar flex). The target
-/// distance is clamped into the reachable range `[min_reach, max_reach]`.
+/// distance is clamped into the reachable range.
+///
+/// The math (ADR-0022 T2.b item 8 rewrote the pre-fix formulas, which
+/// used r = d² − l1² — a SQUARED distance where a LENGTH belongs — and
+/// law-of-cosines denominators of 2·l2²):
+///
+/// 1. Treat the last two links as one straight virtual link
+///    `l_rest = l2 + l3` and solve the base angle a1 of the triangle
+///    (l1, d, l_rest) by the law of cosines. This fixes the elbow.
+/// 2. The remaining two-link chain (l2, l3) then solves exactly along
+///    the elbow->target line at distance r = |target − elbow|:
+///    a_elbow is the vertex angle between that line and l2 (lift on
+///    the bend side), a_tip the vertex angle at the target between the
+///    line and l3 (droop on the same side).
+/// 3. The emitted joint angles are RELATIVE turns: flex_i is the
+///    rotation from link i-1's direction to link i's direction, which
+///    is what an FK reconstruction of the chain consumes.
 fn solve_three_link(
     links: [f64; 3],
     target_distance: f64,
     bend_sign: f64,
 ) -> ThreeLinkSolution {
     let (l1, l2, l3) = (links[0], links[1], links[2]);
-    let max_reach = l1 + l2 + l3;
-    let min_reach = ((l1 - l2).abs()).max((l1 - l3).abs()).max((l2 - l3).abs()).max(0.0);
+    let l_rest = l2 + l3;
+    let max_reach = l1 + l_rest;
+    // Position-only annulus of a planar 3R chain: the inner boundary is
+    // l1 - (l2 + l3) when l1 is longer than the rest folded flat.
+    // The pre-fix `max of pairwise differences` was neither the 3-link
+    // nor the 2-link formula.
+    let min_reach = (l1 - l_rest).max(0.0);
 
     let mut degenerate = false;
     let mut d = target_distance;
@@ -114,47 +125,40 @@ fn solve_three_link(
         degenerate = true;
     }
 
-    // Standard three-link planar inverse kinematics.
-    // cos(a1) = (d² + l1² - l2² - l3²) / (2 * d * l1) folded through the
-    // two-link remainder.
-    let d2 = d * d;
-    let l1_2 = l1 * l1;
+    if d <= 1e-12 {
+        // Target AT the pivot: the direction is undefined; return the
+        // neutral pose and disclose the degeneracy instead of dividing
+        // by d.
+        return ThreeLinkSolution { angles: [0.0, 0.0, 0.0], degenerate: true };
+    }
 
-    // Distance from the base of link 2 to the target.
-    let r = d2 - l1_2;
-    let mut a1 = safe_acos((d2 + l1_2 - l2 * l2 - l3 * l3) / (2.0 * d * l1));
-    // Interior angle of the two-link remainder.
-    let cos_a2 =
-        ((r * r + l2 * l2 - l3 * l3) / (2.0 * l2 * l2.max(1e-12))).clamp(-1.0, 1.0);
-    let mut a2 = safe_acos(cos_a2);
-    // Interior angle of the third link.
-    let cos_a3 =
-        ((r * r + l3 * l3 - l2 * l2) / (2.0 * l3 * l3.max(1e-12))).clamp(-1.0, 1.0);
-    let mut a3 = safe_acos(cos_a3);
+    // Step 1: base angle against the straight virtual remainder.
+    let cos_a1 = ((l1 * l1 + d * d - l_rest * l_rest) / (2.0 * l1 * d)).clamp(-1.0, 1.0);
+    let a1 = crate::safe_acos(cos_a1);
+    let dir1 = bend_sign * a1;
 
-    if a1.abs() < 1e-9 {
+    // Step 2: exact two-link remainder along elbow -> target.
+    let elbow = DVec2::new(dir1.cos(), dir1.sin()) * l1;
+    let v = DVec2::new(d, 0.0) - elbow;
+    let r = v.length();
+    let beta = v.y.atan2(v.x);
+    if r <= 1e-12 {
+        return ThreeLinkSolution { angles: [dir1, 0.0, 0.0], degenerate: true };
+    }
+    let cos_a_elbow = ((l2 * l2 + r * r - l3 * l3) / (2.0 * l2 * r)).clamp(-1.0, 1.0);
+    let a_elbow = crate::safe_acos(cos_a_elbow);
+    let dir2 = beta + bend_sign * a_elbow;
+    let cos_a_tip = ((l3 * l3 + r * r - l2 * l2) / (2.0 * l3 * r)).clamp(-1.0, 1.0);
+    let a_tip = crate::safe_acos(cos_a_tip);
+    let dir3 = beta - bend_sign * a_tip;
+
+    // Fully straight (base angle zero) or fully extended remainder.
+    if a1.abs() < 1e-9 || a_elbow.abs() < 1e-9 {
         degenerate = true;
     }
-    if (a2 - std::f64::consts::PI).abs() < 1e-9 {
-        degenerate = true;
-    }
-    if (a3 - std::f64::consts::PI).abs() < 1e-9 {
-        degenerate = true;
-    }
 
-    // Convert interior angles to joint flex angles.
-    let joint1 = a1;
-    let joint2 = std::f64::consts::PI - a2;
-    let joint3 = std::f64::consts::PI - a3;
-
-    a1 = joint1;
-    a2 = joint2;
-    a3 = joint3;
-
-    ThreeLinkSolution {
-        angles: [bend_sign * a1, bend_sign * a2, bend_sign * a3],
-        degenerate,
-    }
+    // Step 3: relative turns.
+    ThreeLinkSolution { angles: [dir1, dir2 - dir1, dir3 - dir2], degenerate }
 }
 
 /// Solve one digit's three joints for a target point.
@@ -170,12 +174,16 @@ pub fn solve_digit(
 ) -> HandResult<(Vec<JointAngles>, bool)> {
     let links = chain.digit_links(digit);
     let lengths = [links[0].length(), links[1].length(), links[2].length()];
-    if lengths.iter().any(|l| *l <= 0.0 || !l.is_finite()) {
-        return Err(HandError::DegenerateLink {
-            digit: digit as u8,
-            joint: 0,
-            length: lengths[0],
-        });
+    for (i, l) in lengths.iter().enumerate() {
+        if *l <= 0.0 || !l.is_finite() {
+            // The offending joint is named, not always joint 0 with
+            // lengths[0] (ADR-0022 T2.b item 8).
+            return Err(HandError::DegenerateLink {
+                digit: digit as u8,
+                joint: i as u8,
+                length: *l,
+            });
+        }
     }
 
     let bend_sign = match bend_side {
@@ -183,15 +191,26 @@ pub fn solve_digit(
         BendSide::Dorsal => -1.0,
     };
 
-    // The target distance is the reach from the digit's root along the
-    // finger axis; the lateral offset is absorbed by the spread joint.
+    // The in-plane distance is the along-finger component; the LATERAL
+    // component is now AIMED BY SPREAD at the digit's base joint
+    // instead of being discarded (the pre-fix code dropped
+    // target_local.y and pinned spread to 0.0, so fingers could only
+    // aim along one axis — ADR-0022 T2.b item 8).
     let target_distance = target_local.x.max(0.0);
+    let spread_aim = if target_local.x > 1e-12 || target_local.y.abs() > 1e-12 {
+        target_local.y.atan2(target_local.x.max(1e-12))
+    } else {
+        0.0
+    };
     let sol = solve_three_link(lengths, target_distance, bend_sign);
 
     let joints = digit.joints();
     let mut out = Vec::with_capacity(3);
     for (i, joint) in joints.iter().enumerate() {
-        let mut angles = JointAngles::new(sol.angles[i], 0.0, 0.0);
+        // Spread lives at the base joint only; the hinge joints of the
+        // digit carry none in this model.
+        let spread = if i == 0 { spread_aim } else { 0.0 };
+        let mut angles = JointAngles::new(sol.angles[i], spread, 0.0);
         let limit = limits(digit, *joint);
         clamp_angles(&mut angles, &limit);
         out.push(angles);

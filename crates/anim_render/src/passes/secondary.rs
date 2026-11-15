@@ -29,7 +29,12 @@ pub fn ribbon_vertices(trail: &SwordTrail) -> Vec<VfxVertex> {
     let pairs = trail.ribbon_vertices();
     let mut out = Vec::with_capacity(pairs.len() * 2);
     for (i, (left, right)) in pairs.iter().enumerate() {
-        let alpha = trail.opacities.get(i).copied().unwrap_or(0.0) as f32;
+        // A sample WITHOUT an authored opacity emits NO quad. The
+        // pre-fix unwrap_or(0.0) emitted invisible vertices, making
+        // short opacity arrays look like authored transparency
+        // (ADR-0022 T2.f item 24).
+        let Some(&opacity) = trail.opacities.get(i) else { continue };
+        let alpha = opacity as f32;
         let color = [1.0, 1.0, 1.0, alpha];
         out.push(VfxVertex::new(*left, color, 1.0));
         out.push(VfxVertex::new(*right, color, 1.0));
@@ -151,5 +156,37 @@ mod tests {
     fn the_shader_declares_the_vfx_vertex_layout() {
         assert!(SHADER_CHAIN_RIBBON.contains("position: vec2<f32>"));
         assert!(SHADER_CHAIN_RIBBON.contains("color: vec4<f32>"));
+    }
+}
+
+#[cfg(test)]
+mod ribbon_truth_tests {
+    use super::*;
+    use anim_core::{FramePos, Rational};
+    use anim_vfx::stylized::sword_trail::SwordTrail;
+    use glam::DVec2;
+
+    #[test]
+    fn missing_opacities_drop_quads_instead_of_fabricating_transparency() {
+        // 3 points, 1 authored opacity: the pre-fix builder emitted 6
+        // vertices, 4 of them with a FABRICATED alpha of 0.0. The
+        // honest output contains only the authored quad.
+        let trail = SwordTrail {
+            points: vec![DVec2::new(0.0, 0.0), DVec2::new(1.0, 0.0), DVec2::new(2.0, 0.0)],
+            widths: vec![0.2, 0.2, 0.2],
+            opacities: vec![0.8],
+            frame: FramePos::new(0, Rational::zero()).unwrap(),
+        };
+        let verts = ribbon_vertices(&trail);
+        assert_eq!(
+            verts.len(),
+            2,
+            "one authored opacity must yield one quad (2 vertices), not three quads"
+        );
+        assert!(
+            (verts[0].color[3] - 0.8).abs() < 1e-6,
+            "the authored alpha must pass through, got {}",
+            verts[0].color[3]
+        );
     }
 }

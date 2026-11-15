@@ -40,6 +40,11 @@ pub fn sample_trail(
         // Compute width based on speed (quantized)
         let width = if i > 0 {
             let prev_time = &samples[i - 1].1;
+            // The 1/60 floor (item 24, disclosed-named-debt): at the
+            // engine's canonical 24 fps every real sample dt (1/24) is
+            // ABOVE the floor, so it only ever masks a zero span.
+            // Making dt fully authored needs the project frame rate
+            // plumbed into trail generation; recorded in ADR-0022.
             let dt = (frame_pos_to_f64(time) - frame_pos_to_f64(prev_time)).max(1.0 / 60.0);
             let speed = (pos - samples[i - 1].0).length() / dt;
             let quantized = (speed * 10.0).round() / 10.0;

@@ -43,6 +43,16 @@ pub enum StylizedEffect {
 
 impl StylizedEffect {
     /// The effect's bucket key (the priority — higher wins).
+    /// Canonical variant order for tie-breaking equal sort keys.
+    pub fn discriminant(&self) -> u8 {
+        match self {
+            StylizedEffect::ImpactFlash(_) => 0,
+            StylizedEffect::Shockwave(_) => 1,
+            StylizedEffect::SpeedLines(_, _) => 2,
+            StylizedEffect::Smear(_) => 3,
+        }
+    }
+
     pub fn sort_key(&self) -> u128 {
         match self {
             StylizedEffect::ImpactFlash(f) => f.frame.to_f64() as u128,
@@ -150,14 +160,22 @@ pub fn stylized_bucket(effect: &StylizedEffect, at: anim_core::FramePos) -> VfxB
 
 /// Build the stylized buckets for a frame.
 ///
-/// The effects are ordered by their sort keys, so the plan is stable
-/// regardless of queue order.
+/// Ordered by sort key with a VARIANT tie-break: equal keys (very
+/// possible - the key truncates the frame to integer seconds) no
+/// longer depend on the queue's insertion order. The pre-fix
+/// doc claimed "stable regardless of queue order" while a plain
+/// sort_by_key on tied inputs preserved EXACTLY that order
+/// (ADR-0022 T2.f item 24).
 pub fn stylized_buckets(
     effects: &[StylizedEffect],
     at: anim_core::FramePos,
 ) -> Vec<VfxBucket> {
     let mut ordered: Vec<&StylizedEffect> = effects.iter().collect();
-    ordered.sort_by_key(|e| e.sort_key());
+    ordered.sort_by(|a, b| {
+        a.sort_key()
+            .cmp(&b.sort_key())
+            .then_with(|| a.discriminant().cmp(&b.discriminant()))
+    });
     ordered.iter().map(|e| stylized_bucket(e, at)).collect()
 }
 
@@ -229,5 +247,46 @@ mod tests {
     fn the_speed_line_and_shockwave_shaders_declare_the_layout() {
         assert!(SHADER_SPEED_LINES_WGSL.contains("position: vec2<f32>"));
         assert!(SHADER_SHOCKWAVE_WGSL.contains("color: vec4<f32>"));
+    }
+}
+
+#[cfg(test)]
+mod stylized_truth_tests {
+    use super::*;
+    use anim_core::{FramePos, Rational};
+
+    fn flash() -> StylizedEffect {
+        StylizedEffect::ImpactFlash(anim_vfx::stylized::impact_flash::ImpactFlash {
+            position: glam::DVec2::ZERO,
+            radius: 1.0,
+            intensity: 1.0,
+            frame: FramePos::new(24, Rational::zero()).unwrap(),
+        })
+    }
+
+    fn shockwave() -> StylizedEffect {
+        StylizedEffect::Shockwave(anim_vfx::stylized::shockwave::ShakeWave {
+            position: glam::DVec2::ZERO,
+            radius: 2.0,
+            max_radius: 8.0,
+            intensity: 1.0,
+            frame: FramePos::new(24, Rational::zero()).unwrap(),
+        })
+    }
+
+    #[test]
+    fn equal_sort_keys_tie_break_by_variant_not_queue_order() {
+        // Both effects land on the SAME integer-second sort key. The
+        // pre-fix sort_by_key preserved queue order for ties while the
+        // doc claimed order-independence.
+        let q_a = vec![shockwave(), flash()];
+        let q_b = vec![flash(), shockwave()];
+        let at = FramePos::new(24, Rational::zero()).unwrap();
+        let a = stylized_buckets(&q_a, at);
+        let b = stylized_buckets(&q_b, at);
+        assert_eq!(a.len(), b.len(), "both queues must produce the SAME bucket sequence");
+        let same =
+            a.iter().zip(b.iter()).all(|(x, y)| format!("{x:?}") == format!("{y:?}"));
+        assert!(same, "tied buckets must be canonically ordered, not queue-ordered");
     }
 }

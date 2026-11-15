@@ -31,6 +31,12 @@ pub struct VfxPostChainPlan {
 /// The WP14 requests are the AUTHORED data; the WP06 `PostSettings` are
 /// the resolved pipeline configuration. A neutral grade or a transfer does
 /// not disable the WP06 tone map — the tone map stays MANDATORY.
+///
+/// LOSSY BY DESIGN (kind→bool projection): `request.parameters` are
+/// discarded with no way to report - which is precisely why this is
+/// NOT the render-time reader. Call
+/// [`resolve_render_post_settings`] (ADR-0022 item 19), which refuses
+/// authored numeric parameters typed before using this mapping.
 pub fn settings_from_requests(enabled: &[PostEffectRequest]) -> PostSettings {
     let mut settings = PostSettings::default();
     for request in enabled {
@@ -65,6 +71,58 @@ pub fn resolve_vfx_post_chain(
     let settings = settings_from_requests(&plan.enabled);
     let passes = post_chain(&settings)?;
     Ok(VfxPostChainPlan { enabled: plan.enabled, truncated: plan.truncated, passes })
+}
+
+/// THE render-time reader for the post chain (ADR-0022 item 19).
+///
+/// Before this function existed, `render_scene` consulted neither the
+/// WP14 authored requests nor `RenderFrame.quality`: malformed chains
+/// (two Transfers), capped effects, authored numeric parameters and
+/// the Export-vs-Preview contract were all invisible to pixels, and
+/// the renderer always executed the hardcoded default. This resolver
+/// is what `render_scene` now calls, so the authored data path is
+/// LIVE end to end:
+///
+/// * the requests active at `at` resolve through
+///   [`resolve_vfx_post_chain`] (order/cap/transfer validation runs
+///   on the render path, typed refusals propagate);
+/// * a resolved request carrying NON-EMPTY numeric `parameters` is
+///   refused with [`RenderError::Unsupported`] - the v1 settings model
+///   is booleans-only and the numeric profile is pinned by
+///   §15.7/`graph::PINNED_POST_PROFILE`; silently dropping authored
+///   values was the exact defect class this pass repairs;
+/// * §15.8 "quality is never silently lowered": Export frames must
+///   resolve to the FIXED profile; a chain that would run a different
+///   pass set under Export is refused typed. Preview resolves the
+///   same way in v1 - a future preview downgrade is an explicit
+///   versioned feature landing HERE, never an accident of unwiring.
+pub fn resolve_render_post_settings(
+    quality: crate::RenderQuality,
+    requests: &[PostEffectRequest],
+    at: FramePos,
+) -> RenderResult<PostSettings> {
+    let plan = resolve_vfx_post_chain(requests, at)?;
+    for request in &plan.enabled {
+        if !request.parameters.is_empty() {
+            return Err(RenderError::Unsupported(format!(
+                "post effect {:?} authors {} numeric parameter(s) \
+                 ({:?}); the v1 post model consumes KINDS only - the numeric \
+                 profile is pinned by graph::PINNED_POST_PROFILE and authored \
+                 values would be silently dropped",
+                request.kind,
+                request.parameters.len(),
+                request.parameters
+            )));
+        }
+    }
+    let settings = settings_from_requests(&plan.enabled);
+    if quality == crate::RenderQuality::Export && settings != PostSettings::default() {
+        return Err(RenderError::InvalidGraph(format!(
+            "export quality received a post chain resolving to {settings:?}, \
+             not the fixed profile - quality is never silently lowered (§15.8)"
+        )));
+    }
+    Ok(settings)
 }
 
 #[cfg(test)]

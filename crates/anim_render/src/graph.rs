@@ -111,6 +111,35 @@ impl Default for PostSettings {
     }
 }
 
+/// The NUMERIC post profile pinned by §15.7/ADR-0010. Before ADR-0022
+/// item 19 these values were hand-pinned literals scattered inside
+/// `device.rs::render_scene` (the T2.f4 named debt); they are now one
+/// named constant the shaders' params are built from, and the CPU
+/// golden models reference the same numbers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PinnedPostProfile {
+    /// Sample steps along the velocity vector for motion blur.
+    pub motion_steps: f32,
+    /// HDR luminance threshold for the bloom bright pass.
+    pub bloom_threshold: f32,
+    /// Bright-pass gain above the threshold.
+    pub bloom_gain: f32,
+    /// Bloom blur tap radius (texel offsets).
+    pub bloom_radius: f32,
+    /// Bloom combine add strength.
+    pub bloom_strength: f32,
+}
+
+/// The pinned §15.7 profile. Changing any value changes G5 goldens
+/// and requires the ADR-0010 re-pinning ritual, not a silent edit.
+pub const PINNED_POST_PROFILE: PinnedPostProfile = PinnedPostProfile {
+    motion_steps: 4.0,
+    bloom_threshold: 1.0,
+    bloom_gain: 1.0,
+    bloom_radius: 1.0,
+    bloom_strength: 1.0,
+};
+
 /// Enable-filtered post chain in the pinned versioned order. A disabled
 /// pass declares no reads/writes and returns its input target — which
 /// for planning purposes means it simply does not appear in the

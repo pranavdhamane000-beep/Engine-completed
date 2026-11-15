@@ -16,7 +16,6 @@
 use crate::camera::HistoryInvalidation;
 use crate::draw_list::{PreviousFrameState, RenderFrame};
 use crate::error::{RenderError, RenderResult};
-use crate::graph::PostSettings;
 use crate::instance::{InstanceData, QUAD_VERTICES};
 use crate::memory::{MemoryError, MemoryManager};
 use crate::passes::opaque;
@@ -182,6 +181,12 @@ pub struct Renderer {
     params_tone: ParamsUniform,
     params_grade: ParamsUniform,
     params_output: ParamsUniform,
+    /// The AUTHORED WP14 post-effect requests the caller supplied for
+    /// this renderer's scene (ADR-0022 item 19: render_scene resolves
+    /// pass enabling + the Export quality contract from these instead
+    /// of a hardcoded default; empty means exactly the pinned §15.7
+    /// profile, which is why the shipped G5 goldens are unchanged).
+    post_requests: Vec<anim_project::schema::vfx::PostEffectRequest>,
 }
 
 /// Validate that a format is attachable (typed — §15.11). wgpu 27 has
@@ -371,7 +376,26 @@ impl Renderer {
             params_tone,
             params_grade,
             params_output,
+            post_requests: Vec::new(),
         })
+    }
+
+    /// Supply the scene's authored post-effect requests (spec §29 /
+    /// WP14 data). render_scene reads them EVERY frame through
+    /// resolve_render_post_settings: malformed chains and authored
+    /// numeric parameters fail typed BEFORE submission, and Export
+    /// frames are held to the fixed profile (§15.8). Passing an
+    /// empty slice restores the pinned default chain.
+    pub fn set_post_requests(
+        &mut self,
+        requests: &[anim_project::schema::vfx::PostEffectRequest],
+    ) {
+        self.post_requests = requests.to_vec();
+    }
+
+    /// The currently supplied authored requests (diagnostics/tests).
+    pub fn post_requests(&self) -> &[anim_project::schema::vfx::PostEffectRequest] {
+        &self.post_requests
     }
 
     pub fn output_format(&self) -> wgpu::TextureFormat {
@@ -515,35 +539,47 @@ impl Renderer {
         };
         queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&camera));
 
-        // ---- 3. post params (pinned §15.7 profile, ADR-0010) ----
-        let settings = PostSettings::default();
+        // ---- 3. post settings + params ----
+        // ADR-0022 item 19: the pass ENABLING (settings) and the
+        // Export-vs-Preview quality contract now reach pixels through
+        // resolve_render_post_settings, driven by the requests the
+        // renderer carries (set via set_post_requests; empty in the
+        // pinned-G5 goldens so they stay byte-identical). The NUMERIC
+        // post profile stays §15.7-pinned (graph::PINNED_POST_PROFILE)
+        // rather than scattered literals; authored per-request numbers
+        // are refused typed upstream, not silently dropped.
+        let at = anim_core::FramePos::new(frame.tick.0, anim_core::Rational::zero())
+            .map_err(|e| RenderError::InvalidGraph(format!("tick position: {e}")))?;
+        let settings = crate::passes::post_chain::resolve_render_post_settings(
+            frame.quality,
+            &self.post_requests,
+            at,
+        )?;
+        let profile = crate::graph::PINNED_POST_PROFILE;
         self.params_motion.write(
             queue,
-            PostParamsBytes {
-                p0: 4.0, // 4 sample steps along the velocity
-                p1: 0.0,
-                p2: 0.0,
-                p3: 0.0,
-            },
+            PostParamsBytes { p0: profile.motion_steps, p1: 0.0, p2: 0.0, p3: 0.0 },
         );
         self.params_bloom_bright.write(
             queue,
             PostParamsBytes {
-                p0: 1.0, // HDR threshold
-                p1: 1.0, // gain
-                p2: 1.0, // tap radius
+                p0: profile.bloom_threshold, // HDR threshold
+                p1: profile.bloom_gain,      // gain
+                p2: profile.bloom_radius,    // tap radius
                 p3: 0.0,
             },
         );
-        self.params_bloom_v
-            .write(queue, PostParamsBytes { p0: 0.0, p1: 0.0, p2: 1.0, p3: 0.0 });
+        self.params_bloom_v.write(
+            queue,
+            PostParamsBytes { p0: 0.0, p1: 0.0, p2: profile.bloom_radius, p3: 0.0 },
+        );
         self.params_bloom_combine.write(
             queue,
             PostParamsBytes {
                 p0: 0.0,
                 p1: 0.0,
                 p2: 0.0,
-                p3: 1.0, // bloom strength
+                p3: profile.bloom_strength, // bloom strength
             },
         );
         self.params_tone

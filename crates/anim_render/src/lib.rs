@@ -58,7 +58,8 @@ pub use passes::particles::{
     pack_particles, particle_bucket, particle_buckets, SHADER_PARTICLE_BILLBOARD,
 };
 pub use passes::post_chain::{
-    resolve_vfx_post_chain, settings_from_requests, VfxPostChainPlan,
+    resolve_render_post_settings, resolve_vfx_post_chain, settings_from_requests,
+    VfxPostChainPlan,
 };
 pub use passes::secondary::{
     chain_vertices, pack_ribbons, ribbon_bucket, ribbon_buckets, ribbon_vertices,

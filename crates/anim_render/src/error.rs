@@ -54,6 +54,17 @@ pub enum RenderError {
     #[error("invalid render graph configuration: {0}")]
     InvalidGraph(String),
 
+    /// A request the pinned render profile cannot honestly consume.
+    /// ADR-0022 item 19: authored post-effect requests carrying
+    /// numeric parameters are REFUSED typed here rather than silently
+    /// dropped on the floor (the v1 numeric post profile is pinned by
+    /// §15.7 / graph::PINNED_POST_PROFILE and is not per-request
+    /// authorable; silently discarding authored values would repeat
+    /// the exact "fabricated default masquerading as authorship"
+    /// defect this pass repairs).
+    #[error("render feature unsupported: {0}")]
+    Unsupported(String),
+
     /// Surface lost/outdated → the receiver reconfigures (§15.11).
     #[error("surface lost; reconfiguration required")]
     SurfaceLost,

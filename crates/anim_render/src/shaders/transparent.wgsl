@@ -3,8 +3,9 @@
 // Depth-TEST without depth writes; NO normals/velocity writes in the
 // initial material contract (limitation documented, §15.6). Blending is
 // pipeline-selected:
-//   over  : One / OneMinusSrcAlpha  (alpha kinds 1 straight, 2 premul)
-//   additive: One / One             (alpha kind 3; rgb carries coverage)
+//   over  : One / OneMinusSrcAlpha  (ALPHA_KIND_STRAIGHT, ALPHA_KIND_PREMULTIPLIED)
+//   additive: One / One             (ALPHA_KIND_ADDITIVE; rgb carries coverage)
+// Kind values are the GENERATED ALPHA_KIND table, not literals here.
 
 struct CameraBlockT {
     current: mat4x4<f32>,
@@ -51,11 +52,11 @@ struct FragT {
 @fragment
 fn fs_main(in: VOutT) -> FragT {
     var color = in.tint;
-    if (in.flags.x >= 0.5 && in.flags.x < 1.5) {
+    if (in.flags.x >= ALPHA_KIND_STRAIGHT - 0.5 && in.flags.x < ALPHA_KIND_STRAIGHT + 0.5) {
         // straight-authored transparent: decode to premultiplied
         color = vec4<f32>(color.rgb * color.a, color.a);
     }
-    // premul (2) and additive (3) pass through unchanged
+    // premultiplied and additive pass through unchanged
     var out: FragT;
     out.color = color;
     return out;

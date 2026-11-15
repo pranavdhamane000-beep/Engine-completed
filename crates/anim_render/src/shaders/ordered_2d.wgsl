@@ -7,9 +7,10 @@
 // write) against earlier opaque content; equal-depth coplanar 2D ties
 // PASS so the draw order (sort) governs.
 //
-// flags.x alpha kinds:
-//   1.0 = straight authored (decode rgb *= a)
-//   2.0 = premultipled passthrough (blend One / OneMinusSrcAlpha)
+// flags.x alpha kinds come from the GENERATED ALPHA_KIND table
+// (instance.rs::alpha_kind::wgsl_consts, prepended at module
+// creation): ALPHA_KIND_STRAIGHT decodes rgb *= a; ALPHA_KIND
+// PREMULTIPLIED is passthrough with blend One / OneMinusSrcAlpha.
 
 struct CameraBlock2D {
     current: mat4x4<f32>,
@@ -56,7 +57,7 @@ struct Frag2D {
 @fragment
 fn fs_main(in: VOut2D) -> Frag2D {
     var color = in.tint;
-    if (in.flags.x >= 0.5 && in.flags.x < 1.5) {
+    if (in.flags.x >= ALPHA_KIND_STRAIGHT - 0.5 && in.flags.x < ALPHA_KIND_STRAIGHT + 0.5) {
         // straight-authored: decode to premultiplied
         color = vec4<f32>(color.rgb * color.a, color.a);
     }

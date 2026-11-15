@@ -191,6 +191,20 @@ fn module(
     })
 }
 
+/// Owned-source variant: the alpha-decoding shaders receive the
+/// GENERATED ALPHA_KIND table header prepended (single source of
+/// truth with instance.rs::alpha_kind, ADR-0022 item 20).
+fn module_owned(
+    device: &wgpu::Device,
+    label: &'static str,
+    src: String,
+) -> wgpu::ShaderModule {
+    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(src)),
+    })
+}
+
 fn pipeline(
     device: &wgpu::Device,
     label: &'static str,
@@ -254,12 +268,25 @@ impl Pipelines {
             push_constant_ranges: &[],
         });
 
-        // scene shaders
-        let scene_mod = module(device, "anim_render.shader.scene", SHADER_SCENE);
-        let ordered_mod =
-            module(device, "anim_render.shader.ordered_2d", SHADER_ORDERED_2D);
-        let transparent_mod =
-            module(device, "anim_render.shader.transparent", SHADER_TRANSPARENT);
+        // scene shaders - the generated alpha-kind table header is
+        // prepended so the WGSL guards reference Rust's constants by
+        // NAME instead of restating them (item 20).
+        let alpha_header = crate::instance::alpha_kind::wgsl_consts();
+        let scene_mod = module_owned(
+            device,
+            "anim_render.shader.scene",
+            format!("{alpha_header}\n{SHADER_SCENE}"),
+        );
+        let ordered_mod = module_owned(
+            device,
+            "anim_render.shader.ordered_2d",
+            format!("{alpha_header}\n{SHADER_ORDERED_2D}"),
+        );
+        let transparent_mod = module_owned(
+            device,
+            "anim_render.shader.transparent",
+            format!("{alpha_header}\n{SHADER_TRANSPARENT}"),
+        );
         let post_mod = module(device, "anim_render.shader.post", SHADER_POST);
         let output_mod = module(device, "anim_render.shader.output", SHADER_OUTPUT);
 

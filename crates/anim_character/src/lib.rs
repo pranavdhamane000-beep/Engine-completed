@@ -66,10 +66,18 @@ pub mod solver_constants {
     pub const FABRIK_TOLERANCE: f64 = 1e-8;
     pub const CCD_MAX_ITERATIONS: usize = 500;
     pub const CCD_GAIN: f64 = 1.0;
+    /// Convergence tolerance for CCD, replacing the pre-fix inline
+    /// 1e-6/1e-4 magic numbers (ADR-0022 T2.b item 7).
+    pub const CCD_TOLERANCE: f64 = 1e-6;
     pub const JACOBIAN_MAX_ITERATIONS: usize = 15;
     pub const JACOBIAN_BASE_LAMBDA: f64 = 0.01;
     pub const JACOBIAN_SINGULAR_EPS: f64 = 1e-6;
     pub const JACOBIAN_MAX_DELTA: f64 = 0.5;
+    /// Position and orientation converge against SEPARATE thresholds:
+    /// one mixed radian-plus-world-unit norm can never fall below
+    /// tolerance at scene scale (ADR-0022 T2.b item 7).
+    pub const JACOBIAN_POS_TOLERANCE: f64 = 1e-4;
+    pub const JACOBIAN_ORIENT_TOLERANCE: f64 = 1e-4;
     pub const TWO_BONE_EPS: f64 = 1e-6;
     pub const STABILIZATION_MAX_ITERATIONS: usize = 10;
     pub const STABILIZATION_TOLERANCE: f64 = 1e-6;

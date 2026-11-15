@@ -5,8 +5,8 @@ use crate::error::{CharError, CharResult};
 use crate::pose::Pose;
 use crate::skeleton::Skeleton;
 use crate::solver_constants::*;
-use crate::IkDiagnostic;
-use crate::SolveOutcome;
+use crate::{BoneId, IkDiagnostic, SolveOutcome};
+use std::collections::BTreeSet;
 
 #[allow(clippy::indexing_slicing)]
 pub fn solve_jacobian_dls(
@@ -28,12 +28,20 @@ pub fn solve_jacobian_dls(
     let target_pos = target.position;
     let target_orient = target.orientation;
 
-    let mut damping = lambda.max(JACOBIAN_BASE_LAMBDA);
+    // The AUTHORED damping, honored. The pre-fix expression
+    // `lambda.max(JACOBIAN_BASE_LAMBDA)` silently overrode any authored
+    // value below 0.01; JACOBIAN_BASE_LAMBDA now appears ONLY in the
+    // singular-escalation path below, where doubling zero damping
+    // would otherwise stay zero forever (ADR-0022 T2.b item 7).
+    let mut damping = lambda;
     let mut current_pose = pose.clone();
     let mut final_error = 0.0;
     let mut converged = false;
+    let mut iterations_used = 0usize;
+    let mut reported_conflicts: BTreeSet<BoneId> = BTreeSet::new();
 
-    for _iter in 0..JACOBIAN_MAX_ITERATIONS {
+    for iter in 0..JACOBIAN_MAX_ITERATIONS {
+        iterations_used = iter + 1;
         let world = crate::fk_eval_world(skeleton, &current_pose)?;
         let effector_world =
             world.get(effector_id).ok_or(CharError::BoneNotFound(effector_id))?;
@@ -41,16 +49,23 @@ pub fn solve_jacobian_dls(
         let pos_error = target_pos - effector_world.translation;
         let orient_error = crate::normalize_angle(target_orient - effector_world.rotation);
 
-        let error_norm = (pos_error.x * pos_error.x
-            + pos_error.y * pos_error.y
-            + orient_error * orient_error)
-            .sqrt();
-        final_error = error_norm;
-
-        if error_norm <= 1e-4 {
+        let pos_norm = (pos_error.x * pos_error.x + pos_error.y * pos_error.y).sqrt();
+        // Convergence is checked against SEPARATE position and
+        // orientation thresholds. The pre-fix code folded radians and
+        // world units into one sqrt(pos² + rad²) norm and compared it
+        // to 1e-4: at scene scale the position term dominates and the
+        // orientation term can never converge, and the same mixed norm
+        // also let a 0.5 rad miss hide under a large position error
+        // (ADR-0022 T2.b item 7). final_error stays the mixed norm —
+        // it is a REPORTING quantity, not a decision quantity.
+        if pos_norm <= JACOBIAN_POS_TOLERANCE
+            && orient_error.abs() <= JACOBIAN_ORIENT_TOLERANCE
+        {
             converged = true;
+            final_error = (pos_norm * pos_norm + orient_error * orient_error).sqrt();
             break;
         }
+        final_error = (pos_norm * pos_norm + orient_error * orient_error).sqrt();
 
         let mut jacobian = vec![vec![0.0; n]; 3];
 
@@ -103,7 +118,7 @@ pub fn solve_jacobian_dls(
         let delta_err = solve_3x3(&jjt, &error_vec);
 
         if delta_err.is_none() {
-            damping *= 2.0;
+            damping = if damping > 0.0 { damping * 2.0 } else { JACOBIAN_BASE_LAMBDA };
             if damping > 1.0 {
                 diagnostics.push(IkDiagnostic::Singular {
                     chain: chain.id,
@@ -126,35 +141,34 @@ pub fn solve_jacobian_dls(
         }
 
         let mut new_pose = current_pose.clone();
-        let mut limit_hit = false;
 
         for i in 0..n {
             let bone_id = chain.bones[i];
-            let mut local = current_pose
+            let original = current_pose
                 .get(bone_id)
                 .copied()
                 .unwrap_or_else(crate::pose::LocalTransform::identity);
-            local.rotation = crate::normalize_angle(local.rotation + delta_theta[i]);
+            let mut local = original;
+            local.rotation = crate::normalize_angle(original.rotation + delta_theta[i]);
+            // REAL requested-vs-clamped comparison. The pre-fix check
+            // compared the new rotation against the OLD one, so every
+            // productive iteration "hit a limit" and emitted the
+            // fabricated {0.0, 0.0} pair (ADR-0022 T2.b item 6).
+            let requested = local.rotation;
 
             let bone = skeleton.bone(bone_id)?;
             bone.limit.apply_to_local(&mut local);
 
-            if (local.rotation
-                - current_pose.get(bone_id).map(|l| l.rotation).unwrap_or(0.0))
-            .abs()
-                > 1e-10
+            if (requested - local.rotation).abs() > f64::EPSILON
+                && reported_conflicts.insert(bone_id)
             {
-                limit_hit = true;
+                diagnostics.push(IkDiagnostic::LimitConflict {
+                    bone: bone_id,
+                    requested,
+                    clamped: local.rotation,
+                });
             }
             new_pose.set(bone_id, local);
-        }
-
-        if limit_hit {
-            diagnostics.push(IkDiagnostic::LimitConflict {
-                bone: chain.bones[0],
-                requested: 0.0,
-                clamped: 0.0,
-            });
         }
 
         current_pose = new_pose;
@@ -163,15 +177,13 @@ pub fn solve_jacobian_dls(
     *pose = current_pose;
 
     if !converged {
-        diagnostics.push(IkDiagnostic::Diverging {
-            chain: chain.id,
-            iterations: JACOBIAN_MAX_ITERATIONS,
-        });
+        diagnostics
+            .push(IkDiagnostic::Diverging { chain: chain.id, iterations: iterations_used });
     }
 
     Ok(SolveOutcome {
         success: converged,
-        iterations: JACOBIAN_MAX_ITERATIONS,
+        iterations: iterations_used,
         final_error,
         diagnostics: diagnostics.clone(),
     })

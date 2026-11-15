@@ -4,8 +4,8 @@ use crate::error::{CharError, CharResult};
 use crate::pose::Pose;
 use crate::skeleton::Skeleton;
 use crate::solver_constants::*;
-use crate::IkDiagnostic;
-use crate::SolveOutcome;
+use crate::{BoneId, IkDiagnostic, SolveOutcome};
+use std::collections::BTreeSet;
 
 pub fn solve_ccd(
     skeleton: &Skeleton,
@@ -30,7 +30,7 @@ pub fn solve_ccd(
 
     let initial_error = (effector_world.translation - target_pos).length();
 
-    if initial_error <= 1e-6 {
+    if initial_error <= CCD_TOLERANCE {
         return Ok(SolveOutcome {
             success: true,
             iterations: 0,
@@ -39,12 +39,27 @@ pub fn solve_ccd(
         });
     }
 
+    // Rotatable joints: every chain bone that MOVES the effector head.
+    // The effector's own bone is excluded (rotating it spins the hand
+    // about its wrist and moves nothing), and the pre-fix loop starting
+    // at idx 1 excluded the ROOT chain bone instead — so a two-bone
+    // chain could never leave the circle the elbow alone describes
+    // (ADR-0022 T2.b item 5).
+    let rot_count = if chain.bones.last() == Some(&effector_id) {
+        chain.bones.len() - 1
+    } else {
+        chain.bones.len()
+    };
+
     let mut current_pose = pose.clone();
     let mut final_error = initial_error;
     let mut converged = false;
+    let mut iterations_used = 0usize;
+    let mut reported_conflicts: BTreeSet<BoneId> = BTreeSet::new();
 
-    for _iter in 0..CCD_MAX_ITERATIONS {
-        for idx in (1..chain.bones.len()).rev() {
+    for iter in 0..CCD_MAX_ITERATIONS {
+        iterations_used = iter + 1;
+        for idx in (0..rot_count).rev() {
             let world = crate::fk_eval_world(skeleton, &current_pose)?;
 
             let bone_id = chain.bones[idx];
@@ -60,7 +75,7 @@ pub fn solve_ccd(
             let eff_len = to_effector.length();
             let tgt_len = to_target.length();
 
-            if eff_len < 1e-6 || tgt_len < 1e-6 {
+            if eff_len < CCD_TOLERANCE || tgt_len < CCD_TOLERANCE {
                 continue;
             }
 
@@ -70,14 +85,30 @@ pub fn solve_ccd(
             let cross = to_effector.x * to_target.y - to_effector.y * to_target.x;
             let sign = if cross >= 0.0 { 1.0 } else { -1.0 };
 
-            let rotation_delta = sign * angle * CCD_GAIN * gain;
+            // The AUTHORED gain only: the pre-fix expression multiplied
+            // CCD_GAIN twice over (constant AND the passed-through
+            // argument), so an author who halved the gain got it applied
+            // twice.
+            let rotation_delta = sign * angle * gain;
 
-            let mut local = current_pose
+            let original = current_pose
                 .get(bone_id)
                 .copied()
                 .unwrap_or_else(crate::pose::LocalTransform::identity);
-            local.rotation = crate::normalize_angle(local.rotation + rotation_delta);
+            let mut local = original;
+            local.rotation = crate::normalize_angle(original.rotation + rotation_delta);
+            let requested = local.rotation;
             bone.limit.apply_to_local(&mut local);
+            if (requested - local.rotation).abs() > f64::EPSILON
+                && reported_conflicts.insert(bone_id)
+            {
+                // CCD previously applied limits SILENTLY (item 6).
+                diagnostics.push(IkDiagnostic::LimitConflict {
+                    bone: bone_id,
+                    requested,
+                    clamped: local.rotation,
+                });
+            }
             current_pose.set(bone_id, local);
         }
 
@@ -87,7 +118,7 @@ pub fn solve_ccd(
         let error = (new_effector.translation - target_pos).length();
         final_error = error;
 
-        if error <= 1e-4 {
+        if error <= CCD_TOLERANCE {
             converged = true;
             break;
         }
@@ -96,15 +127,13 @@ pub fn solve_ccd(
     *pose = current_pose;
 
     if !converged {
-        diagnostics.push(IkDiagnostic::Diverging {
-            chain: chain.id,
-            iterations: CCD_MAX_ITERATIONS,
-        });
+        diagnostics
+            .push(IkDiagnostic::Diverging { chain: chain.id, iterations: iterations_used });
     }
 
     Ok(SolveOutcome {
         success: converged,
-        iterations: CCD_MAX_ITERATIONS,
+        iterations: iterations_used,
         final_error,
         diagnostics: diagnostics.clone(),
     })
@@ -113,7 +142,7 @@ pub fn solve_ccd(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pose::{LocalTransform, Pose};
+    use crate::pose::Pose;
     use crate::schema::default_humanoid_rig;
     use crate::skeleton::Skeleton;
     use crate::BoneId;
@@ -140,13 +169,20 @@ mod tests {
             weight: 1.0,
         };
         let mut diagnostics = Vec::new();
-        let result =
-            solve_ccd(&skeleton, &mut pose, &chain, &target, &mut diagnostics, CCD_GAIN);
-        assert!(result.is_ok());
-        let outcome = result.unwrap();
-        let mut diagnostics = Vec::new();
-        let result =
-            solve_ccd(&skeleton, &mut pose, &chain, &target, &mut diagnostics, CCD_GAIN);
-        assert!(result.is_ok());
+        // Item 26: the pre-fix test called the solver a second time and
+        // threw the result away (a copy-paste artifact, not a repeat-
+        // determinism check). One call, real assertions.
+        let outcome =
+            solve_ccd(&skeleton, &mut pose, &chain, &target, &mut diagnostics, CCD_GAIN)
+                .expect("solve");
+        if outcome.success {
+            assert!(
+                outcome.final_error <= CCD_TOLERANCE,
+                "success with error {} above tolerance",
+                outcome.final_error
+            );
+        } else {
+            assert!(outcome.iterations >= 1, "failure reported zero iterations");
+        }
     }
 }

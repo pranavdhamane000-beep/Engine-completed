@@ -384,3 +384,166 @@ fn fabrik_limit_conflict_reports_the_real_pair() {
 }
 
 use anim_character::SolveOutcome;
+
+// ---------------------------------------------------------------------------
+// T2.b3: CCD and Jacobian DLS truth
+// ---------------------------------------------------------------------------
+
+use anim_character::ik::{solve_ccd, solve_jacobian_dls};
+use anim_character::solver_constants::{CCD_MAX_ITERATIONS, JACOBIAN_MAX_ITERATIONS};
+
+const B_C: u128 = 6;
+
+/// The same arm with a third rotatable link, so the 3x3 DLS system is
+/// generically invertible (2 bones make it rank-deficient by design).
+fn arm_rig3(limit_a: JointLimit) -> Skeleton {
+    let mut bones = vec![
+        Bone::new(
+            bid(B_ROOT),
+            None,
+            LocalTransform::new(0.0, 0.0, 0.0, 1.0, 1.0, 0.0),
+            0.0,
+            JointLimit::Free,
+            true,
+        ),
+        Bone::new(
+            bid(B_A),
+            Some(bid(B_ROOT)),
+            LocalTransform::new(1.0, 0.0, 0.0, 1.0, 1.0, 0.0),
+            3.0,
+            limit_a,
+            true,
+        ),
+        Bone::new(
+            bid(B_B),
+            Some(bid(B_A)),
+            LocalTransform::new(3.0, 0.0, 0.0, 1.0, 1.0, 0.0),
+            2.0,
+            JointLimit::Free,
+            true,
+        ),
+        Bone::new(
+            bid(B_C),
+            Some(bid(B_B)),
+            LocalTransform::new(2.0, 0.0, 0.0, 1.0, 1.0, 0.0),
+            1.0,
+            JointLimit::Free,
+            true,
+        ),
+        Bone::new(
+            bid(B_E),
+            Some(bid(B_C)),
+            LocalTransform::new(1.0, 0.0, 0.0, 1.0, 1.0, 0.0),
+            0.5,
+            JointLimit::Free,
+            true,
+        ),
+    ];
+    bones.sort_by_key(|b| b.id.0);
+    let rig = RigDefinition {
+        id: RigDefinitionId::from_u128(0xABCE),
+        schema_version: anim_character::schema::RIG_SCHEMA_VERSION,
+        name: "ik_truth_fixture3".into(),
+        bones,
+        sockets: vec![],
+    };
+    Skeleton::from_rig(&rig).expect("fixture3 skeleton builds")
+}
+
+/// Items 5/6/7: CCD must rotate the ROOT chain bone too (the pre-fix
+/// loop skipped idx 0, so with a two-bone chain only the elbow moved
+/// and the hand could never leave its circle), must report REAL
+/// iterations, and must use the documented constant instead of
+/// hardcoded tolerances.
+#[test]
+fn ccd_under_rotated_parent_reaches_target_with_honest_iterations() {
+    let skeleton = arm_rig(3.0, JointLimit::Free, false);
+    let mut pose = root_rotated_pose();
+    let world = fk_eval_world(&skeleton, &pose).expect("fk");
+    let head_a = world.get(bid(B_A)).expect("A head").translation;
+    let chain = IkChain {
+        id: IkChainId::from_u128(0x2b02),
+        bones: vec![bid(B_A), bid(B_B)],
+        effector: bid(B_E),
+        solver: SolverKind::Ccd { gain: 1.0 },
+        blend: 1.0,
+    };
+    let target = IkTarget {
+        chain: IkChainId::from_u128(0x2b02),
+        position: DVec2::new(head_a.x + 2.0, head_a.y + 1.5),
+        orientation: 0.0,
+        weight: 1.0,
+    };
+    let mut diagnostics = Vec::new();
+    let outcome = solve_ccd(&skeleton, &mut pose, &chain, &target, &mut diagnostics, 1.0)
+        .expect("ccd solves");
+    let world = fk_eval_world(&skeleton, &pose).expect("fk after solve");
+    let achieved = world.get(bid(B_E)).expect("effector head").translation;
+    let error = (achieved - target.position).length();
+    assert!(error < 1e-3, "CCD must reach the target, error {error}");
+    assert!(
+        outcome.iterations < CCD_MAX_ITERATIONS,
+        "a converged CCD solve must report its REAL iterations, not the cap \
+         (got {}, cap {CCD_MAX_ITERATIONS})",
+        outcome.iterations
+    );
+    assert!(outcome.success);
+}
+
+/// Items 6/7: the Jacobian DLS solver must report REAL iterations (the
+/// pre-fix code always reported JACOBIAN_MAX_ITERATIONS) and REAL
+/// LimitConflict pairs (the pre-fix code emitted the fabricated
+/// {0.0, 0.0} pair for bones[0] EVERY iteration, and its limit_hit
+/// compared new-vs-old so any movement counted as a conflict).
+#[test]
+fn jacobian_reports_honest_iterations_and_real_conflict_pairs() {
+    let skeleton = arm_rig3(JointLimit::Revolute { min: -0.5, max: 0.5 });
+    let mut pose = root_rotated_pose();
+    let world = fk_eval_world(&skeleton, &pose).expect("fk");
+    let head_a = world.get(bid(B_A)).expect("A head").translation;
+    let chain = IkChain {
+        id: IkChainId::from_u128(0x2b03),
+        bones: vec![bid(B_A), bid(B_B), bid(B_C)],
+        effector: bid(B_E),
+        solver: SolverKind::JacobianDls { lambda: 0.05 },
+        blend: 1.0,
+    };
+    // Down-left, out of the +/-0.5 hinge's reach: bone A must clamp.
+    let target = IkTarget {
+        chain: IkChainId::from_u128(0x2b03),
+        position: DVec2::new(head_a.x - 3.0, head_a.y - 3.0),
+        orientation: 0.5,
+        weight: 1.0,
+    };
+    let mut diagnostics = Vec::new();
+    let outcome =
+        solve_jacobian_dls(&skeleton, &mut pose, &chain, &target, &mut diagnostics, 0.05)
+            .expect("dls solves");
+    assert!(
+        outcome.iterations < JACOBIAN_MAX_ITERATIONS || !outcome.success,
+        "iterations must be the real count (got {} of cap {JACOBIAN_MAX_ITERATIONS})",
+        outcome.iterations
+    );
+    let conflicts: Vec<_> = outcome
+        .diagnostics
+        .iter()
+        .filter(|d| matches!(d, IkDiagnostic::LimitConflict { .. }))
+        .collect();
+    assert!(!conflicts.is_empty(), "a clamped hinge must report LimitConflict");
+    for conflict in &conflicts {
+        if let IkDiagnostic::LimitConflict { requested, clamped, .. } = conflict {
+            assert!(
+                (requested - clamped).abs() > 1e-9,
+                "requested {requested} vs clamped {clamped} must be a REAL pair, \
+                 not the fabricated 0.0/0.0"
+            );
+        }
+    }
+    assert!(
+        conflicts.len() <= chain.bones.len(),
+        "conflicts must be reported ONCE per bone, got {} over at most {} bones \
+         (the pre-fix loop pushed one fabricated pair per iteration)",
+        conflicts.len(),
+        chain.bones.len()
+    );
+}

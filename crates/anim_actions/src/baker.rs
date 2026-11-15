@@ -148,7 +148,7 @@ pub fn bake_mechanic(
         &phases,
         context.frame_rate,
         context.anchor,
-    );
+    )?;
     let plan = overrides::generate(
         template,
         &resolved,

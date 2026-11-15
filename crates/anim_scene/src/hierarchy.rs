@@ -186,8 +186,17 @@ pub(crate) struct LocalPose {
 pub(crate) fn local_pose(node: &NodeData, t: &Rational) -> SceneResult<LocalPose> {
     let transform = local_transform(node, t)?;
     let z = float_property(node, PROPERTY_Z, 0.0, t)?;
-    // opacity evaluates in [0, 1] (clamped, ADR-0008)
-    let opacity = float_property(node, PROPERTY_OPACITY, 1.0, t)?.clamp(0.0, 1.0);
+    // Authored opacity must lie in [0, 1]. The pre-fix clamp rewrote
+    // out-of-range values here, so draw_list.rs's InvalidOpacity
+    // refusal could never fire — silent clamping defeated the
+    // rejection the same pipeline documents (ADR-0022 T2.f item 21).
+    let opacity = float_property(node, PROPERTY_OPACITY, 1.0, t)?;
+    if !(0.0..=1.0).contains(&opacity) {
+        return Err(crate::error::SceneError::InvalidOpacity {
+            node: node.name.clone(),
+            value: format!("{opacity}"),
+        });
+    }
     let visible = bool_property(node, PROPERTY_VISIBLE, true, t)?;
     Ok(LocalPose { transform, z, opacity, visible })
 }

@@ -83,8 +83,13 @@ impl SceneEvaluator {
             // 3. layer override: a track with the highest layer may REPLACE
             //    z/opacity/visible at this position (ADR-0008 MVP blend)
             let z = override_or(scene, id, "z", pose.z, &t)?;
-            let opacity =
-                override_or(scene, id, "opacity", pose.opacity, &t)?.clamp(0.0, 1.0);
+            let opacity = override_or(scene, id, "opacity", pose.opacity, &t)?;
+            if !(0.0..=1.0).contains(&opacity) {
+                return Err(crate::error::SceneError::InvalidOpacity {
+                    node: node.name.clone(),
+                    value: format!("{opacity}"),
+                });
+            }
             let visible = override_bool_or(scene, id, "visible", pose.visible, &t)?;
 
             nodes_out.push(EvaluatedNode {

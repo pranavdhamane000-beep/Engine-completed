@@ -37,6 +37,21 @@ pub fn evaluate_property(
         });
     }
 
+    // ADR-0022 T2.f item 21: §13.7 makes duplicate key times an
+    // invariant violation. The save path validates (property.rs
+    // upsert), but a legacy or hand-edited document must NOT evaluate
+    // with the old hidden u = 0 fallback — the corruption must be
+    // visible, so adjacent-equal times are refused at evaluation.
+    for pair in keys.windows(2) {
+        if pair[0].time == pair[1].time {
+            return Err(SceneError::InvalidPropertyKeys(format!(
+                "property '{property}': duplicate key times ({}/{}) at adjacent positions",
+                pair[0].time.num(),
+                pair[0].time.den()
+            )));
+        }
+    }
+
     // binary search the ordered keys; exact hit returns THAT key (copy)
     match keys.binary_search_by(|k| k.time.cmp(t)) {
         Ok(idx) => Ok(keys[idx].value.clone()),
@@ -63,9 +78,13 @@ fn u_exact(
 ) -> SceneResult<Rational> {
     let span = right.time.checked_sub(left.time).map_err(SceneError::from)?;
     if span.is_zero() {
-        // duplicate times are a document invariant violation; fall back to
-        // the left key rather than dividing by zero (defensive)
-        return Ok(Rational::zero());
+        // Unreachable through evaluate_property (which now scans
+        // adjacent duplicates first, ADR-0022 T2.f item 21), and it
+        // stays a typed refusal rather than the old fabricated u = 0:
+        // defense-in-depth, not a hidden fallback.
+        return Err(SceneError::InvalidPropertyKeys(
+            "u_exact reached with zero key span (duplicate adjacent times)".into(),
+        ));
     }
     let offset = (*t).checked_sub(left.time).map_err(SceneError::from)?;
     offset.checked_div(span).map_err(SceneError::from)

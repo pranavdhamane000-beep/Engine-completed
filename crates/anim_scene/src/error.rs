@@ -26,6 +26,13 @@ pub enum SceneError {
     /// documented in ADR-0008; typed rather than skipped per §13.11).
     #[error("camera cut references unknown camera '{0}'")]
     UnknownCamera(String),
+
+    /// Authored opacity outside [0, 1]. Evaluation REFUSES it
+    /// (ADR-0022 T2.f item 21): the pre-fix clamp rewrote the value
+    /// long before draw_list.rs could reject it, making the renderer's
+    /// InvalidOpacity refusal dead code and hiding authoring mistakes.
+    #[error("node '{node}': opacity {value} outside [0, 1]")]
+    InvalidOpacity { node: String, value: String },
 }
 
 impl From<anim_core::CoreError> for SceneError {

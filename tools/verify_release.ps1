@@ -68,6 +68,34 @@ if ($macroHits) {
 }
 Write-Pass "No todo!/unimplemented! in crates/*/src"
 
+# 3c. Workspace membership: every crates/* directory must carry a
+# Cargo.toml AND be listed in [workspace] members
+# (ADR-0022 item 25: the orphan crates/anim_anim_core was tracked in
+# git but in no workspace, so it escaped every fmt/clippy/test gate -
+# "unlinked" was mistaken for "delivered").
+Write-Status "3c/12 Verifying workspace membership of every crates/* directory..."
+$rootManifest = Get-Content (Join-Path $repoRoot "Cargo.toml") -Raw
+$members = @()
+if ($rootManifest -match '(?s)members\s*=\s*\[(.*?)\]') {
+    $members = [regex]::Matches($Matches[1], '"([^"]+)"') | ForEach-Object { $_.Groups[1].Value }
+}
+$orphanDirs = @()
+$unlisted = @()
+foreach ($dir in (Get-ChildItem -Path (Join-Path $repoRoot "crates") -Directory)) {
+    $rel = "crates/$($dir.Name)"
+    if (-not (Test-Path (Join-Path $dir.FullName "Cargo.toml"))) { $orphanDirs += $rel; continue }
+    if ($members -notcontains $rel) { $unlisted += $rel }
+}
+if ($orphanDirs.Count -gt 0) {
+    $orphanDirs | ForEach-Object { Write-Host "    $_ has no Cargo.toml (orphan directory)" -ForegroundColor Red }
+    Write-Fail "Orphan crate directories present - delete them or make them real members (ADR-0022 item 25)"
+}
+if ($unlisted.Count -gt 0) {
+    $unlisted | ForEach-Object { Write-Host "    $_ is not in [workspace.members]" -ForegroundColor Red }
+    Write-Fail "Memberless crates are excluded from the fmt/clippy/test gates"
+}
+Write-Pass "Every crates/* directory is a workspace member"
+
 # 4. Cargo clippy --workspace --all-targets -D warnings
 Write-Status "4/12 Running cargo clippy --workspace --all-targets -D warnings..."
 cargo clippy --workspace --all-targets -- -D warnings

@@ -2,7 +2,7 @@
 
 **Project root**: `Fight animation/animation_engine/`
 **Branch**: main (all work committed; `Cargo.lock` frozen at 1.99.1)
-**Last verified**: 2026-11-15 — **full workspace gate GREEN** (fmt=0 / clippy=0 errors / test=0, 1109 tests; wp00_gpu pre-gate = DiscreteGpu; G5 goldens 8/8 + smoke 2/2 live). WP21-R Tier 1 repair pass COMPLETE (ADR-0021); Tier 2 (engine semantics) awaits user approval. Build cache now at `D:\spare\anim_engine_target` (C: filled; nothing purged).
+**Last verified**: 2026-11-16 — **full workspace gate GREEN** (fmt=0 / clippy=0 errors / test=0, 1206 tests; wp00_gpu pre-gate = DiscreteGpu (RTX 3050 A, Vulkan), compute_readback_verified; G5 goldens 8/8 + smoke 2/2 live). WP22 **Tier 2** engine-semantics repair pass COMPLETE (ADR-0022, 26 commits, zero golden movement, 12 named debts); **Tier 3 (blind-spot closures + ADR-0023) awaits user approval**. Build cache lives at `D:\spare\anim_engine_target` (2026-11-15 migration; the 37 GB C: cache was purged with explicit user approval — `export CARGO_TARGET_DIR=D:/spare/anim_engine_target` before EVERY cargo command; the repo `.cargo/config.toml` still names the old C: path and the env var takes precedence).
 
 ---
 
@@ -48,7 +48,7 @@ cmd /c '"%USERPROFILE%\.cargo\bin\cargo.exe" run --bin wp00_gpu'
 | **§42** | **WP20** | ✅ **Character Action Mechanics Library** (20 mechanics, bake pipeline, commands, sim stage) | `anim_actions` |
 | **§43** | **WP21** | ✅ **Timing, Spacing & Dope-Sheet Tools** (dope sheet, X-sheet, spacing, curves, exposure, onion, ghosts, markers, arcs, silhouette, review, clipboard, export isolation) | `anim_editor/src/timing/`, `anim_project::schema::{timing,annotations}`, `anim_commands::commands::timing`, `anim_export::timing_isolation` |
 
-**Total**: 19 crates, 1109 tests, 0 failures.
+**Total**: 18 crates, 1206 tests, 0 failures.
 
 ---
 
@@ -67,7 +67,60 @@ MissingScene, camera-name single sourcing, dead error variants removed,
 stale comments). Details + named debt (`to_cadence from=Ones`) in
 **ADR-0021**. **Tier 2 (engine semantics: sim tick formula, pose
 rotation/matrix, `todo!()` exports, [R] verification list) AWAITS USER
-APPROVAL; Tier 3 closes the blind spots.**
+APPROVAL; Tier 3 closes the blind spots.** → DONE as part of Tier 2 below.
+
+### WP22 — Correctness repair pass, Tier 2 (engine semantics) — ✅ COMPLETE (2026-11-16)
+Defect items 9–26 repaired in 26 commits (range `85fea7b..837c4d2`),
+failing-test-first everywhere (runtime-red measured or compile-red
+disclosed), five semantics forks decided by the user through option
+dialogs. Highlights with their durable facts:
+* **Root motion v2** (`0ac49be`): v1 mixed units inside one document
+  (seconds integration, raw-frame stamps → 24×-slow position curves at
+  24 fps). Frames→exact rational seconds converted ONCE at the stamp;
+  profiles bind POSITIONALLY per phase; `ROOT_MOTION_ALGORITHM_VERSION
+  = 2` is written into `BakeRecord.root_motion_version` — **any document
+  baked before 2026-11-15 is version-1 output and should be rebaked**
+  (detectable, not guessed).
+* **Easing is ONE vocabulary** (`b2f99b5`): canonical set =
+  `anim_project::Easing` {Linear, Smooth, Step} (EASE v1); camera
+  `EaseInOut` IS canonical `Smooth` (bit-exact operand order),
+  `EaseIn/EaseOut` are camera-internal pure powers. Never restate an
+  easing formula at a call site — call `anim_camera::apply_easing`
+  (six duplicate sites were consolidated into it).
+* **Alpha-kind table is GENERATED** (`94baefe`):
+  `anim_render::instance::alpha_kind::wgsl_consts()` produces the WGSL
+  const block prepended at shader-module creation; scene/ordered_2d/
+  transparent reference `ALPHA_KIND_*` names, never literals. Adding a
+  kind = edit the Rust constants; `tests/alpha_table.rs` cross-checks
+  (incl. CPU naga parse of header+source).
+* **Post chain has a render-time reader** (`9d04348`):
+  `resolve_render_post_settings(quality, requests, at)` — malformed
+  chains refuse typed BEFORE submission; authored NUMERIC post
+  parameters are refused `Unsupported` (v1 numeric profile is pinned in
+  `graph::PINNED_POST_PROFILE`; per-request numbers = future versioned
+  feature); Export no-downgrade is enforceable; callers supply requests
+  via `Renderer::set_post_requests` (SceneSnapshot carries none).
+* **Motion blur + alpha-test are NOT production features**
+  (`537254c`): extract_frame emits no MRT items → velocity target
+  measured 0/3072 texels written → `vd.z > 0.5` never fires.
+  `tests/extract_pipeline_truth.rs` pins this; it flips meaning (and
+  must be deliberately updated) the day velocity is wired into the
+  blended passes. Edge-tap handling was separately made honest
+  (`837c4d2`: out-of-frame taps dropped + renormalized, pixel-measured).
+* **Library panics are typed refusals** (`719bd57`): no unwrap/expect/
+  unreachable in library paths on the sim/readback/camera routes.
+* **Orphan crate dirs cannot recur** (`5f3eb9b`): `tools/verify_release.ps1`
+  section 3c refuses any `crates/*` dir without Cargo.toml AND any crate
+  not in `[workspace] members` (both negative controls planted-and-caught).
+* **Ledger corrections** (this pass corrected its own earlier claims):
+  T2.b5 "default-before-struct unreproducible" (the site existed in
+  anim_actions — found + fixed), T2.b3 "15 fabricated pairs" (count
+  never observed), T2.f4 "edge renorm WILL move G5 goldens" (it did
+  not — zero golden movement verified per commit on device).
+Full item-by-item table, golden ledger, and the 12 named debts:
+**ADR-0022**. Tier 3 (negative-control disciplines, pipeline-driven
+goldens sweep, crate-reachability guard, ADR-0023) AWAITS USER
+APPROVAL. Not pushed — the repo has no remotes by design.
 
 ### WP21 — spec §43: Dope Sheet / X-Sheet Tools — ✅ COMPLETE (2026-11-14)
 Delivered: 19 modules + mod.rs in `crates/anim_editor/src/timing/` (`model`, `cache`,
@@ -184,6 +237,14 @@ cargo test -p anim_sim --test cross_process
 | A digest over an identity+order subset silently passes when nothing differs | Add a negative control that a REAL change must be caught, and a fixture self-check that the inputs vary — `timing_isolation.rs` tests do both |
 | STATUS.md rows are single very long lines with mixed LF/CRLF | Anchor edits on a unique substring; verify with `grep -oE "^\| WP.. — .* ✅ PASS \| date \|"` that no row header was consumed |
 | Disk fills during large gate runs (100% C:, `rustc-LLVM ERROR: IO failure`) | Delete rebuildable `debug/incremental` with user approval (D-12); do NOT purge `debug/deps` without asking |
+| A file TRACKED IN GIT but in no workspace member escapes fmt/clippy/test forever | `crates/anim_anim_core` lived outside every gate its whole life; item 25 deleted it and `verify_release.ps1` §3c now refuses orphan AND memberless crate dirs (ADR-0022) |
+| Same enum NAME ≠ same FUNCTION: camera `EaseInOut` was a piecewise quadratic while canonical `Smooth` was smoothstep — 0.125 vs 0.15625 at u=1/4 across two pipelines | One `apply_easing` implementation; mapping table documented; reconciliation test drives BOTH evaluators at the same fraction (ADR-0022 T2.c) |
+| Hand-restated constants drift silently (WGSL alpha-kind bands, post literals in device.rs) | Single source GENERATED into the other side: `alpha_kind::wgsl_consts()` prepends the Rust table into the shaders; `graph::PINNED_POST_PROFILE` replaces 8 literals; cross-check tests pin both (ADR-0022 items 19/20) |
+| A golden built from hand-crafted inputs can prove a pass works while the production path never reaches it | Drive the proof through `extract_frame` (item 18): production emits no MRT items → velocity target measured 0/3072 → motion blur was an identity copy all along |
+| `clamp()` upstream defeats the validation error downstream (opacity was clamped at hierarchy.rs/evaluator.rs while draw_list claimed to refuse it) | Validate the AUTHORED value at the first consumption point; refuse typed at evaluation — never launder at intake and police the laundered value (item 21) |
+| IEEE-754 bit patterns sort negatives REVERSED (`f64::to_bits() as u64` as a sort key) | Standard sortable mapping: negatives `!bits`, positives `bits \| sign-extend` — and pin it with a negative-z fixture (item 22) |
+| A prediction about goldens is a claim until the suite runs ("this WILL move G5" — it did not) | Re-verify per candidate commit and CORRECT the ledger in the next commit message when evidence disagrees (ADR-0022 corrections #1–#3) |
+| `export CARGO_TARGET_DIR=D:/spare/anim_engine_target` before EVERY cargo command in this session | The repo `.cargo/config.toml` still points at the deleted C: cache; the env var wins — without it the build refills C: |
 
 ---
 
@@ -194,6 +255,7 @@ cargo test -p anim_sim --test cross_process
 | **Source of truth** | `STATUS.md` (gate log, session journal, next actions) |
 | **WP20 decisions** | `docs/adr/0019_wp20_character_action_mechanics_library.md` |
 | **WP21-R repair decisions** | `docs/adr/0021_wp21_correctness_repair_pass.md` |
+| **WP22 Tier 2 repair decisions + named-debt ledger** | `docs/adr/0022_wp22_correctness_repair_pass.md` |
 | **WP14 decisions** | `docs/adr/0018_wp14_secondary_motion_cinematic_vfx.md` |
 | **WP19 face integration** | `docs/adr/0017_wp19_face_integration_layer.md` |
 | **Spec extract** | `docs/spec/des_v3.2_extract.txt` |

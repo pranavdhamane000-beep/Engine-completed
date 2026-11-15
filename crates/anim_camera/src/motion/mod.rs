@@ -88,7 +88,11 @@ pub fn add_motion_layer(
         )));
     }
     component.motion.push(layer);
-    component.motion.sort_by_key(|l| l.priority);
+    // Tie-break by id: sorting by priority ALONE kept stable-insertion
+    // order for equal priorities, so two documents that differed only
+    // in the order layers were added produced different evaluation
+    // order (ADR-0022 T2.d item 16).
+    component.motion.sort_by_key(|l| (l.priority, l.id.as_u64()));
     Ok(())
 }
 
@@ -107,6 +111,11 @@ pub fn remove_motion_layer(
 }
 
 /// Evaluate all motion layers at a given time, returning composed deltas.
+///
+/// The ramp applied to each layer follows the AUTHORED easing on
+/// `layer.amount` — the pre-fix code ignored that easing and always
+/// emitted a linear ramp (ADR-0022 T2.d item 16). The result is still
+/// quantized to 1/1000, the crate-wide canonical rationalization.
 pub fn evaluate_motion_layers(
     layers: &[MotionLayer],
     at: crate::FramePos,
@@ -119,8 +128,27 @@ pub fn evaluate_motion_layers(
                 if dt == 0.0 {
                     crate::Rational::zero()
                 } else {
-                    let u = (at.to_f64() - layer.span.0.to_f64()) / dt;
-                    crate::Rational::new((u * 1000.0) as i128, 1000).unwrap()
+                    let u = ((at.to_f64() - layer.span.0.to_f64()) / dt).clamp(0.0, 1.0);
+                    let eased = match layer.amount.easing {
+                        crate::Easing::Linear => u,
+                        crate::Easing::Step => {
+                            if u < 1.0 {
+                                0.0
+                            } else {
+                                1.0
+                            }
+                        }
+                        crate::Easing::EaseIn => u * u,
+                        crate::Easing::EaseOut => 1.0 - (1.0 - u) * (1.0 - u),
+                        crate::Easing::EaseInOut => {
+                            if u < 0.5 {
+                                2.0 * u * u
+                            } else {
+                                1.0 - (-2.0 * u + 2.0).powi(2) / 2.0
+                            }
+                        }
+                    };
+                    crate::Rational::new((eased * 1000.0) as i128, 1000).unwrap()
                 }
             };
             result.push((layer.id, layer.kind.clone(), amount));

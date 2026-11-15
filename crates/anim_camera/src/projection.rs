@@ -34,12 +34,15 @@ pub fn projection_matrix(params: &CameraParams, aspect: Rational) -> CameraResul
     }
     match params.projection {
         ProjectionMode::Perspective => {
-            let fov = params.fov_vertical.to_f64();
-            let h = 1.0 / (fov / 2.0).tan();
-            let _w = h * aspect_f;
+            // fov_vertical is a DEGREES-domain quantity (params.rs
+            // validates it via to_radians against 1..140); the pre-fix
+            // line passed the raw degrees into perspective_rh, which
+            // expects RADIANS, so every authored FOV was read as a
+            // ~57x larger angle (ADR-0022 T2.d item 16).
+            let fov_rad = params.fov_vertical.to_f64().to_radians() as f32;
             let near = params.near as f32;
             let far = params.far as f32;
-            Ok(Mat4::perspective_rh(fov as f32, aspect_f as f32, near, far))
+            Ok(Mat4::perspective_rh(fov_rad, aspect_f as f32, near, far))
         }
         ProjectionMode::Orthographic => {
             let half_h = params.ortho_size.to_f64() * 0.5;

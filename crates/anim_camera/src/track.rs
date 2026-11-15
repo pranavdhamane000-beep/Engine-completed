@@ -69,7 +69,13 @@ pub fn evaluate_track(track: &CameraTrack, at: crate::FramePos) -> Option<Camera
                 if cycle_len == 0.0 {
                     Some(track.keys[0].clone())
                 } else {
-                    let offset = (at.to_f64() - track.keys[0].time.to_f64()) % cycle_len;
+                    // rem_euclid, NOT `%`: before the first key the offset
+                    // is NEGATIVE and Rust's `%` keeps the sign, landing
+                    // target_time below keys[0] where interp_at finds no
+                    // segment — the camera vanished before its first key
+                    // (ADR-0022 T2.d item 16).
+                    let offset =
+                        (at.to_f64() - track.keys[0].time.to_f64()).rem_euclid(cycle_len);
                     let target_time =
                         FramePos::from_f64(track.keys[0].time.to_f64() + offset);
                     interp_at(track, target_time)
@@ -97,7 +103,8 @@ pub fn evaluate_track(track: &CameraTrack, at: crate::FramePos) -> Option<Camera
                 if cycle_len == 0.0 {
                     Some(track.keys[0].clone())
                 } else {
-                    let offset = (at.to_f64() - track.keys[0].time.to_f64()) % cycle_len;
+                    let offset =
+                        (at.to_f64() - track.keys[0].time.to_f64()).rem_euclid(cycle_len);
                     let target_time =
                         FramePos::from_f64(track.keys[0].time.to_f64() + offset);
                     interp_at(track, target_time)

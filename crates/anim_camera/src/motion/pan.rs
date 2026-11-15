@@ -34,23 +34,24 @@ pub fn pan_layer(
 }
 
 /// Evaluate pan at time `at`: returns the cumulative pan angle within the span.
+///
+/// The result HOLDS at the endpoints: before the span the pan has not
+/// started (0 delta), after the span the full delta is held. Returning
+/// None outside the span made the composed camera snap the entire pan
+/// delta backwards one frame after the last key (ADR-0022 T2.d item 16).
 pub fn pan_at(layer: &MotionLayer, at: FramePos) -> Option<crate::Rational> {
-    if at.to_f64() >= layer.span.0.to_f64() && at.to_f64() <= layer.span.1.to_f64() {
-        match layer.kind {
-            MotionKind::Pan { ref delta } => {
-                let dt = layer.span.1.to_f64() - layer.span.0.to_f64();
-                if dt == 0.0 {
-                    Some(*delta)
-                } else {
-                    let u = (at.to_f64() - layer.span.0.to_f64()) / dt;
-                    let u_rat = Rational::new((u * 1000.0) as i128, 1000).unwrap();
-                    Some((*delta).checked_mul(u_rat).unwrap())
-                }
+    match layer.kind {
+        MotionKind::Pan { ref delta } => {
+            let dt = layer.span.1.to_f64() - layer.span.0.to_f64();
+            if dt == 0.0 {
+                Some(*delta)
+            } else {
+                let u = ((at.to_f64() - layer.span.0.to_f64()) / dt).clamp(0.0, 1.0);
+                let u_rat = Rational::new((u * 1000.0) as i128, 1000).unwrap();
+                delta.checked_mul(u_rat).ok()
             }
-            _ => None,
         }
-    } else {
-        None
+        _ => None,
     }
 }
 
@@ -75,7 +76,7 @@ mod tests {
     }
 
     #[test]
-    fn pan_at_out_of_span() {
+    fn pan_at_out_of_span_holds() {
         let layer = pan_layer(
             MotionLayerId::from_u64(1),
             FramePos::new(0, Rational::zero()).unwrap(),
@@ -83,7 +84,13 @@ mod tests {
             90.0,
             0,
         );
-        let at = FramePos::new(200, Rational::zero()).unwrap();
-        assert!(pan_at(&layer, at).is_none());
+        // The PRE-fix test asserted is_none() here — pinning the bug
+        // that made the finished pan vanish (ADR-0022 T2.d item 16).
+        let after = pan_at(&layer, FramePos::new(200, Rational::zero()).unwrap())
+            .expect("a finished pan holds its delta");
+        assert!((after.to_f64() - 90.0).abs() < 1e-6, "{after}");
+        let before = pan_at(&layer, FramePos::new(-20, Rational::zero()).unwrap())
+            .expect("an unstarted pan evaluates as zero");
+        assert!(before.to_f64().abs() < 1e-6, "{before}");
     }
 }

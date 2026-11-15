@@ -55,6 +55,11 @@ impl Default for FramingSolution {
     }
 }
 
+/// Relative tolerance for the framing feasibility decision: distances
+/// closer than this are the same number (ADR-0022 T2.d item 16, the
+/// pre-fix code compared f64 with `==`).
+pub const FRAMING_FEASIBILITY_TOLERANCE: f64 = 1e-9;
+
 /// Solve framing for a subject bounding box.
 pub fn solve_framing(
     subject: &SubjectBounds,
@@ -82,8 +87,14 @@ pub fn solve_framing(
     // Clamp to constraints
     let clamped_distance =
         distance.clamp(constraints.min_distance, constraints.max_distance);
-    let feasible = clamped_distance == distance || !constraints.hard_constraints;
-    let residual = if feasible { 0.0 } else { (distance - clamped_distance).abs() };
+    // Exact float equality decided feasibility pre-fix, so a required
+    // distance differing from the clamp boundary by one ULP flipped
+    // feasible and produced a sub-ULP "residual" (ADR-0022 T2.d item
+    // 16). A relative tolerance decides it instead.
+    let slack = (distance - clamped_distance).abs();
+    let within = slack <= FRAMING_FEASIBILITY_TOLERANCE * distance.abs().max(1.0);
+    let feasible = within || !constraints.hard_constraints;
+    let residual = if feasible { 0.0 } else { slack };
 
     // Lateral offsets to center the subject
     let subject_center_x = (subject.min_x + subject.max_x) * 0.5;

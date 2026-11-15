@@ -6,8 +6,13 @@ use crate::error::CombatResult;
 use crate::types::{ContactMarker, ContactMarkerId};
 
 /// Resolve a contact marker between attacker and defender.
-pub fn resolve_contact_marker(_marker: &ContactMarker) -> CombatResult<ContactMarker> {
-    Ok(ContactMarker { reaction: None, .._marker.clone() })
+/// Resolve a contact marker for use.
+///
+/// The marker passes through WITH its authored reaction. The pre-fix
+/// body rebuilt the marker with `reaction: None`, silently discarding
+/// whatever reaction was authored on the contact (ADR-0022 T2.e).
+pub fn resolve_contact_marker(marker: &ContactMarker) -> CombatResult<ContactMarker> {
+    Ok(marker.clone())
 }
 
 /// Create a shared clash contact marker referenced by both participants.

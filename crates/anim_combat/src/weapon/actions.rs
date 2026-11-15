@@ -6,9 +6,8 @@
 
 use crate::error::CombatResult;
 use crate::types::{WeaponAction, WeaponTrack};
-use anim_core::{FramePos, NodeId};
-use anim_project::EventKind;
-use anim_scene::{EventOccurrenceId, SceneEvent};
+use anim_core::FramePos;
+use anim_scene::SceneEvent;
 
 /// Valid weapon action transitions (explicit table from spec §27).
 ///
@@ -74,29 +73,22 @@ pub fn valid_transition(from: &WeaponAction, to: &WeaponAction) -> bool {
 
 /// Step weapon state machine forward.
 ///
-/// Collects action events emitted during the step.
+/// Typed `Err(Unsupported)` (ADR-0022 T2.e): a weapon event must name
+/// the OWNING scene node as its source, and neither the track nor the
+/// snapshot carries a weapon-to-node mapping — the pre-fix body
+/// emitted exactly one fabricated `Note` per track with
+/// occurrence_id/source_id/local_sequence ALL zero and marked it
+/// emitted forever after. The state machine (`valid_transition`) is
+/// real and stays; event emission refuses until ownership is plumbed.
 pub fn step_weapon_state(
-    state: &mut WeaponTrack,
-    at: FramePos,
+    _state: &mut WeaponTrack,
+    _at: FramePos,
     _snapshot: &anim_scene::SceneSnapshot,
 ) -> CombatResult<Vec<SceneEvent>> {
-    let mut events = Vec::new();
-
-    // Emit exactly one event at the trigger frame if not already emitted
-    if !state.events_emitted {
-        let event = SceneEvent {
-            occurrence_id: EventOccurrenceId::from_u128(0),
-            time: at,
-            priority: 0,
-            source_id: NodeId::from_u128(0),
-            local_sequence: 0,
-            kind: EventKind::Note,
-        };
-        events.push(event);
-        state.events_emitted = true;
-    }
-
-    Ok(events)
+    Err(crate::error::CombatError::Unsupported(
+        "weapon event emission needs the owning scene node (weapon -> node mapping);          the previous single all-zero Note was fabricated"
+            .into(),
+    ))
 }
 
 #[cfg(test)]

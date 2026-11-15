@@ -91,4 +91,11 @@ pub enum CombatError {
     /// Invalid grip configuration.
     #[error("invalid grip {grip}: {reason}")]
     InvalidGrip { grip: GripId, reason: String },
+
+    /// A documented entry point whose real inputs are not available in
+    /// this build. The honest alternative to returning a fabricated
+    /// `Ok` value that ignores its arguments (ADR-0022 T2.e). The
+    /// message names exactly what the operation would need.
+    #[error("unsupported: {0}")]
+    Unsupported(String),
 }

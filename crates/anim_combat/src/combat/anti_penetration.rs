@@ -3,22 +3,104 @@
 //! Queries attacker weapon capsules against defender body capsules.
 //! Reports penetration depth and separating direction.
 
-use crate::error::CombatResult;
-use crate::types::{BoneId, WeaponId};
+use crate::error::{CombatError, CombatResult};
+use crate::types::{BoneId, Capsule2, WeaponId};
 
-/// Check anti-interpenetration between a weapon and a body bone.
+/// Penetration depth of two planar capsules, or None when separated.
+///
+/// The REAL geometry: `depth = (r1 + r2) - d(axis1, axis2)` where d is
+/// the exact segment-segment distance. The pre-fix function took only
+/// ids (no capsules, no poses — nothing to query), ignored them, and
+/// answered `Ok(None)` "no penetration by default" — a clean bill of
+/// health fabricated from absence (ADR-0022 T2.e).
 pub fn check_anti_penetration(
-    _weapon: WeaponId,
-    _bone: BoneId,
+    weapon: &Capsule2,
+    body: &Capsule2,
 ) -> CombatResult<Option<f64>> {
-    Ok(None) // No penetration by default
+    for (context, c) in [("weapon", weapon), ("body", body)] {
+        for (what, p) in [("point1", c.point1), ("point2", c.point2)] {
+            if !p.x.is_finite() || !p.y.is_finite() {
+                return Err(CombatError::NonFinite {
+                    context: format!("{context} capsule {what}"),
+                    value: f64::NAN,
+                });
+            }
+        }
+        if !c.radius.is_finite() || c.radius < 0.0 {
+            return Err(CombatError::NonFinite {
+                context: format!("{context} capsule radius"),
+                value: c.radius,
+            });
+        }
+    }
+    let d =
+        segment_segment_distance(weapon.point1, weapon.point2, body.point1, body.point2);
+    let depth = weapon.radius + body.radius - d;
+    Ok(if depth > 0.0 { Some(depth) } else { None })
 }
 
-/// Run anti-interpenetration diagnostics for all weapon-body pairs.
+/// One authored weapon-vs-body capsule pair to query.
+pub type WeaponBodyPair = ((WeaponId, Capsule2), (BoneId, Capsule2));
+
+/// Run the capsule query over authored pairs, reporting every real
+/// violation in canonical (weapon, bone) order.
 pub fn check_all_anti_penetration(
-    _weapon_bone_pairs: &[(WeaponId, BoneId)],
+    weapon_bone_pairs: &[WeaponBodyPair],
 ) -> CombatResult<Vec<(WeaponId, BoneId, f64)>> {
-    Ok(Vec::new())
+    let mut out = Vec::new();
+    for ((weapon_id, wc), (bone_id, bc)) in weapon_bone_pairs {
+        if let Some(depth) = check_anti_penetration(wc, bc)? {
+            out.push((*weapon_id, *bone_id, depth));
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    Ok(out)
+}
+
+/// Exact segment-segment distance (Ericson, Real-Time Collision
+/// Detection, closest-point clamp formulation). Deterministic plain
+/// f64 arithmetic; degenerate (zero-length) segments fall through to
+/// the point/segment cases naturally.
+fn segment_segment_distance(
+    a1: glam::DVec2,
+    a2: glam::DVec2,
+    b1: glam::DVec2,
+    b2: glam::DVec2,
+) -> f64 {
+    let d1 = a2 - a1;
+    let d2 = b2 - b1;
+    let r = a1 - b1;
+    let a = d1.dot(d1);
+    let e = d2.dot(d2);
+    let f = d2.dot(r);
+    let (mut s, mut t);
+    if a <= 1e-12 && e <= 1e-12 {
+        return r.length();
+    }
+    if a <= 1e-12 {
+        s = 0.0;
+        t = (f / e).clamp(0.0, 1.0);
+    } else {
+        let c = d1.dot(r);
+        if e <= 1e-12 {
+            t = 0.0;
+            s = (-c / a).clamp(0.0, 1.0);
+        } else {
+            let b = d1.dot(d2);
+            let denom = a * e - b * b;
+            s = if denom != 0.0 { ((b * f - c * e) / denom).clamp(0.0, 1.0) } else { 0.0 };
+            t = (b * s + f) / e;
+            if t < 0.0 {
+                t = 0.0;
+                s = (-c / a).clamp(0.0, 1.0);
+            } else if t > 1.0 {
+                t = 1.0;
+                s = ((b - c) / a).clamp(0.0, 1.0);
+            }
+        }
+    }
+    let closest_a = r + d1 * s - d2 * t;
+    closest_a.length()
 }
 
 #[cfg(test)]
@@ -26,12 +108,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn check_anti_penetration_no_hit() {
-        let result = check_anti_penetration(
-            crate::types::WeaponId::from_u128(1),
-            crate::BoneId::from_u128(1),
-        );
-        assert!(result.is_ok());
-        assert!(result.unwrap().is_none());
+    fn overlapping_capsules_report_real_depth() {
+        let w = Capsule2::new(glam::DVec2::ZERO, glam::DVec2::new(1.0, 0.0), 0.5);
+        let b = Capsule2::new(glam::DVec2::new(0.5, 0.0), glam::DVec2::new(1.5, 0.0), 0.5);
+        // Axes intersect => depth = r1 + r2 = 1.0.
+        let d = check_anti_penetration(&w, &b).unwrap().unwrap();
+        assert!((d - 1.0).abs() < 1e-12, "{d}");
+    }
+
+    #[test]
+    fn separated_capsules_report_none_by_distance() {
+        let w = Capsule2::new(glam::DVec2::ZERO, glam::DVec2::new(1.0, 0.0), 0.1);
+        let b = Capsule2::new(glam::DVec2::new(3.0, 0.0), glam::DVec2::new(4.0, 0.0), 0.1);
+        assert_eq!(check_anti_penetration(&w, &b).unwrap(), None);
+    }
+
+    #[test]
+    fn touching_capsules_are_not_penetrating() {
+        let w = Capsule2::new(glam::DVec2::ZERO, glam::DVec2::new(1.0, 0.0), 0.5);
+        let b = Capsule2::new(glam::DVec2::new(2.0, 0.0), glam::DVec2::new(3.0, 0.0), 0.5);
+        // axis distance 1.0 == r1 + r2 exactly.
+        assert_eq!(check_anti_penetration(&w, &b).unwrap(), None);
+    }
+
+    #[test]
+    fn non_finite_geometry_is_refused() {
+        let w = Capsule2::new(glam::DVec2::ZERO, glam::DVec2::new(f64::NAN, 0.0), 0.5);
+        let b = Capsule2::new(glam::DVec2::ZERO, glam::DVec2::new(1.0, 0.0), 0.5);
+        assert!(matches!(
+            check_anti_penetration(&w, &b),
+            Err(CombatError::NonFinite { .. })
+        ));
     }
 }

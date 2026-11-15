@@ -5,8 +5,11 @@
 
 use crate::movement::orbital::normalize_angle;
 
-/// Version of the arc-pan easing curve.
-pub const ARC_PAN_VERSION: u32 = 1;
+/// Version of the arc-pan easing curve. Bumped 1 -> 2 with ADR-0022
+/// T2.c: `EaseInOut` now evaluates the canonical Smooth (u²(3−2u))
+/// instead of the piecewise quadratic, so authored EaseInOut arc pans
+/// move.
+pub const ARC_PAN_VERSION: u32 = 2;
 
 /// Evaluate the arc-pan angle at normalized progress `t`.
 pub fn arc_pan_angle(
@@ -16,25 +19,7 @@ pub fn arc_pan_angle(
     easing: crate::Easing,
 ) -> f64 {
     let t = t.clamp(0.0, 1.0);
-    let eased = match easing {
-        crate::Easing::Linear => t,
-        crate::Easing::Step => {
-            if t < 1.0 {
-                0.0
-            } else {
-                1.0
-            }
-        }
-        crate::Easing::EaseIn => t * t,
-        crate::Easing::EaseOut => 1.0 - (1.0 - t) * (1.0 - t),
-        crate::Easing::EaseInOut => {
-            if t < 0.5 {
-                2.0 * t * t
-            } else {
-                1.0 - (-2.0 * t + 2.0).powi(2) / 2.0
-            }
-        }
-    };
+    let eased = crate::apply_easing(easing, t);
     // Interpolate along the shortest signed arc.
     let mut delta = end_angle - start_angle;
     let two_pi = 2.0 * std::f64::consts::PI;

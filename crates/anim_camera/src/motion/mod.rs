@@ -129,25 +129,7 @@ pub fn evaluate_motion_layers(
                     crate::Rational::zero()
                 } else {
                     let u = ((at.to_f64() - layer.span.0.to_f64()) / dt).clamp(0.0, 1.0);
-                    let eased = match layer.amount.easing {
-                        crate::Easing::Linear => u,
-                        crate::Easing::Step => {
-                            if u < 1.0 {
-                                0.0
-                            } else {
-                                1.0
-                            }
-                        }
-                        crate::Easing::EaseIn => u * u,
-                        crate::Easing::EaseOut => 1.0 - (1.0 - u) * (1.0 - u),
-                        crate::Easing::EaseInOut => {
-                            if u < 0.5 {
-                                2.0 * u * u
-                            } else {
-                                1.0 - (-2.0 * u + 2.0).powi(2) / 2.0
-                            }
-                        }
-                    };
+                    let eased = crate::apply_easing(layer.amount.easing, u);
                     crate::Rational::new((eased * 1000.0) as i128, 1000).unwrap()
                 }
             };

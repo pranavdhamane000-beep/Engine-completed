@@ -6,8 +6,9 @@
 
 use glam::DVec3;
 
-/// Version of the crane easing curve.
-pub const CRANE_VERSION: u32 = 1;
+/// Version of the crane easing curve. Bumped 1 -> 2 with ADR-0022 T2.c
+/// (see `ARC_PAN_VERSION`: `EaseInOut` is now the canonical Smooth).
+pub const CRANE_VERSION: u32 = 2;
 
 /// The displacement produced by a crane move at normalized progress `t`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -19,25 +20,7 @@ pub struct CraneDelta {
 /// Evaluate the crane boom angle at normalized progress `t`.
 pub fn crane_boom_angle(boom_angle: f64, t: f64, easing: crate::Easing) -> f64 {
     let t = t.clamp(0.0, 1.0);
-    let eased = match easing {
-        crate::Easing::Linear => t,
-        crate::Easing::Step => {
-            if t < 1.0 {
-                0.0
-            } else {
-                1.0
-            }
-        }
-        crate::Easing::EaseIn => t * t,
-        crate::Easing::EaseOut => 1.0 - (1.0 - t) * (1.0 - t),
-        crate::Easing::EaseInOut => {
-            if t < 0.5 {
-                2.0 * t * t
-            } else {
-                1.0 - (-2.0 * t + 2.0).powi(2) / 2.0
-            }
-        }
-    };
+    let eased = crate::apply_easing(easing, t);
     boom_angle * eased
 }
 

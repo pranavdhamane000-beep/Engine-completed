@@ -19,6 +19,13 @@ pub struct CameraKeyframe {
 }
 
 /// Easing function for track interpolation.
+///
+/// Canonical vocabulary is `anim_project::Easing` = {Linear, Smooth,
+/// Step}; these authored names MAP onto it (ADR-0022 T2.c, user
+/// decision "Canonical 3 + mapping") - see [`apply_easing`] for the
+/// table. `EaseInOut` is the camera name for canonical `Smooth`;
+/// `EaseIn`/`EaseOut` are camera-internal pure-power curves with no
+/// canonical counterpart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Easing {
     #[default]
@@ -27,6 +34,52 @@ pub enum Easing {
     EaseIn,
     EaseOut,
     EaseInOut,
+}
+
+/// Apply the camera's versioned easing curve to progress `u` (clamped
+/// to [0, 1] here; callers passing an already-clamped value are
+/// unaffected).
+///
+/// EASING VOCABULARY MAPPING (ADR-0022 T2.c). The document-level
+/// canonical set is `anim_project::Easing` {Linear, Smooth, Step} with
+/// `EASING_ALGORITHM_VERSION = 1` (Smooth = `u*u*(3-2*u)` on the exact
+/// interval fraction). The camera file format carries three extra
+/// authored names; they are NOT a second easing system:
+///
+/// | camera name | canonical status | function           |
+/// |-------------|------------------|--------------------|
+/// | Linear      | Linear           | u                  |
+/// | Step        | Step             | hold preceding key |
+/// | EaseInOut   | Smooth           | u²(3−2u)           |
+/// | EaseIn      | camera-internal  | u²                 |
+/// | EaseOut     | camera-internal  | 1−(1−u)²           |
+///
+/// Before this pass `EaseInOut` was the piecewise quadratic
+/// `u < 0.5 ? 2u² : 1 − 2(1−u)²`, which is not the canonical Smooth:
+/// at u = 1/4 the camera produced 0.125 while the scene-property
+/// evaluator produced 0.15625 (measured red,
+/// `tests/easing_reconciliation.rs`). It is now the same expression as
+/// canonical EASE v1 - same operand order, so bit-exact agreement -
+/// and `ARC_PAN_VERSION`/`CRANE_VERSION` are bumped to 2 because their
+/// "versioned easing curve" changed for authored EaseInOut documents.
+pub fn apply_easing(easing: Easing, u: f64) -> f64 {
+    let u = u.clamp(0.0, 1.0);
+    match easing {
+        Easing::Linear => u,
+        Easing::Step => {
+            if u < 1.0 {
+                0.0
+            } else {
+                1.0
+            }
+        }
+        Easing::EaseIn => u * u,
+        Easing::EaseOut => 1.0 - (1.0 - u) * (1.0 - u),
+        // Canonical Smooth (EASE v1): operand order identical to
+        // anim_scene::properties::apply_easing_f64 so the two agree
+        // bit-for-bit on the same fraction.
+        Easing::EaseInOut => u * u * (3.0 - 2.0 * u),
+    }
 }
 
 /// Camera track: sorted keyframes with extrapolation modes.
@@ -129,26 +182,7 @@ fn interp_at(track: &CameraTrack, at: crate::FramePos) -> Option<CameraKeyframe>
                 return Some(k0.clone());
             }
             let u = (at.to_f64() - k0.time.to_f64()) / dt;
-            let u_f64 = u.clamp(0.0, 1.0);
-            let u_eased = match k0.easing {
-                Easing::Linear => u_f64,
-                Easing::Step => {
-                    if u_f64 < 1.0 {
-                        0.0
-                    } else {
-                        1.0
-                    }
-                }
-                Easing::EaseIn => u_f64 * u_f64,
-                Easing::EaseOut => 1.0 - (1.0 - u_f64) * (1.0 - u_f64),
-                Easing::EaseInOut => {
-                    if u_f64 < 0.5 {
-                        2.0 * u_f64 * u_f64
-                    } else {
-                        1.0 - (-2.0 * u_f64 + 2.0).powi(2) / 2.0
-                    }
-                }
-            };
+            let u_eased = apply_easing(k0.easing, u);
             return Some(CameraKeyframe {
                 time: at,
                 position: k0.position + (k1.position - k0.position) * u_eased as f32,

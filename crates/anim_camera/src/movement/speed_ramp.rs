@@ -24,19 +24,18 @@ pub fn cubic_ramp(t: f64) -> f64 {
 }
 
 /// Evaluate the ramp curve at normalized segment time `t`.
+///
+/// The three shared arms delegate to [`crate::apply_easing`] - the
+/// single camera easing implementation (ADR-0022 T2.c: this file's
+/// EaseInOut arm was the piecewise quadratic fork, now the canonical
+/// Smooth like every other camera site).
 pub fn ramp_scale(curve: SpeedRampCurve, t: f64) -> f64 {
     let t = t.clamp(0.0, 1.0);
     match curve {
         SpeedRampCurve::Linear => t,
-        SpeedRampCurve::EaseIn => t * t,
-        SpeedRampCurve::EaseOut => 1.0 - (1.0 - t) * (1.0 - t),
-        SpeedRampCurve::EaseInOut => {
-            if t < 0.5 {
-                2.0 * t * t
-            } else {
-                1.0 - (-2.0 * t + 2.0).powi(2) / 2.0
-            }
-        }
+        SpeedRampCurve::EaseIn => crate::apply_easing(crate::Easing::EaseIn, t),
+        SpeedRampCurve::EaseOut => crate::apply_easing(crate::Easing::EaseOut, t),
+        SpeedRampCurve::EaseInOut => crate::apply_easing(crate::Easing::EaseInOut, t),
         SpeedRampCurve::Cubic => cubic_ramp(t),
         SpeedRampCurve::Table => t,
     }

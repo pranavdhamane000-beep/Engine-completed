@@ -67,7 +67,7 @@ pub use params::CameraParams;
 pub use projection::{projection_matrix, view_matrix, view_projection_matrix};
 pub use shake::{shake_offset, ShakeSpec};
 pub use spline::CatmullRomSpline;
-pub use track::{CameraKeyframe, CameraTrack, Easing};
+pub use track::{apply_easing, CameraKeyframe, CameraTrack, Easing};
 pub use transitions::{resolve_active_cameras, TransitionSpec};
 
 /// Camera evaluation order within the simulation stage (spec §1738).

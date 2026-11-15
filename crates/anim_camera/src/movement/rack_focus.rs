@@ -30,25 +30,7 @@ pub fn interpolate_focus(
     easing: crate::Easing,
 ) -> RackFocusResult {
     let t = t.clamp(0.0, 1.0);
-    let eased = match easing {
-        crate::Easing::Linear => t,
-        crate::Easing::Step => {
-            if t < 1.0 {
-                0.0
-            } else {
-                1.0
-            }
-        }
-        crate::Easing::EaseIn => t * t,
-        crate::Easing::EaseOut => 1.0 - (1.0 - t) * (1.0 - t),
-        crate::Easing::EaseInOut => {
-            if t < 0.5 {
-                2.0 * t * t
-            } else {
-                1.0 - (-2.0 * t + 2.0).powi(2) / 2.0
-            }
-        }
-    };
+    let eased = crate::apply_easing(easing, t);
     let c = current.to_f64();
     let tg = target.to_f64();
     let raw = c + (tg - c) * eased;

@@ -60,11 +60,6 @@ pub fn safe_asin(x: f64) -> f64 {
     x.clamp(-1.0, 1.0).asin()
 }
 
-/// Safe inverse tangent (y, x) → [-π, π].
-pub fn safe_atan2(y: f64, x: f64) -> f64 {
-    y.atan2(x)
-}
-
 /// Fixed iteration constants for iterative solvers (spec §27).
 pub mod solver_constants {
     pub const FABRIK_MAX_ITERATIONS: usize = 20;

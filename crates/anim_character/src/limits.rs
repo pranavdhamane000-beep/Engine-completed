@@ -84,18 +84,3 @@ impl JointLimit {
         local.rotation = self.clamp_rotation(local.rotation);
     }
 }
-
-/// Apply all joint limits to a pose.
-pub fn apply_limits(
-    skeleton: &crate::skeleton::Skeleton,
-    pose: &mut crate::pose::Pose,
-) -> CharResult<()> {
-    for bone in skeleton.bones() {
-        if let Some(local) = pose.get(bone.id) {
-            let mut clamped = *local;
-            bone.limit.apply_to_local(&mut clamped);
-            pose.set(bone.id, clamped);
-        }
-    }
-    Ok(())
-}

@@ -369,12 +369,6 @@ pub struct LayerRequirement {
     pub required: bool,
 }
 
-impl Default for CorrectionMask {
-    fn default() -> Self {
-        Self::new(0.25)
-    }
-}
-
 /// The correction permissions of a mechanic.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CorrectionMask {
@@ -384,6 +378,12 @@ pub struct CorrectionMask {
     pub bones: BTreeMap<CorrectionKind, Vec<String>>,
     /// The correction magnitude cap (units).
     pub cap: f64,
+}
+
+impl Default for CorrectionMask {
+    fn default() -> Self {
+        Self::new(0.25)
+    }
 }
 
 impl CorrectionMask {

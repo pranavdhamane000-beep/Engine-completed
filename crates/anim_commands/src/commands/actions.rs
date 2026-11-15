@@ -13,7 +13,7 @@ use crate::command::Command;
 use crate::CommandError;
 use anim_actions::library::{builtin_clips, MechanicLibrary};
 use anim_actions::types::{BakeContext, CorrectionKind, MechanicInstance, ParamsMap};
-use anim_actions::{apply_bake, bake_digest, bake_mechanic, reapply_instance};
+use anim_actions::{apply_bake, bake_mechanic, reapply_instance};
 use anim_core::{
     FramePos, FrameRate, MechanicInstanceId, MechanicParamId, MechanicTemplateId, NodeId,
     Rational, SceneId,
@@ -275,9 +275,12 @@ pub fn reapply_mechanic(
         instance,
         template: instance_data.template,
         template_revision: template.revision,
-        digest: bake_digest(&bake),
+        digest: anim_actions::bake_digest(&bake)
+            .map_err(|e| CommandError::Validation(e.to_string()))?,
         keys: bake.keys.clone(),
         root_motion: bake.root_motion.clone(),
+        mixer_version: anim_actions::layers::POSE_MIXER_VERSION,
+        root_motion_version: anim_actions::root_motion::ROOT_MOTION_ALGORITHM_VERSION,
     };
     scene.bake_records.insert(instance, new_record);
 

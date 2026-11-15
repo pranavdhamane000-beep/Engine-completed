@@ -67,6 +67,14 @@ pub enum ActionError {
         requested: i64,
     },
 
+    /// Provenance serialization failed (ADR-0022 T2.a). Previously
+    /// `to_vec(..).unwrap_or_default()` hashed EMPTY bytes instead —
+    /// distinct broken bakes then shared one digest and stale-bake
+    /// invalidation silently died. A digest over unserializable data is
+    /// not a digest; the bake/record path fails loudly.
+    #[error("provenance serialization failed: {0}")]
+    SerializationFailed(String),
+
     /// A parameter value is invalid for its spec.
     #[error("invalid parameter '{param}': {reason}")]
     InvalidParam {

@@ -51,7 +51,14 @@ pub fn generate(
             None => continue,
         };
         for bone in bones {
-            let current = positions.get(bone).copied().unwrap_or([0.0, 0.0]);
+            // A bone missing from the sampled positions has NO authored
+            // placement to correct — fabricating [0, 0] and emitting a
+            // full-strength override aimed at the world origin was a
+            // silent corruption (ADR-0022 T2.a). Report and skip.
+            let Some(&current) = positions.get(bone) else {
+                plan.diagnostics.push(missing_bone(bone));
+                continue;
+            };
             let target = target_for(*kind, current, template, resolved);
             let correction = corrections::bounded(*kind, target, current, cap);
             if correction.clamped {
@@ -61,12 +68,28 @@ pub fn generate(
                     cap,
                 ));
             }
+            // FootPlant targets the CURRENT position BY DESIGN (a contact
+            // may not be displaced). That makes the correction itself a
+            // no-op at bake time — disclose it instead of pretending it
+            // acts (ADR-0022 T2.a).
+            if matches!(kind, CorrectionKind::FootPlant) {
+                plan.diagnostics.push(MechanicDiagnostic::simple(
+                    DiagnosticCode::UnderAuthored,
+                    DiagnosticSeverity::Info,
+                    "FootPlant resolves against the current pose at bake time \
+                     (intended no-op); the pin takes effect only when contact \
+                     positions are authored into the clip",
+                ));
+            }
             let applied =
                 [current[0] + correction.applied[0], current[1] + correction.applied[1]];
             plan.ik_overrides.push(IkOverride {
                 bone: bone.clone(),
                 target: applied,
-                weight: 1.0,
+                // The documented triangular envelope, sampled at the phase
+                // midpoint — the previously hardcoded 1.0 ignored
+                // weight_at entirely (ADR-0022 T2.a).
+                weight: weight_at(phase, phase.start.frame() + phase.frames() / 2),
                 valid_from: phase.start,
                 valid_to: phase.end,
             });
@@ -90,19 +113,25 @@ pub fn generate(
         } else {
             crate::types::ActionPhaseLeg::Recovery
         };
-        let phase = match phases.iter().find(|p| p.leg == leg) {
-            Some(p) => p,
-            None => continue,
-        };
+        // A missing leg phase means there is no window to pin in; the
+        // lock is skipped. (Previously bound as a bare `let phase` and
+        // discarded via `let _ = phase;` — ADR-0022 T2.a.)
+        if phases.iter().all(|p| p.leg != leg) {
+            continue;
+        }
         for bone in bones {
-            let position = positions.get(bone).copied().unwrap_or([0.0, 0.0]);
+            // No authored position -> no contact to pin (same rule as the
+            // corrections loop: never fabricate the origin).
+            let Some(&position) = positions.get(bone) else {
+                plan.diagnostics.push(missing_bone(bone));
+                continue;
+            };
             plan.contact_locks.push(ContactLock {
                 bone: bone.clone(),
                 position,
                 weight: 1.0,
                 leg,
             });
-            let _ = phase;
         }
     }
 

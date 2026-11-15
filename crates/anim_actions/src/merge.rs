@@ -9,7 +9,7 @@
 //! The BASE is the recorded bake (the generated keys stored with the
 //! instance), so the base is never re-baked: the comparison is exact.
 
-use crate::baker::{bake_digest, bake_mechanic};
+use crate::baker::bake_mechanic;
 use crate::error::{ActionError, ActionResult};
 use crate::library::MechanicLibrary;
 use crate::types::{
@@ -185,15 +185,20 @@ pub fn review_status(
 }
 
 /// The digest of a merge result (the provenance of the reapply).
-pub fn merge_digest(result: &MergeResult) -> anim_assets::ContentHash {
-    let bytes = serde_json::to_vec(result).unwrap_or_default();
-    anim_assets::ContentHash(anim_core::domain_hash(
+pub fn merge_digest(result: &MergeResult) -> crate::ActionResult<anim_assets::ContentHash> {
+    // ADR-0022 T2.a: fallible — hashing EMPTY bytes on a serialization
+    // failure gave distinct results the same digest.
+    let bytes = serde_json::to_vec(result)
+        .map_err(|e| crate::error::ActionError::SerializationFailed(e.to_string()))?;
+    Ok(anim_assets::ContentHash(anim_core::domain_hash(
         "anim_engine/mechanic_merge_v1",
         &bytes,
-    ))
+    )))
 }
 
 /// The digest of a bake, re-exported for the command layer.
-pub fn digest_of(bake: &crate::types::BakeResult) -> anim_assets::ContentHash {
-    bake_digest(bake)
+pub fn digest_of(
+    bake: &crate::types::BakeResult,
+) -> crate::ActionResult<anim_assets::ContentHash> {
+    crate::baker::bake_digest(bake)
 }

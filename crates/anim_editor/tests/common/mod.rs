@@ -156,6 +156,8 @@ pub fn build_document() -> ProjectDocument {
             instance: instance_id,
             template: template.id,
             template_revision: template.revision,
+            mixer_version: 1,
+            root_motion_version: 1,
             digest: anim_assets::ContentHash::parse(&template.compute_hash().to_hex())
                 .expect("round-trip hash"),
             keys: vec![

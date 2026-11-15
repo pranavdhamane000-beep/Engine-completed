@@ -208,6 +208,13 @@ pub struct RootKey {
     pub velocity: [f64; 2],
 }
 
+/// Algorithm versions are recorded since WP21-era data predates the
+/// fields; pre-existing documents deserialize to 1 (the only versions
+/// that ever existed), which is exactly what produced them.
+fn default_algorithm_version() -> u32 {
+    1
+}
+
 /// The provenance of one bake.
 ///
 /// The record holds the GENERATED keys so a later reapply can compare the
@@ -226,6 +233,14 @@ pub struct BakeRecord {
     pub keys: Vec<ChannelWrite>,
     /// The generated root-motion keys.
     pub root_motion: Vec<RootKey>,
+    /// `POSE_MIXER_VERSION` in force when the bake was produced (ADR-0022
+    /// T2.a): an algorithm bump must invalidate stored bakes, which is
+    /// impossible while the versions live only in code.
+    #[serde(default = "default_algorithm_version")]
+    pub mixer_version: u32,
+    /// `ROOT_MOTION_ALGORITHM_VERSION` in force when the bake was produced.
+    #[serde(default = "default_algorithm_version")]
+    pub root_motion_version: u32,
 }
 
 impl BakeRecord {

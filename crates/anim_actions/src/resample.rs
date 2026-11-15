@@ -64,15 +64,27 @@ pub fn interpolate(samples: &[GridSample], time: Rational) -> f64 {
 
 /// Check that a clip can supply the requested frames.
 ///
-/// A clamped clip cannot cover more than its own duration — the bake fails
-/// instead of extrapolating.
+/// `usable_frames` returns `None` EXACTLY when the source cannot cover the
+/// request (a clamped clip asked for more than it owns). The pre-fix match
+/// accepted `Some(_)` sight-unseen, so any non-clipped answer passed and
+/// the `available` argument was decorative (ADR-0022 T2.a).
 pub fn check_clip_frames(
     clip_name: &str,
     available: Option<i64>,
     requested: i64,
 ) -> ActionResult<()> {
     match available {
-        Some(_) => Ok(()),
+        Some(usable) => {
+            if usable >= requested {
+                Ok(())
+            } else {
+                Err(ActionError::InsufficientClipFrames {
+                    clip: clip_name.to_string(),
+                    available: usable,
+                    requested,
+                })
+            }
+        }
         None => Err(ActionError::InsufficientClipFrames {
             clip: clip_name.to_string(),
             available: 0,

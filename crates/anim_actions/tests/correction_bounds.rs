@@ -50,6 +50,11 @@ fn an_over_cap_request_clamps_and_reports() {
     let mut context = common::context_for(&template);
     context.correction_cap = 0.001;
 
+    // The pelvis bone must have an authored position for the PelvisHeight
+    // correction to compute a delta against. The template's required_bones
+    // are only ["root", "spine"], but the correction targets "pelvis".
+    context.current_positions.insert("pelvis".to_string(), [0.0, 0.0]);
+
     // The authored pelvis offset asks for more than the cap allows.
     let mut params = common::params();
     let height =

@@ -94,18 +94,14 @@ pub fn bake_mechanic(
                 None => continue,
             };
             // A clamped clip cannot cover the requested phase — the bake
-            // fails instead of extrapolating.
-            if let Some(available) = clip.usable_frames(
-                Rational::new(phase.frames() as i128, 1)
-                    .unwrap_or_else(|_| Rational::zero()),
-            ) {
-                let _ = available;
-            } else {
-                return Err(ActionError::InsufficientClipFrames {
-                    clip: layer.clip.clone(),
-                    available: clip.duration.to_f64().floor() as i64,
-                    requested: phase.frames(),
-                });
+            // fails instead of extrapolating. The answer is checked by
+            // `check_clip_frames` (the pre-fix code discarded the
+            // `available` count it computed — ADR-0022 T2.a).
+            {
+                let need = Rational::new(phase.frames() as i128, 1)
+                    .unwrap_or_else(|_| Rational::zero());
+                let available = clip.usable_frames(need);
+                resample::check_clip_frames(&layer.clip, available, phase.frames().max(0))?;
             }
             let weight = layers::layer_weight(layer, &resolved);
             let values = layers::sample_clip(clip, local);
@@ -126,7 +122,9 @@ pub fn bake_mechanic(
         frame += 1;
     }
 
-    // 6. The samples are resampled onto the project grid.
+    // 6. The samples are resampled onto the project grid. The series times
+    //    are anchor-RELATIVE seconds (frame_time), the grid is 0..duration,
+    //    and `add_offset` puts them in document time EXACTLY ONCE.
     let mut keys: Vec<ChannelWrite> = Vec::new();
     for (channel, series) in &samples {
         let grid = resample::resample_to_grid(series, 0, total_frames);
@@ -185,9 +183,13 @@ pub fn bake_mechanic(
 ///
 /// The digest covers every generated artifact, so two bakes of the same
 /// inputs produce the same digest — and any difference shows up.
-pub fn bake_digest(bake: &BakeResult) -> ContentHash {
-    let bytes = serde_json::to_vec(bake).unwrap_or_default();
-    ContentHash(anim_core::domain_hash(BAKE_HASH_DOMAIN, &bytes))
+/// FALLIBLE by design (ADR-0022 T2.a): a serialization failure hashes
+/// NOTHING meaningful, and the previous `unwrap_or_default()` let distinct
+/// broken bakes share the empty-bytes digest.
+pub fn bake_digest(bake: &BakeResult) -> ActionResult<ContentHash> {
+    let bytes = serde_json::to_vec(bake)
+        .map_err(|e| ActionError::SerializationFailed(e.to_string()))?;
+    Ok(ContentHash(anim_core::domain_hash(BAKE_HASH_DOMAIN, &bytes)))
 }
 
 /// Write a bake into the document as ordinary keyframe data.
@@ -232,9 +234,14 @@ pub fn apply_bake(
         instance: instance.id,
         template: instance.template,
         template_revision: instance.template_revision,
-        digest: bake_digest(bake),
+        digest: bake_digest(bake)?,
         keys: bake.keys.clone(),
         root_motion: bake.root_motion.clone(),
+        // Algorithm versions are RECORDED (ADR-0022 T2.a): a version bump
+        // must invalidate stored bakes, which is impossible while the
+        // versions live only in code.
+        mixer_version: crate::layers::POSE_MIXER_VERSION,
+        root_motion_version: crate::root_motion::ROOT_MOTION_ALGORITHM_VERSION,
     };
     scene.bake_records.insert(instance.id, record.clone());
     Ok(record)

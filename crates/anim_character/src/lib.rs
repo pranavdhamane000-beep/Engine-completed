@@ -35,11 +35,16 @@ pub use types::{
 };
 
 /// Deterministic angle normalization to [-π, π).
+///
+/// +π is the OPEN end: it maps to −π so every caller gets exactly one
+/// representation of the half-turn. (The pre-fix branch used `> π`,
+/// leaving +π unchanged — a value outside the documented range
+/// [ADR-0022 T2.b item 9].)
 pub fn normalize_angle(mut angle: f64) -> f64 {
     angle %= 2.0 * std::f64::consts::PI;
     if angle < -std::f64::consts::PI {
         angle += 2.0 * std::f64::consts::PI;
-    } else if angle > std::f64::consts::PI {
+    } else if angle >= std::f64::consts::PI {
         angle -= 2.0 * std::f64::consts::PI;
     }
     angle
@@ -90,13 +95,32 @@ mod tests {
     #[test]
     fn angle_normalization_works() {
         assert!((normalize_angle(0.0) - 0.0).abs() < 1e-10);
+        // The documented range is [-π, π): +π is the OPEN end and must
+        // map to -π (the pre-fix code returned ±π unchanged, so the
+        // doc and the behavior disagreed, and the old test asserted
+        // the behavior instead of the contract — ADR-0022 T2.b item 9).
         assert!(
-            (normalize_angle(std::f64::consts::PI) - std::f64::consts::PI).abs() < 1e-10
+            (normalize_angle(std::f64::consts::PI) - (-std::f64::consts::PI)).abs() < 1e-10,
+            "+pi must normalize to -pi under the documented half-open range"
         );
         assert!(
             (normalize_angle(-std::f64::consts::PI) - (-std::f64::consts::PI)).abs()
                 < 1e-10
         );
+        // One full turn either way lands on 0.
+        assert!(normalize_angle(2.0 * std::f64::consts::PI).abs() < 1e-10);
+        assert!(normalize_angle(-2.0 * std::f64::consts::PI).abs() < 1e-10);
+        // Values strictly inside the range pass through.
+        assert!((normalize_angle(1.0) - 1.0).abs() < 1e-10);
+        assert!((normalize_angle(-1.0) + 1.0).abs() < 1e-10);
+        // And the result is ALWAYS within [-π, π).
+        for raw in [-10.0f64, -7.5, 7.5, 10.0, 100.0] {
+            let n = normalize_angle(raw);
+            assert!(
+                (-std::f64::consts::PI..std::f64::consts::PI).contains(&n),
+                "normalize_angle({raw}) = {n} left the documented range"
+            );
+        }
     }
 
     #[test]

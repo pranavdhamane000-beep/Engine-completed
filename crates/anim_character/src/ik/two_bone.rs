@@ -260,15 +260,30 @@ mod tests {
         };
 
         let mut diagnostics = Vec::new();
-        let result = solve_two_bone(
+        let outcome = solve_two_bone(
             &skeleton,
             &mut pose,
             &chain,
             &target,
             &mut diagnostics,
             PoleSource::AuthoredSign(1),
+        )
+        .expect("solve");
+        // Item 26: the pre-fix test asserted only is_ok(). The outcome
+        // must at least be self-consistent: an analytic solve reports
+        // exactly one iteration and an error matching a written-back
+        // pose check.
+        assert_eq!(outcome.iterations, 1, "two-bone is analytic (one iteration)");
+        assert!(outcome.final_error.is_finite() && outcome.final_error >= 0.0);
+        let world_after = crate::fk_eval_world(&skeleton, &pose).expect("fk after solve");
+        let achieved = world_after.get(chain.effector).expect("effector head").translation;
+        let measured = (achieved - target.position).length();
+        assert!(
+            (measured - outcome.final_error).abs() < 1e-9,
+            "final_error must be the FK-measured miss, got report {} vs measured {}",
+            outcome.final_error,
+            measured
         );
-        assert!(result.is_ok());
     }
 
     #[test]

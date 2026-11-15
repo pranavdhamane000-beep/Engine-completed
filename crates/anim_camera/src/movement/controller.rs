@@ -536,7 +536,8 @@ impl MovementController {
         if self.config.active_layers.contains(LayerMask::DOLLY_ZOOM) {
             self.state.dolly_zoom.current_fov
         } else {
-            Rational::new(45, 1).unwrap()
+            // The AUTHORED base, not the literal 45 (item 16).
+            self.config.base_fov
         }
     }
 
@@ -544,7 +545,8 @@ impl MovementController {
         if self.config.active_layers.contains(LayerMask::RACK_FOCUS) {
             self.state.rack_focus.current_distance
         } else {
-            Rational::new(10, 1).unwrap()
+            // The AUTHORED base, not the literal 10 (item 16).
+            self.config.base_focus_distance
         }
     }
 

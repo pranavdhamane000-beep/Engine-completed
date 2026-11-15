@@ -354,6 +354,22 @@ pub struct MovementConfig {
     pub speed_ramp: SpeedRampConfig,
     pub lens: LensConfig,
     pub post_params: PostParamConfig,
+    /// The AUTHORED base lens the frame reports when the DOLLY_ZOOM /
+    /// RACK_FOCUS layers are inactive; previously get_current_fov and
+    /// get_current_focus_distance reported the literals 45 and 10 no
+    /// matter what was configured (ADR-0022 T2.d item 16).
+    #[serde(default = "base_fov_default")]
+    pub base_fov: Rational,
+    #[serde(default = "base_focus_default")]
+    pub base_focus_distance: Rational,
+}
+
+fn base_fov_default() -> Rational {
+    Rational::new(45, 1).expect("valid 45/1")
+}
+
+fn base_focus_default() -> Rational {
+    Rational::new(10, 1).expect("valid 10/1")
 }
 
 impl Default for MovementConfig {
@@ -381,6 +397,8 @@ impl Default for MovementConfig {
             speed_ramp: SpeedRampConfig::default(),
             lens: LensConfig::default(),
             post_params: PostParamConfig::default(),
+            base_fov: Rational::new(45, 1).expect("valid 45/1"),
+            base_focus_distance: Rational::new(10, 1).expect("valid 10/1"),
         }
     }
 }

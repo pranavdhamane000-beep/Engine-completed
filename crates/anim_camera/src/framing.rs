@@ -60,19 +60,35 @@ impl Default for FramingSolution {
 /// pre-fix code compared f64 with `==`).
 pub const FRAMING_FEASIBILITY_TOLERANCE: f64 = 1e-9;
 
-/// Solve framing for a subject bounding box.
+/// Solve framing for a subject bounding box against an AUTHORED
+/// camera configuration.
+///
+/// The aspect and the vertical FOV come from `params` (validated
+/// first). The pre-fix signature had no params at all and hardcoded
+/// 16/9 and pi/4, so every authored lens was framed with the same
+/// imaginary 45-degree landscape camera (ADR-0022 T2.d item 16,
+/// plumbing decision).
 pub fn solve_framing(
     subject: &SubjectBounds,
     target: &FramingSpec,
     constraints: &crate::component::ConstraintSet,
+    params: &crate::params::CameraParams,
 ) -> FramingSolution {
     if !target.enabled {
         return FramingSolution { feasible: true, ..Default::default() };
     }
+    // Authored params that cannot validate cannot frame.
+    if params.validate().is_err() {
+        return FramingSolution {
+            feasible: false,
+            residual: f64::INFINITY,
+            ..Default::default()
+        };
+    }
 
     let subject_width = (subject.max_x - subject.min_x).abs();
     let subject_height = (subject.max_y - subject.min_y).abs();
-    let screen_aspect = 16.0 / 9.0;
+    let screen_aspect = params.aspect.to_f64();
 
     // Required half-size at screen = 1.0 distance
     let required_half_w = subject_width / (2.0 * target.target_screen_size);
@@ -80,8 +96,9 @@ pub fn solve_framing(
         subject_height / (2.0 * target.target_screen_size * screen_aspect);
     let required_half = required_half_w.max(required_half_h);
 
-    // Required distance for vertical FOV (default 45 deg)
-    let fov = std::f64::consts::PI / 4.0;
+    // The AUTHORED vertical FOV, in degrees (params domain), driving
+    // the distance for the vertical half-angle.
+    let fov = params.fov_vertical.to_f64().to_radians();
     let distance = required_half / (fov / 2.0).tan();
 
     // Clamp to constraints
@@ -158,7 +175,12 @@ mod tests {
         let spec = FramingSpec { enabled: false, ..Default::default() };
         let subject = SubjectBounds::default();
         let constraints = ConstraintSet::default();
-        let solution = solve_framing(&subject, &spec, &constraints);
+        let solution = solve_framing(
+            &subject,
+            &spec,
+            &constraints,
+            &crate::params::CameraParams::default(),
+        );
         assert!(solution.feasible);
         assert_eq!(solution.distance, 0.0);
     }
@@ -168,7 +190,12 @@ mod tests {
         let spec = FramingSpec { enabled: true, ..Default::default() };
         let subject = SubjectBounds::new(-1.0, -1.0, 1.0, 1.0);
         let constraints = ConstraintSet::default();
-        let solution = solve_framing(&subject, &spec, &constraints);
+        let solution = solve_framing(
+            &subject,
+            &spec,
+            &constraints,
+            &crate::params::CameraParams::default(),
+        );
         assert!(solution.feasible);
         assert!(solution.distance > 0.0);
         assert!(solution.residual < 1e-5);
@@ -184,7 +211,12 @@ mod tests {
             hard_constraints: true,
             ..Default::default()
         };
-        let solution = solve_framing(&subject, &spec, &constraints);
+        let solution = solve_framing(
+            &subject,
+            &spec,
+            &constraints,
+            &crate::params::CameraParams::default(),
+        );
         assert!(!solution.feasible);
         assert!(solution.residual > 0.0);
         assert!((solution.distance - 10.0).abs() < 1e-5);

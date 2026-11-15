@@ -164,7 +164,12 @@ fn framing_feasibility_uses_a_tolerance_not_float_equality() {
         max_pitch: 1.0,
         hard_constraints: true,
     };
-    let solution = anim_camera::framing::solve_framing(&subject, &target, &constraints);
+    let solution = anim_camera::framing::solve_framing(
+        &subject,
+        &target,
+        &constraints,
+        &anim_camera::params::CameraParams::default(),
+    );
     assert!(
         solution.feasible,
         "a {} relative shortfall past the clamp is float noise, not infeasibility \
@@ -602,5 +607,196 @@ fn camera_cut_invalidation_reads_the_authored_flag() {
         frame.history_invalidated,
         "an authored cut_at_start at the segment boundary must invalidate the history \
          regardless of the event id bits (pre-fix the flag was ignored entirely)"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// T2.d4: shake noise is real Philox-addressed octaves, not a % 1000 hash
+// ---------------------------------------------------------------------------
+
+use anim_camera::shake::{shake_offset, ShakeSpec};
+
+/// The pre-fix shake was ONE hash taken % 1000 (x = key, y = key*7,
+/// z = key*13 of the SAME key: three views of one 1000-level value,
+/// no octaves, no decorrelation). Its output therefore always lands
+/// exactly on the 1/1000 grid of the amplitude. A real octave-summed
+/// Philox sample cannot.
+#[test]
+fn shake_output_is_not_the_1000_level_hash_grid() {
+    let mut off_grid = 0;
+    let mut total = 0;
+    for tick in 0..64u64 {
+        let v = shake_offset(1.0, 7, tick, 0, 0);
+        for axis in [v.x as f64, v.y as f64, v.z as f64] {
+            if axis.abs() < 1e-9 {
+                continue;
+            }
+            total += 1;
+            let scaled = axis * 10_000.0; // grid values are exact multiples
+            if (scaled - scaled.round()).abs() > 1e-6 {
+                off_grid += 1;
+            }
+        }
+    }
+    assert!(total > 100, "sanity: expected nonzero samples, got {total}");
+    assert!(
+        off_grid == total,
+        "octave-summed Philox noise must NOT live on the old 1/1000 hash grid; \
+         {off_grid}/{total} samples off-grid (old code: 0 off-grid by construction)"
+    );
+}
+
+/// Amplitude is the documented trauma^2 envelope, exactly.
+#[test]
+fn shake_amplitude_is_exactly_trauma_squared() {
+    let a = shake_offset(0.5, 7, 40, 0, 0);
+    let b = shake_offset(1.0, 7, 40, 0, 0);
+    // trauma 0.5 -> factor 0.25; trauma 1.0 -> factor 1.0 => ratio 4.
+    let la = (a.x as f64 * a.x as f64 + a.y as f64 * a.y as f64 + a.z as f64 * a.z as f64)
+        .sqrt();
+    let lb = (b.x as f64 * b.x as f64 + b.y as f64 * b.y as f64 + b.z as f64 * b.z as f64)
+        .sqrt();
+    assert!(la > 0.0 && lb > 0.0, "both must shake (a {la}, b {lb})");
+    assert!(
+        (lb - 4.0 * la).abs() < 1e-6,
+        "trauma^2 scaling: b must equal 4a, got {la} -> {lb}"
+    );
+    // And the per-axis bound: |x|,|y| <= 0.1*trauma^2 for the unit spec.
+    assert!(
+        b.x.abs() as f64 <= 0.1 + 1e-6 && b.y.abs() as f64 <= 0.1 + 1e-6,
+        "axis bound 0.1 violated: {:?}",
+        b
+    );
+}
+
+/// ShakeSpec (pre-fix entirely unused by the shake path) must drive
+/// amplitude through intensity and octave density through frequency.
+#[test]
+fn shake_spec_drives_amplitude_and_octave_density() {
+    let base = ShakeSpec { trauma: 1.0, decay_radius: 5.0, intensity: 1.0, frequency: 4.0 };
+    let doubled = ShakeSpec { intensity: 2.0, ..base };
+    let a = base.offset_at(7, 40, 0);
+    let b = doubled.offset_at(7, 40, 0);
+    let la = a.length_squared() as f64;
+    let lb = b.length_squared() as f64;
+    assert!(la.sqrt() > 0.0, "authored trauma must actually shake");
+    assert!(
+        (lb.sqrt() - 2.0 * la.sqrt()).abs() < 1e-6,
+        "intensity 2 must double the amplitude exactly: {} -> {}",
+        la.sqrt(),
+        lb.sqrt()
+    );
+    // frequency scales the octave period ladder, so changing it must
+    // change the phase of the sampled noise at the same tick.
+    let fast = ShakeSpec { frequency: 8.0, ..base };
+    let c = fast.offset_at(7, 40, 0);
+    assert!(
+        (c - a).length() as f64 > 1e-9,
+        "frequency must be live in the octave table, not a decorative field"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// T2.d4 (decision 4): framing/lens consume authored CameraParams
+// ---------------------------------------------------------------------------
+
+/// T2.d4: solve_framing must consume CameraParams. The pre-fix solver
+/// hardcoded aspect 16/9 and FOV pi/4 (45 degrees) regardless of
+/// params, so a 140-degree wide-angle camera could never frame a tight
+/// shot that its real optics allow, and portrait output was solved
+/// with landscape numbers.
+#[test]
+fn framing_distance_follows_the_authored_fov_and_aspect() {
+    use anim_camera::params::CameraParams;
+    let subject =
+        anim_camera::SubjectBounds { min_x: -2.0, max_x: 2.0, min_y: -0.05, max_y: 0.05 };
+    let target = anim_camera::FramingSpec {
+        target_screen_size: 1.0,
+        enabled: true,
+        ..Default::default()
+    };
+    let constraints = anim_camera::component::ConstraintSet {
+        min_distance: 1.0,
+        max_distance: 2.0,
+        min_pitch: -1.0,
+        max_pitch: 1.0,
+        hard_constraints: true,
+    };
+    // Wide-angle 120 deg (inside the OPEN (1,140) validation domain):
+    // half-angle 60, tan 1.732, so a 4-unit-wide subject at full
+    // screen needs distance 2/1.732 = 1.155 - INSIDE the constraint
+    // window. The hardcoded 45 deg demanded 2/tan(22.5) = 4.83 and
+    // refused for EVERY params whatsoever.
+    let wide =
+        CameraParams { fov_vertical: Rational::new(120, 1).unwrap(), ..Default::default() };
+    let solution =
+        anim_camera::framing::solve_framing(&subject, &target, &constraints, &wide);
+    assert!(
+        solution.feasible,
+        "a 120-degree wide-angle must frame the subject inside [1,2]: distance {} \
+         (pre-fix hardcoded pi/4 demanded the 45-degree distance and refused everything)",
+        solution.distance
+    );
+    // Aspect must also be live: a tall subject on a portrait sensor is
+    // a DIFFERENT distance than the same subject on landscape.
+    let tall_subject =
+        anim_camera::SubjectBounds { min_x: -0.05, max_x: 0.05, min_y: -4.0, max_y: 4.0 };
+    let landscape =
+        CameraParams { aspect: Rational::new(16, 9).unwrap(), ..Default::default() };
+    let portrait =
+        CameraParams { aspect: Rational::new(9, 16).unwrap(), ..Default::default() };
+    // Window wide enough for BOTH solves to be feasible: their
+    // difference is the point, not a shared clamp.
+    let constraints =
+        anim_camera::component::ConstraintSet { max_distance: 100.0, ..constraints };
+    let d_land = anim_camera::framing::solve_framing(
+        &tall_subject,
+        &target,
+        &constraints,
+        &landscape,
+    )
+    .distance;
+    let d_port = anim_camera::framing::solve_framing(
+        &tall_subject,
+        &target,
+        &constraints,
+        &portrait,
+    )
+    .distance;
+    assert!(
+        (d_land - d_port).abs() > 1e-3,
+        "16/9 and 9/16 must solve DIFFERENT distances for a tall subject ({} vs {}); \
+         the hardcoded 16/9 made them equal",
+        d_land,
+        d_port
+    );
+}
+
+/// T2.d4: get_current_fov / focus must report the AUTHORED base from
+/// the config, not the literal 45/10.
+#[test]
+fn lens_defaults_come_from_the_authored_config() {
+    let (doc, scene_id) = doc_with_node(
+        "cam_lens",
+        0xD070_0000_0000_0000_0000_0000_0000_0001,
+        0xD070_0000_0000_0000_0000_0000_0000_00AA,
+    );
+    let mut config = MovementConfig::default();
+    config.base_fov = Rational::new(60, 1).expect("60");
+    config.base_focus_distance = Rational::new(25, 1).expect("25");
+    // No DOLLY_ZOOM / RACK_FOCUS layers: the frame must carry the
+    // authored bases (pre-fix it carried the literals 45 and 10).
+    let mut controller =
+        MovementController::new(CameraId::from_u64(31), config).expect("controller");
+    let frame = controller.step(SimTick(1), &input_at(&doc, scene_id, 1)).expect("step");
+    assert_eq!(
+        frame.fov,
+        Rational::new(60, 1).unwrap(),
+        "authored base FOV must be reported"
+    );
+    assert_eq!(
+        frame.focus_distance,
+        Rational::new(25, 1).unwrap(),
+        "authored base focus must be reported"
     );
 }

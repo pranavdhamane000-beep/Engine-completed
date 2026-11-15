@@ -26,10 +26,23 @@ pub const MATERIAL_OPAQUE_MRT: u16 = 0;
 pub const MATERIAL_ORDERED_2D: u16 = 1;
 pub const MATERIAL_TRANSPARENT: u16 = 2;
 
+/// Layer quantum: 1 layer unit = 1/4096 world z. THE single source
+/// (draw_list consumes this constant; ADR-0022 T2.f item 22 collapsed
+/// the duplicated value).
+pub const LAYER_QUANTUM: f64 = 4096.0;
+
 /// Draw-layer band for simulation particles: ABOVE all authored scene
-/// content (z quantizes at ±2^29 max; this band is above it), below any
+/// content that passes the MAX_SCENE_Z bound below, and below any
 /// editor/UI composition. Documented in ADR-0010.
 pub const PARTICLE_LAYER_ORDER: i32 = i32::MAX / 4;
+
+/// Largest authored z whose quantized layer stays strictly BELOW the
+/// particle band: PARTICLE_LAYER_ORDER / LAYER_QUANTUM ≈ 131071.99.
+/// The old doc prose claimed ±2^29, which the 4096 quantum never
+/// supported — content at z ≥ 131072 quantized above the particle
+/// band and particles silently STOPPED DRAWING ON TOP; draw_list now
+/// refuses such z with a typed error (ADR-0022 T2.f item 22).
+pub const MAX_SCENE_Z: f64 = 131071.0;
 
 /// The frame's main passes in execution order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

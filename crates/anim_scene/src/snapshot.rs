@@ -106,8 +106,20 @@ pub(crate) fn cut_markers(markers: &[SceneMarker]) -> Vec<&SceneMarker> {
 /// §13.7): ascending (z, NodeId). Invisible nodes are NOT skipped here —
 /// consumers see the full extraction and cull via `visible`.
 pub fn draw_order(snapshot: &SceneSnapshot) -> Vec<NodeId> {
-    let mut keyed: Vec<(u64, NodeId)> =
-        snapshot.nodes.iter().map(|n| (n.z.to_bits(), n.id)).collect();
+    // Sortable IEEE-754 mapping: raw to_bits() orders NEGATIVE floats
+    // REVERSED and after all positives (sign bit set makes the u64
+    // huge), so the pre-fix order was [positives asc, -1, -2, ...] —
+    // the editor consuming this could disagree with the render, which
+    // re-sorts numerically (ADR-0022 T2.f item 22).
+    let mut keyed: Vec<(u64, NodeId)> = snapshot
+        .nodes
+        .iter()
+        .map(|n| {
+            let b = n.z.to_bits();
+            let key = if b & (1u64 << 63) != 0 { !b } else { b | (1u64 << 63) };
+            (key, n.id)
+        })
+        .collect();
     keyed.sort();
     keyed.into_iter().map(|(_, id)| id).collect()
 }

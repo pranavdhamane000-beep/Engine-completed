@@ -28,9 +28,9 @@ use anim_scene::snapshot::{EvaluatedNode, SceneSnapshot};
 use glam::{Mat4, Vec3, Vec4};
 use std::collections::BTreeMap;
 
-/// Layer quantization for the project draw-order z (documented units:
-/// 1 quantum = 1/4096 world z; z ∈ [-524288, 524288] fits i32).
-const LAYER_QUANTUM: f64 = 4096.0;
+// Layer quantum lives in ONE place (ADR-0022 T2.f item 22); this is
+// the only reader.
+use crate::graph::LAYER_QUANTUM;
 
 /// §15.8 DrawItem (+ the ADR-0010 additive fields). Matrices are glam
 /// (column-major, f32) and bytemuck-castable for instance upload in the
@@ -336,6 +336,11 @@ fn quantize_layer(z: f64, entity: anim_core::NodeId) -> RenderResult<i32> {
     if !scaled.is_finite() || scaled > i32::MAX as f64 || scaled < i32::MIN as f64 {
         return Err(RenderError::NaNTransform(entity.to_string(), 0));
     }
+    // One bound, one constant: content must stay strictly below the
+    // particle band, or "particles on top" silently stops being true.
+    if scaled.round() >= crate::graph::PARTICLE_LAYER_ORDER as f64 {
+        return Err(RenderError::ZOutOfRange(entity.to_string(), z));
+    }
     Ok(scaled.round() as i32)
 }
 
@@ -553,6 +558,35 @@ mod tests {
         assert_eq!(frame.items[1].material_pass, MATERIAL_TRANSPARENT);
         assert_eq!(frame.items[0].material_pass, MATERIAL_ORDERED_2D);
         assert!(frame.items[1].layer_order >= crate::graph::PARTICLE_LAYER_ORDER);
+    }
+
+    #[test]
+    fn z_beyond_the_particle_band_is_refused_not_silently_on_top() {
+        // ADR-0022 T2.f item 22: at z >= PARTICLE_LAYER_ORDER /
+        // LAYER_QUANTUM (~131071.99) the node's quantized layer reaches
+        // the particle band and particles silently STOP drawing on top.
+        // 140_000 was accepted by the pre-fix i32-range check (it fits
+        // i32 at 573,440,000) — the guarantee was broken, not refused.
+        let node_big = node(NodeId::from_u128(4242), 140_000.0, 1.0, true, true);
+        let scene = snapshot(vec![node_big], Vec::new());
+        let result = extract_frame(
+            &scene,
+            &sim_frame(1, Vec::new(), Vec::new()),
+            &PreviousFrameState::fresh(),
+            RenderQuality::Preview,
+        );
+        assert!(
+            matches!(result, Err(crate::error::RenderError::ZOutOfRange(..))),
+            "z beyond MAX_SCENE_Z must be a typed refusal, got {result:?}"
+        );
+        // The single source of truth: the bound is exactly what the
+        // quantum and band constants imply, not a second copy.
+        let derived =
+            crate::graph::PARTICLE_LAYER_ORDER as f64 / crate::graph::LAYER_QUANTUM;
+        assert!(
+            (derived - crate::graph::MAX_SCENE_Z).abs() < 1.0,
+            "MAX_SCENE_Z drifted from the derived band edge"
+        );
     }
 
     #[test]

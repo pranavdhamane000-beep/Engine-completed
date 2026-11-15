@@ -95,3 +95,38 @@ fn duplicate_key_times_are_rejected_at_evaluation() {
         "duplicate adjacent key times must be a typed evaluation refusal, got {result:?}"
     );
 }
+
+/// T2.f item 22: draw_order sorted z.to_bits() AS u64 — IEEE-754
+/// bit patterns for NEGATIVE floats order REVERSED and land after all
+/// positives, so the editor's draw order put -1 above -2 above +1.
+/// Ascending z means exactly that: -2, -1, 0.5, 1.
+#[test]
+fn draw_order_is_ascending_including_negative_z() {
+    use anim_scene::draw_order;
+    let mut doc = ProjectDocument::new(FrameRate { num: 24, den: 1 });
+    let mut scene = SceneData::new("zorder_truth");
+    let zs: [(u128, f64); 4] = [(101, -2.0), (102, 1.0), (103, -1.0), (104, 0.5)];
+    for (n, z) in zs {
+        let mut props = BTreeMap::new();
+        props.insert("z".to_string(), PropertyTrack::new(Some(PropertyValue::Float(z))));
+        scene.nodes.insert(
+            NodeId::from_u128(n),
+            NodeData {
+                name: format!("n{n}"),
+                parent: None,
+                asset: None,
+                properties: props,
+            },
+        );
+    }
+    let scene_id = SceneId::from_u128(0x0BA7_0000_0000_0000_0000_0000_0000_0002);
+    doc.scenes.insert(scene_id, scene);
+    let snapshot = SceneEvaluator::evaluate(&doc, scene_id, fp(0)).expect("evaluate");
+    let order = draw_order(&snapshot);
+    let expect = |n: u128| NodeId::from_u128(n);
+    assert_eq!(
+        order,
+        vec![expect(101), expect(103), expect(104), expect(102)],
+        "draw order must be ascending in z over the WHOLE sign range          (raw to_bits ordering put negatives after positives, reversed)"
+    );
+}

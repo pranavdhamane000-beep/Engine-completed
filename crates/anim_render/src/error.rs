@@ -35,6 +35,13 @@ pub enum RenderError {
     #[error("node opacity {0} outside [0, 1]")]
     InvalidOpacity(f64),
 
+    /// Authored z whose quantized layer would reach or exceed the
+    /// particle band (PARTICLE_LAYER_ORDER), where "particles draw on
+    /// top" silently stopped holding. Refused typed instead
+    /// (ADR-0022 T2.f item 22).
+    #[error("node {0}: z {1} exceeds MAX_SCENE_Z (particle band would be defeated)")]
+    ZOutOfRange(String, f64),
+
     #[error("malformed snapshot: {0}")]
     InvalidSnapshot(String),
 

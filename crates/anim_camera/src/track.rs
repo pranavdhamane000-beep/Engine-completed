@@ -41,9 +41,10 @@ pub enum Easing {
 /// unaffected).
 ///
 /// EASING VOCABULARY MAPPING (ADR-0022 T2.c). The document-level
-/// canonical set is `anim_project::Easing` {Linear, Smooth, Step} with
-/// `EASING_ALGORITHM_VERSION = 1` (Smooth = `u*u*(3-2*u)` on the exact
-/// interval fraction). The camera file format carries three extra
+/// canonical set is `anim_project::Easing` {Linear, Smooth, Step} at EASE v1
+/// (Smooth = `u*u*(3-2*u)` on the exact interval fraction; the curve itself is
+/// the version - `anim_scene::properties` no longer carries a reader-less
+/// version constant, ADR-0023). The camera file format carries three extra
 /// authored names; they are NOT a second easing system:
 ///
 /// | camera name | canonical status | function           |

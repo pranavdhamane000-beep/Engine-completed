@@ -7,8 +7,9 @@
 
 use anim_core::Rational;
 
-/// Version of the rack-focus interpolation curve.
-pub const RACK_FOCUS_VERSION: u32 = 1;
+// `RACK_FOCUS_VERSION` was declared and read by nothing (no record carries it),
+// so it could not make any compatibility promise true. Removed in WP22 Tier 3
+// (ADR-0023); see the note in `arc_pan.rs` for the same class.
 
 /// Minimum focus distance (world units).
 pub const MIN_FOCUS_DISTANCE: f64 = 0.01;

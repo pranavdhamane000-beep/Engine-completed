@@ -10,7 +10,7 @@
 
 use crate::command::Command;
 use crate::dry_run::ValidationReport;
-use crate::envelope::{CommandEnvelope, COMMAND_SCHEMA_VERSION};
+use crate::envelope::CommandEnvelope;
 use crate::history::{AppliedTransaction, History};
 use crate::{CommandError, CommandResult};
 use anim_assets::ContentHash;
@@ -246,5 +246,8 @@ enum Direction {
     Inverse,
 }
 
-/// Schema version constant re-exported for callers building envelopes.
-pub const SUPPORTED_SCHEMA_VERSION: u32 = COMMAND_SCHEMA_VERSION;
+// `SUPPORTED_SCHEMA_VERSION` aliased COMMAND_SCHEMA_VERSION "for callers
+// building envelopes" and no caller used it - an alias of a real version is
+// still an unread name, and a second spelling of one number is the duplication
+// ADR-0022 D5 removes rather than adds. `COMMAND_SCHEMA_VERSION` is the single
+// source (WP22 Tier 3, ADR-0023).

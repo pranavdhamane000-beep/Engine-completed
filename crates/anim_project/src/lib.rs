@@ -53,7 +53,7 @@ pub use schema::expression_library::{
 };
 pub use schema::face_override::{
     CelRef, DeformMask, FaceCelBlend, FaceCelLayer, FaceCelLibrary, FaceCelOverride,
-    FaceKey, OverrideId, FACE_OVERRIDE_VERSION,
+    FaceKey, OverrideId,
 };
 pub use schema::face_rig::{
     FaceChannel, FaceChannelId, FaceRig, FaceRigId, FaceZone, FACE_RIG_VERSION,

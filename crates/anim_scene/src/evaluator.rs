@@ -20,6 +20,7 @@ use crate::error::{SceneError, SceneResult};
 use crate::events::{events_for_frame_impl, occurrences_in_frame};
 use crate::hierarchy::{
     frame_window, local_pose, time_of, traverse, validate_scene, LocalPose,
+    PROPERTY_OPACITY, PROPERTY_VISIBLE, PROPERTY_Z,
 };
 use crate::snapshot::{
     snapshot_hash, AudioCue, EvaluatedNode, SceneEvent, SceneSnapshot, SimulationInput,
@@ -88,16 +89,20 @@ impl SceneEvaluator {
             poses.insert(id, basic_pose(node, &t)?);
 
             // 3. layer override: a track with the highest layer may REPLACE
-            //    z/opacity/visible at this position (ADR-0008 MVP blend)
-            let z = override_or(scene, id, "z", pose.z, &t)?;
-            let opacity = override_or(scene, id, "opacity", pose.opacity, &t)?;
+            //    z/opacity/visible at this position (ADR-0008 MVP blend).
+            //    The keys are the PROPERTY_* constants: a hand-typed string
+            //    here would keep compiling while the authored document uses the
+            //    constant's value, and the override would silently stop
+            //    applying (pinned by tests/property_vocab.rs, ADR-0023).
+            let z = override_or(scene, id, PROPERTY_Z, pose.z, &t)?;
+            let opacity = override_or(scene, id, PROPERTY_OPACITY, pose.opacity, &t)?;
             if !(0.0..=1.0).contains(&opacity) {
                 return Err(crate::error::SceneError::InvalidOpacity {
                     node: node.name.clone(),
                     value: format!("{opacity}"),
                 });
             }
-            let visible = override_bool_or(scene, id, "visible", pose.visible, &t)?;
+            let visible = override_bool_or(scene, id, PROPERTY_VISIBLE, pose.visible, &t)?;
 
             nodes_out.push(EvaluatedNode {
                 id,

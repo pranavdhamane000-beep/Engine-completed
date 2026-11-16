@@ -16,20 +16,23 @@
 #   * an entry HERE that no longer orphaned fails the gate, so the register must
 #     be pruned and can only shrink deliberately.
 #
-# Measured 2026-11-16 with: tools/verify_release.ps1 -DeadSurfaceReport
-#   declared pub items      2536
-#   consumed cross-crate    1029
-#   internal-only           1401
-#   orphans (this file)      106
+# Measured 2026-11-17 with: tools/verify_release.ps1 -DeadSurfaceReport
+#   declared pub items      2523
+#   consumed cross-crate    1036
+#   internal-only           1388
+#   orphans (this file)      99
 #
 # Known limits of the text scan, recorded rather than hidden: dyn-trait dispatch,
 # `use path::*` globs, derive-generated access and serde field-driven use can
 # produce a false orphan, and a doc-comment mention can hide a real one (the
 # scan counts mentions in comments as references). This file is therefore a
 # RATCHET TO REVIEW, never an automatic deletion list. The largest clusters are
-# anim_character (18), anim_camera (13) and anim_actions (13); anim_camera and
+# anim_character (17), anim_actions (13) and anim_camera (9); anim_camera and
 # anim_combat are additionally unlinked at CRATE level (see
 # unlinked_crates_allowed.txt), so their orphans are a symptom, not the disease.
+#
+# Regenerated after ADR-0023 removed 13 reader-less `*VERSION` constants
+# (tests/version_discipline.rs); 7 of them were listed here.
 anim_actions::contact_end
 anim_actions::contact_phase
 anim_actions::error_count
@@ -45,30 +48,25 @@ anim_actions::with_bone
 anim_actions::with_clip
 anim_app::pen_info_to_event
 anim_app::pen_sample_to_raw
-anim_assets::read_object
 anim_assets::StoredPath
+anim_assets::read_object
 anim_audio::process_chunk
 anim_audio::render_to_buffer
 anim_audio::source_end
-anim_camera::ADAPTIVE_FRAMING_VERSION
+anim_camera::NOISE_QUANTUM
 anim_camera::bounds_center
 anim_camera::bounds_half_extents
 anim_camera::clear_override
 anim_camera::dry_run_at
-anim_camera::HANDHELD_VERSION
-anim_camera::NOISE_QUANTUM
 anim_camera::plan_query
-anim_camera::RACK_FOCUS_VERSION
 anim_camera::resolve_dof
 anim_camera::resolved_position
 anim_camera::set_override
-anim_camera::WHIP_PAN_VERSION
+anim_character::GazeOutcome
 anim_character::applies_cels
 anim_character::apply_root_motion
 anim_character::canonical_zone
 anim_character::extract_root_motion
-anim_character::FACE_SOLUTION_OVERRIDE_VERSION
-anim_character::GazeOutcome
 anim_character::is_thumb
 anim_character::lane_envelope_weighted
 anim_character::link_length
@@ -82,14 +80,13 @@ anim_character::validate_fixations
 anim_character::viseme_id
 anim_character::with_locals
 anim_combat::ANTI_PENETRATION_TOLERANCE
-anim_combat::check_all_anti_penetration
 anim_combat::DEFAULT_TRAIL_FADE
 anim_combat::DEFAULT_TRAIL_WIDTH
+anim_combat::check_all_anti_penetration
 anim_combat::event_sort_key
 anim_combat::make_clash_contact
 anim_combat::reaction_target
 anim_combat::validate_weapon_anchors
-anim_commands::SUPPORTED_SCHEMA_VERSION
 anim_core::append_u16
 anim_core::ensure_parent
 anim_editor::as_f32
@@ -120,11 +117,10 @@ anim_scene::ChainWarmup
 anim_scene::ordered_chains
 anim_scene::retain_only_revision
 anim_scene::warmup_frames
+anim_sim::RATE_DECISION
 anim_sim::frame_start_position
 anim_sim::get_chain_mut
 anim_sim::lower_bound_tick
-anim_sim::RANDOM_ALGORITHM_VERSION
-anim_sim::RATE_DECISION
 anim_sim::set_instances
 anim_sim::truncate_after
 anim_sim::with_builtin_library

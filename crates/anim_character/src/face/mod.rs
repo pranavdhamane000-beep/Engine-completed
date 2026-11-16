@@ -61,9 +61,7 @@ pub use visemes::{
 
 use anim_core::FramePos;
 use anim_project::schema::dialogue::VisemeId;
-use anim_project::schema::face_override::{
-    CelRef, FaceCelLibrary, FaceKey, FACE_OVERRIDE_VERSION,
-};
+use anim_project::schema::face_override::{CelRef, FaceCelLibrary, FaceKey};
 use serde::{Deserialize, Serialize};
 
 /// The face detail tier (spec §41 Face LOD).
@@ -384,8 +382,10 @@ pub struct FaceSolverState {
     pub lod: FaceLod,
 }
 
-/// The version of the face override schema the solver publishes against.
-pub const FACE_SOLUTION_OVERRIDE_VERSION: u32 = FACE_OVERRIDE_VERSION;
+// `FACE_SOLUTION_OVERRIDE_VERSION` used to alias the (equally unread)
+// `FACE_OVERRIDE_VERSION` from anim_project: two names for a version no record
+// carries and no code compares. Both removed in WP22 Tier 3 (ADR-0023) - the
+// solver publishes the override set it resolved, and that set is the contract.
 
 #[cfg(test)]
 mod tests {

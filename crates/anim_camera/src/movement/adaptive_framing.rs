@@ -9,8 +9,10 @@
 use crate::framing::SubjectBounds;
 use glam::{DVec2, DVec3};
 
-/// Version of the adaptive-framing filter (spec §32 "quantized and versioned").
-pub const ADAPTIVE_FRAMING_VERSION: u32 = 1;
+// `ADAPTIVE_FRAMING_VERSION` was declared against spec 32's "quantized and
+// versioned" wording and consumed by nothing. The QUANTIZATION half is real and
+// pinned by tests; the version half was theatre, so it is removed in WP22 Tier 3
+// (ADR-0023). See the note in `arc_pan.rs`.
 
 /// Quantization grid for the EMA coefficient.
 pub const SMOOTHING_QUANTUM: f64 = 1.0 / 1024.0;

@@ -28,8 +28,12 @@ pub const VISEME_SET: [(VisemeId, &str); 13] = [
     (VisemeId::from_u8(12), "K"),
 ];
 
-/// The viseme set version. Bumping it is a schema migration, never an edit.
-pub const VISEME_SET_VERSION: u32 = 1;
+// The viseme set's version used to be a `VISEME_SET_VERSION` constant
+// re-exported by `import/mod.rs` and read by nothing, not even by the importer
+// that emits the record. A number no reader consults cannot make "bumping this
+// is a schema migration" true, so it is gone (WP22 Tier 3, ADR-0023); the
+// VISEMES table above is the contract, and `tests/version_discipline.rs` stops a
+// reader-less version field from coming back.
 
 /// Look up a viseme by its canonical name (case-insensitive).
 pub fn viseme_by_name(name: &str) -> Option<VisemeId> {

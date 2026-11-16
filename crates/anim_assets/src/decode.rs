@@ -8,9 +8,13 @@
 use crate::hash::ContentHash;
 use crate::{AssetError, AssetKind, AssetResult};
 
-/// Bumped when import/decode behavior changes; derived-cache keys must
-/// invalidate on change (spec 11.6).
-pub const IMPORTER_VERSION: u32 = 1;
+// NAMED DEBT (spec 11.6; WP22 Tier 3, ADR-0023): derived-cache keys must
+// invalidate when import/decode behaviour changes. An `IMPORTER_VERSION`
+// constant was declared here and consumed by nothing - written into no cache
+// key, compared nowhere - so it supplied the appearance of the guarantee
+// without the guarantee. Removed rather than left as decoration; re-adding it
+// is only correct together with the key derivation that reads it, which changes
+// asset digests and is therefore a versioned feature, not a repair.
 
 /// Stable derived-cache key spec 11.6: content + importer version + decoder
 /// configuration. configuration is opaque text (e.g. "png-rgba8",

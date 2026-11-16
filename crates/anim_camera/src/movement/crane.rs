@@ -6,9 +6,10 @@
 
 use glam::DVec3;
 
-/// Version of the crane easing curve. Bumped 1 -> 2 with ADR-0022 T2.c
-/// (see `ARC_PAN_VERSION`: `EaseInOut` is now the canonical Smooth).
-pub const CRANE_VERSION: u32 = 2;
+// HISTORY: crane easing changed with ADR-0022 T2.c (`EaseInOut` is now the
+// canonical Smooth - see the note in `arc_pan.rs`). `CRANE_VERSION = 2` recorded
+// that bump while nothing wrote or read it, so it conferred no detectability;
+// removed in WP22 Tier 3 (ADR-0023) rather than kept as version theatre.
 
 /// The displacement produced by a crane move at normalized progress `t`.
 #[derive(Debug, Clone, Copy, PartialEq)]

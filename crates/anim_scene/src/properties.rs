@@ -18,9 +18,15 @@ use crate::error::{SceneError, SceneResult};
 use anim_core::Rational;
 use anim_project::{Easing, PropertyTrack, PropertyValue};
 
-/// Version of the numeric easing algorithm (changes are new versions, per
-/// spec's "versioned numeric algorithm" rule).
-pub const EASING_ALGORITHM_VERSION: u32 = 1;
+// Easing is versioned in BEHAVIOUR, not by a declared number: EASE v1 is
+// `Smooth = u*u*(3-2*u)` on the exact interval fraction, and any change to that
+// curve is a new algorithm that must ship with a reader. A
+// `EASING_ALGORITHM_VERSION` constant used to sit here; it was written into no
+// record and read by no comparison, so bumping it would have changed nothing
+// while LOOKING like a compatibility guard (WP22 Tier 3, ADR-0023 -
+// `tests/version_discipline.rs` now fails any `*VERSION` constant with no
+// reader). The canonical shape is pinned bit-exactly against
+// `anim_camera::apply_easing` in `easing_reconciliation.rs`.
 
 /// Evaluate one property track at exact time `t`.
 pub fn evaluate_property(

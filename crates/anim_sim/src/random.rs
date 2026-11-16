@@ -18,7 +18,10 @@
 use crate::error::{SimError, SimResult};
 use anim_core::{domain_hash, NodeId};
 
-pub const RANDOM_ALGORITHM_VERSION: u32 = 1;
+// The stream address is the version here: `StreamKey` domains plus the Philox
+// KAT vectors in `tests/determinism.rs` are what pin the algorithm. A
+// `RANDOM_ALGORITHM_VERSION` constant used to be declared and read by nothing,
+// which is version theatre, not compatibility control (WP22 Tier 3, ADR-0023).
 /// Domain separator pinned here and in ADR-0009; changing it re-keys ALL
 /// streams (a version bump, not an edit).
 pub const PHILOX_KEY_DOMAIN: &[u8] = anim_core::philox::PHILOX_KEY_DOMAIN;

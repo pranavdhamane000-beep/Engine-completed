@@ -5,8 +5,10 @@
 //! faster opens the shutter further. A whip is bound to a stable cut/segment
 //! boundary; if its target segment is overridden the auto whip is suppressed.
 
-/// Version of the whip-pan trajectory (spec §32 "versioned").
-pub const WHIP_PAN_VERSION: u32 = 1;
+// `WHIP_PAN_VERSION` was declared against spec 32's "versioned" wording and
+// consumed by nothing: the trajectory has no recorded version field, so a bump
+// would have been undetectable in any document. Removed in WP22 Tier 3
+// (ADR-0023); the trajectory's shape is pinned by tests instead.
 
 /// Settle overshoot fraction applied after the eased yaw completes.
 pub const SETTLE_OVERSHOOT: f64 = 0.08;

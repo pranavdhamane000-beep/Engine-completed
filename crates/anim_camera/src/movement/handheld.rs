@@ -6,8 +6,9 @@
 
 use glam::DVec3;
 
-/// Version of the handheld oscillator.
-pub const HANDHELD_VERSION: u32 = 1;
+// `HANDHELD_VERSION` was declared and read by nothing (no record carries it),
+// so it could not make any compatibility promise true. Removed in WP22 Tier 3
+// (ADR-0023); see the note in `arc_pan.rs` for the same class.
 
 /// Handheld offset at a given canonical tick.
 ///

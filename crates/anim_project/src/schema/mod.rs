@@ -49,7 +49,7 @@ pub use face_data::FaceData;
 pub use face_gaze::{GazeFixation, GazeTarget};
 pub use face_override::{
     CelRef, DeformMask, FaceCelBlend, FaceCelLayer, FaceCelLibrary, FaceCelOverride,
-    FaceKey, OverrideId, FACE_OVERRIDE_VERSION,
+    FaceKey, OverrideId,
 };
 pub use face_rig::{
     FaceChannel, FaceChannelId, FaceRig, FaceRigId, FaceZone, FACE_RIG_VERSION,

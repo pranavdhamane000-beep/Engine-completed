@@ -5,11 +5,15 @@
 
 use crate::movement::orbital::normalize_angle;
 
-/// Version of the arc-pan easing curve. Bumped 1 -> 2 with ADR-0022
-/// T2.c: `EaseInOut` now evaluates the canonical Smooth (u²(3−2u))
-/// instead of the piecewise quadratic, so authored EaseInOut arc pans
-/// move.
-pub const ARC_PAN_VERSION: u32 = 2;
+// HISTORY: the arc-pan easing curve changed in ADR-0022 T2.c - `EaseInOut` now
+// evaluates the canonical Smooth (u*u*(3-2*u)) instead of the piecewise
+// quadratic, so authored EaseInOut arc pans move. An `ARC_PAN_VERSION = 2`
+// constant recorded that bump but was written into no baked record and read by
+// no comparison, so a document authored before T2.c is NOT detectable from the
+// file itself (ADR-0022 named debt 6). The field is removed rather than kept as
+// theatre; restoring detectability means writing a real record field, which
+// moves digests and is therefore a versioned feature, not a repair
+// (WP22 Tier 3, ADR-0023 - `tests/version_discipline.rs`).
 
 /// Evaluate the arc-pan angle at normalized progress `t`.
 pub fn arc_pan_angle(

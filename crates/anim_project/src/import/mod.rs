@@ -13,7 +13,6 @@ pub mod viseme_csv;
 
 pub use animvis::{
     cues_from_table, import_animvis, viseme_by_name, viseme_name, VISEME_SET,
-    VISEME_SET_VERSION,
 };
 pub use pcm_envelope::{envelope_from_pcm, is_flat_envelope, DEFAULT_ENVELOPE_FLOOR};
 pub use phonetic_text::{

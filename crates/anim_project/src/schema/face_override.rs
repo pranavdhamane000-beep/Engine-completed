@@ -9,8 +9,16 @@ use anim_core::FramePos;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Version of the face override schema.
-pub const FACE_OVERRIDE_VERSION: u32 = 1;
+// FACE OVERRIDE SCHEMA VERSION (WP22 Tier 3, ADR-0023): a
+// `FACE_OVERRIDE_VERSION = 1` constant used to live here. It was re-exported by
+// `schema/mod.rs` and `anim_project::lib`, aliased again by
+// `anim_character::face::FACE_SOLUTION_OVERRIDE_VERSION`, and read by NO code:
+// no `FaceCelOverride` field carries it, no migration compares it, so nothing
+// could tell a v1 override document from a future v2. Both the constant and its
+// alias are removed; `tests/version_discipline.rs` now rejects a version field
+// without a consumer. Adding real versioning means storing it IN the override
+// record and checking it on load - a document-format change with digest
+// consequences, so it is a versioned feature rather than a cleanup.
 
 /// Identifier of a face cel override.
 #[derive(

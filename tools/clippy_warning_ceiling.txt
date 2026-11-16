@@ -14,6 +14,9 @@
 # ceiling stale.
 #
 # measured 2026-11-16, commit bb3ce84 (post T3.1/T3.2/T3.3): 48
+# lowered to 47 at T3.5: the alpha_table.rs rewrite removed the crate's only
+# warning (anim_render now reports zero), and the ratchet rule is that a
+# downward move is taken immediately rather than left as slack.
 # Command: cargo clippy --workspace --all-targets --message-format=short
 #          grep -cE '\.rs:[0-9]+:[0-9]+: warning:'
 #
@@ -22,4 +25,4 @@
 # in anim_project tests; the remainder are style lints across anim_camera,
 # anim_character and anim_actions. T3.7 (orphan surface) owns the dead-code
 # subset.
-48
+47

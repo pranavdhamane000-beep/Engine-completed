@@ -1,0 +1,55 @@
+# Weak-assertion register — `assert!(…is_ok())` occurrences per crate
+# (WP22 Tier 3, ADR-0023).
+#
+# Format: crate-name | max_allowed_count
+#
+# WHY THIS IS A DEFECT CLASS AND NOT A STYLE PREFERRING.
+# `assert!(result.is_ok())` verifies exactly one bit: that a call returned the
+# Ok variant. It says nothing about the VALUE inside. A refactor that changes
+# `commit_stroke` to return `Ok(None)` where the contract requires `Ok(Some(..))`,
+# or that returns `Ok(default_geometry())` after dropping the computation, keeps
+# every one of these assertions green — the test passes and the product is wrong.
+# ADR-0022 item f3d460f already fixed one such site and the pattern persisted, so
+# this file freezes the remainder instead of trusting another manual sweep.
+#
+# COUNTING RULE (must match Test-WeakAssertions in tools/verify_release.ps1):
+#   a line containing both `assert!` and `.is_ok()` counts once.
+# Multi-line assertion invocations are therefore NOT counted, which makes the
+# rule slightly permissive. Stated rather than hidden: the point of the ratchet is
+# that the number can only fall, so an undercount is safe and an overcount is not.
+#
+# Rules enforced:
+#   * MORE occurrences than recorded -> FAIL (a new weak assertion);
+#   * a crate with occurrences and no row here -> FAIL;
+#   * FEWER than recorded -> FAIL, lower the number, so cleanup is taken up
+#     immediately and the register cannot silently grow back into slack.
+#
+# MEASURED 2026-11-17 at the Tier 3 planner_surface work, with the scan STRIPPED
+# of comments and string contents (Remove-RustProse in tools/verify_release.ps1).
+# That correction explains a discrepancy an earlier version of this file recorded
+# wrongly: an ad-hoc sweep said 71 and the then-gate said 72, and the note claimed
+# "the rule, not the earlier number, is what the gate enforces". Both numbers were
+# the same rule measured twice - the 72nd site is prose, my own doc-comment at
+# crates/anim_camera/tests/planner_surface.rs:62 quoting `assert!(result.is_ok())`
+# to explain what it replaced. Prose is not an assertion, so anim_camera is 2 and
+# the total is 71; self-test control 9f now fails if a comment can move either
+# number again.
+#
+# For contrast, 132 lines use `assert!(…is_err())`. Refusal assertions are NOT
+# ratcheted here: for the deliberately-unimplemented APIs (see
+# crates/anim_camera/tests/planner_surface.rs) the refusal IS the specified
+# behaviour, and the ledger there pins payload identity instead of the variant
+# alone. Tightening is_err() to typed-variant matching is recorded as follow-up.
+
+anim_editor        | 11
+anim_project       | 10
+anim_character     | 10
+anim_render        | 9
+anim_combat        | 8
+anim_vfx           | 7
+anim_sim           | 6
+anim_core          | 3
+anim_camera        | 2
+anim_test_support  | 2
+anim_actions       | 2
+anim_app           | 1

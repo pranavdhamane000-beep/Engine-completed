@@ -453,6 +453,132 @@ function Test-FeatureCoverage {
     return $true
 }
 
+function Remove-RustProse {
+    <#
+        Blank the CONTENT of comments and string/char literals, keeping every
+        newline, so a text scan sees only the code the compiler reads.
+
+        WHY THIS EXISTS (measured, not theoretical): the first version of
+        Test-AllowSuppressions ran Select-String over raw file bytes, so the
+        ADR-0022 debt note in crates/anim_audio/src/plan.rs - prose that
+        LITERALLY quotes `#[allow(dead_code)]` - registered as a phantom
+        suppression site and made the register report "out of step" against
+        code that contains no allowance at all. A ratchet whose count can be
+        moved by writing a sentence is not a ratchet.
+
+        Deliberate scope: Rust block comments NEST, so the comment scanner
+        carries a depth counter instead of stopping at the first `*/`; raw
+        strings are matched by their hash run (r#"..."# is where tests embed
+        WGSL and Rust fixtures, exactly the files a naive `"`-scan would
+        desynchronise on); `//` inside a string is not a comment, and an
+        apostrophe starting a lifetime is not a string literal.
+        Mis-parsing here can only ever blank too little or too much TEXT, and
+        both self-test controls below pin which way it fails: real code always
+        counts, prose never does.
+    #>
+    param([string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return "" }
+    $c = $Text.ToCharArray()
+    $n = $c.Length
+    $sb = New-Object System.Text.StringBuilder $n
+    $identCh = { param($k) $k -match '[A-Za-z0-9_]' }
+    $i = 0
+    while ($i -lt $n) {
+        $ch = $c[$i]
+        $nx = if ($i + 1 -lt $n) { $c[$i + 1] } else { [char]0 }
+        # ---- line comment ----------------------------------------------------
+        if ($ch -eq '/' -and $nx -eq '/') {
+            while ($i -lt $n -and $c[$i] -ne "`n") { $i++ }
+            continue
+        }
+        # ---- block comment, with nesting -------------------------------------
+        if ($ch -eq '/' -and $nx -eq '*') {
+            $i += 2
+            $depth = 1
+            while ($i -lt $n -and $depth -gt 0) {
+                $nx2 = if ($i + 1 -lt $n) { $c[$i + 1] } else { [char]0 }
+                if ($c[$i] -eq '/' -and $nx2 -eq '*') { $depth++; $i += 2 }
+                elseif ($c[$i] -eq '*' -and $nx2 -eq '/') { $depth--; $i += 2 }
+                else { if ($c[$i] -eq "`n") { [void]$sb.Append("`n") }; $i++ }
+            }
+            continue
+        }
+        # ---- raw string: r"..." / r#"..."# / br#"..."# -----------------------
+        if ($ch -eq 'r' -or ($ch -eq 'b' -and $nx -eq 'r')) {
+            $prev = if ($i -gt 0) { $c[$i - 1] } else { [char]0 }
+            if (-not (& $identCh $prev)) {
+                $j = if ($ch -eq 'b') { $i + 1 } else { $i }
+                if ($c[$j] -eq 'r') {
+                    $k = $j + 1
+                    $hashes = 0
+                    while ($k -lt $n -and $c[$k] -eq '#') { $hashes++; $k++ }
+                    if ($k -lt $n -and $c[$k] -eq '"') {
+                        $i = $k + 1
+                        while ($i -lt $n) {
+                            if ($c[$i] -eq "`n") { [void]$sb.Append("`n"); $i++; continue }
+                            if ($c[$i] -eq '"') {
+                                $h = 0
+                                while ($h -lt $hashes -and $i + 1 + $h -lt $n -and $c[$i + 1 + $h] -eq '#') { $h++ }
+                                if ($h -eq $hashes) { $i += 1 + $hashes; break }
+                            }
+                            $i++
+                        }
+                        continue
+                    }
+                }
+            }
+        }
+        # ---- char literal vs lifetime ----------------------------------------
+        if ($ch -eq "'") {
+            $isChar = ($nx -eq '\') -or ($i + 2 -lt $n -and $c[$i + 2] -eq "'")
+            if ($isChar) {
+                $i++
+                while ($i -lt $n) {
+                    if ($c[$i] -eq "'") { $i++; break }
+                    if ($c[$i] -eq '\') { $i += 2; continue }
+                    $i++
+                }
+                continue
+            }
+        }
+        # ---- ordinary string --------------------------------------------------
+        if ($ch -eq '"') {
+            $i++
+            while ($i -lt $n) {
+                if ($c[$i] -eq "`n") { [void]$sb.Append("`n"); $i++; continue }
+                if ($c[$i] -eq '\') { $i += 2; continue }
+                if ($c[$i] -eq '"') { $i++; break }
+                $i++
+            }
+            continue
+        }
+        [void]$sb.Append($ch)
+        $i++
+    }
+    return $sb.ToString()
+}
+
+function Measure-AllowSuppressions {
+    <#
+        Per-file `#[allow(dead_code)]` / `#[allow(unused*)]` counts, measured
+        from CODE ONLY (Remove-RustProse). Single source of truth for both
+        Test-AllowSuppressions and the -DataReport listing: when the gate and
+        the report each carry their own scan, the register can be regenerated
+        from a measurement the enforcing check does not make. That is the
+        definition of a ratchet that does not ratchet.
+    #>
+    param([string]$Root = $RepoRoot)
+    $now = @{}
+    foreach ($f in (Get-ChildItem -Path (Join-Path $Root "crates") -Recurse -Filter *.rs -File)) {
+        $code = Remove-RustProse (Get-Content $f.FullName -Raw)
+        $hits = [regex]::Matches($code, '#\[allow\((dead_code|unused)')
+        if ($hits.Count -eq 0) { continue }
+        $rel = $f.FullName.Substring($Root.Length) -replace '^[\\/]', '' -replace '\\', '/'
+        $now[$rel] = $hits.Count
+    }
+    return $now
+}
+
 function Get-WorkspaceSources {
     <#
         Every Rust file that can DECLARE or CONSUME a public item, attributed to
@@ -622,15 +748,7 @@ function Test-AllowSuppressions {
         $parts = $line -split '\|', 2
         $baseline[$parts[0].Trim()] = [int]$parts[1].Trim()
     }
-    $now = if ($Measured) { $Measured } else { @{} }
-    if (-not $Measured) {
-        foreach ($f in (Get-ChildItem -Path (Join-Path $Root "crates") -Recurse -Filter *.rs -File)) {
-            $hits = @(Select-String -Path $f.FullName -Pattern '#\[allow\((dead_code|unused)' )
-            if ($hits.Count -eq 0) { continue }
-            $rel = $f.FullName.Substring($Root.Length) -replace '^[\\/]', '' -replace '\\', '/'
-            $now[$rel] = $hits.Count
-        }
-    }
+    $now = if ($Measured) { $Measured } else { Measure-AllowSuppressions -Root $Root }
     $worse = @($now.Keys | Where-Object { $baseline.ContainsKey($_) -and $now[$_] -gt $baseline[$_] })
     $brandNew = @($now.Keys | Where-Object { -not $baseline.ContainsKey($_) })
     $stale = @($baseline.Keys | Where-Object { (-not $now.ContainsKey($_)) -or ($now[$_] -lt $baseline[$_]) })
@@ -657,6 +775,87 @@ function Test-AllowSuppressions {
     }
     $total = ($now.Values | Measure-Object -Sum).Sum
     Write-Pass "allow(dead_code/unused) suppressions: $total across $($now.Count) files, at or under every baseline entry"
+    return $true
+}
+
+function Measure-WeakAssertions {
+    <#
+        Counts, per crate, the lines containing BOTH `assert!` and `.is_ok()`.
+        That is the exact rule written into tools/weak_assertions.txt, so the
+        register and the gate cannot drift in their definition. Multi-line
+        assertion invocations are not counted, which makes the rule slightly
+        permissive by design - a ratchet may undercount, it may not overcount,
+        because an overcount makes the "lower it" branch fire on clean code.
+    #>
+    param([string]$Root = $RepoRoot)
+    $counts = @{}
+    foreach ($crateDir in (Get-ChildItem -Path (Join-Path $Root "crates") -Directory)) {
+        $n = 0
+        foreach ($f in (Get-ChildItem -Path $crateDir.FullName -Recurse -Filter *.rs -File)) {
+            $code = Remove-RustProse (Get-Content $f.FullName -Raw)
+            foreach ($line in ($code -split "`r?`n")) {
+                if ($line.Contains('assert!') -and $line.Contains('.is_ok()')) { $n++ }
+            }
+        }
+        if ($n -gt 0) { $counts[$crateDir.Name] = $n }
+    }
+    return $counts
+}
+
+function Test-WeakAssertions {
+    <#
+        `assert!(x.is_ok())` verifies one bit and nothing about the value inside,
+        so a refactor that returns Ok(None) - or Ok(default) after deleting the
+        computation - passes. ADR-0022 item f3d460f fixed one such site and the
+        pattern survived it, which is why this is ratcheted rather than swept.
+        Register and rationale: tools/weak_assertions.txt.
+    #>
+    param(
+        [string]$Root = $RepoRoot,
+        [string]$BaselineFile = "tools\weak_assertions.txt",
+        [hashtable]$Measured = $null
+    )
+    $path = Join-Path $Root $BaselineFile
+    if (-not (Test-Path $path)) { return Write-Fail "weak-assertion register missing: $path" }
+    $baseline = @{}
+    foreach ($line in (Get-Content $path)) {
+        if (-not $line -or $line -match '^\s*#') { continue }
+        $parts = $line -split '\|', 2
+        if ($parts.Count -lt 2) { continue }
+        $baseline[$parts[0].Trim()] = [int]$parts[1].Trim()
+    }
+    $now = if ($Measured) { $Measured } else { Measure-WeakAssertions -Root $Root }
+
+    $grown = @($now.Keys | Where-Object { $baseline.ContainsKey($_) -and $now[$_] -gt $baseline[$_] })
+    $unlisted = @($now.Keys | Where-Object { -not $baseline.ContainsKey($_) })
+    # A crate that reaches ZERO no longer appears in $now at all, so "absent"
+    # must count as stale too. Without this the ratchet silently keeps a ceiling
+    # for cleanup that already happened - and its own control proved it did.
+    $stale = @($baseline.Keys | Where-Object {
+            (-not $now.ContainsKey($_)) -or ($now[$_] -lt $baseline[$_])
+        })
+    $ok = $true
+    foreach ($k in $unlisted) {
+        Write-Host "    ${k}: $($now[$k]) weak assertions with no register row" -ForegroundColor Red
+        $ok = $false
+    }
+    foreach ($k in $grown) {
+        Write-Host "    ${k}: $($now[$k]) weak assertions, ceiling $($baseline[$k])" -ForegroundColor Red
+        $ok = $false
+    }
+    foreach ($k in $stale) {
+        # A crate that reached ZERO is absent from $now, so printing $now[$k]
+        # here rendered "now , ceiling still 3" - a message that hid which of
+        # "zero sites" and "scanner found nothing at all" had happened.
+        $current = if ($now.ContainsKey($k)) { $now[$k] } else { 0 }
+        Write-Host "    ${k}: now $current, ceiling still $($baseline[$k]) - LOWER it" -ForegroundColor Yellow
+        $ok = $false
+    }
+    if (-not $ok) {
+        return Write-Fail "weak-assertion drift - assert on the VALUE inside Ok(..), or record the removal in $BaselineFile (ADR-0023)"
+    }
+    $total = ($now.Values | Measure-Object -Sum).Sum
+    Write-Pass "weak assertions (assert!(..is_ok())): $total across $($now.Count) crates, at or under every ceiling"
     return $true
 }
 
@@ -1108,6 +1307,110 @@ function Invoke-SelfTest {
     if ($script:Failures -ne 0) { $missed += "a properly allowlisted data file was still rejected" }
     Remove-Item -Recurse -Force $t
 
+    # 9e. weak-assertion ratchet: new one must fail, matched ceiling must pass,
+    #     and a cleaned-up crate whose register was not lowered must also fail.
+    $t = New-TempRepo
+    New-Item -ItemType Directory -Path (Join-Path $t "crates\weak\src") -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $t "tools") -Force | Out-Null
+    $weakFile = Join-Path $t "crates\weak\src\lib.rs"
+    Set-Content -Path $weakFile -Value "#[cfg(test)]`nmod t {`nuse super::*;`n#[test] fn a() { assert!(f().is_ok()); }`n}`n"
+    Set-Content -Path (Join-Path $t "tools\weak_assertions.txt") -Value "# empty register"
+    $script:Failures = 0
+    $null = Test-WeakAssertions -Root $t
+    if ($script:Failures -eq 0) { $missed += "an assert!(..is_ok()) in a crate with no register row passed the ratchet" }
+    Set-Content -Path (Join-Path $t "tools\weak_assertions.txt") -Value "weak | 1"
+    $script:Failures = 0
+    $null = Test-WeakAssertions -Root $t
+    if ($script:Failures -ne 0) { $missed += "a weak assertion exactly at its recorded ceiling was rejected" }
+    # The counting rule must be the REGISTERED rule: `assert_eq!(x.is_ok(), true)`
+    # is the same defect with different punctuation, and a rule that only matches
+    # one spelling gets satisfied by rewriting the line. Asserted on the MEASURE
+    # (not on the ratchet outcome): at ceiling 1 a zero-count file also trips the
+    # stale branch, so "the check failed" cannot distinguish "rule did not match"
+    # from "rule matched and the register is honest" - a control that conflates
+    # the two certifies nothing about either.
+    Set-Content -Path $weakFile -Value "#[test] fn b() { assert_eq!(f().is_ok(), true); }`n"
+    $unmatched = Measure-WeakAssertions -Root $t
+    if ($unmatched.ContainsKey('weak')) { $missed += "assert_eq!(..is_ok(), true) was counted as a weak assertion - the register documents a `contains assert! AND .is_ok()` rule, so this spelling is deliberately out of scope and must stay so (recorded, not fixed, in tools/weak_assertions.txt)" }
+    # ... and the deliberate scope gap must be VISIBLE, not silent: the same
+    #     line rewritten in the counted spelling must register.
+    Set-Content -Path $weakFile -Value "#[test] fn b() { assert!(f().is_ok()); }`n"
+    $matched = Measure-WeakAssertions -Root $t
+    if (-not $matched.ContainsKey('weak')) { $missed += "the weak-assertion scan saw zero sites in a file that plainly contains one - the checker is blind, not clean" }
+    # A cleaned-up crate must force the register down, or the ceiling is fiction.
+    Set-Content -Path $weakFile -Value "#[test] fn c() { assert_eq!(f().unwrap(), 1); }`n"
+    $script:Failures = 0
+    $null = Test-WeakAssertions -Root $t
+    if ($script:Failures -eq 0) { $missed += "a crate cleaned of weak assertions kept its stale ceiling silently" }
+    Remove-Item -Recurse -Force $t
+
+    # 9f. PROSE MUST NOT MOVE A COUNT. The first version of both ratchets
+    #     scanned raw file bytes, and the debt note in
+    #     crates/anim_audio/src/plan.rs - a sentence quoting
+    #     `#[allow(dead_code)]` - registered as a suppression site that does
+    #     not exist, while a commented-out `assert!(x.is_ok())` registered as a
+    #     weak assertion. A number a comment can change is not a measurement.
+    #     The controls below are paired deliberately: every one plants prose
+    #     NEXT TO real code, so a "fix" that disables the scan entirely shows up
+    #     as the real-code half of the pair going blind. Each claim is asserted
+    #     against Measure-* directly, NOT against the ratchet outcome: a zero
+    #     count also trips the "LOWER the number" branch, so "the check failed"
+    #     cannot distinguish "prose was skipped" from "the register went stale".
+    $t = New-TempRepo
+    New-Item -ItemType Directory -Path (Join-Path $t "crates\prose\src") -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $t "tools") -Force | Out-Null
+    $pl = Join-Path $t "crates\prose\src\lib.rs"
+    $ps = Join-Path $t "tools\allow_suppressions.txt"
+    $pw = Join-Path $t "tools\weak_assertions.txt"
+    $countSup = {
+        param($text)
+        Set-Content -Path $pl -Value $text
+        $m = Measure-AllowSuppressions -Root $t
+        if ($m.ContainsKey('crates/prose/src/lib.rs')) { $m['crates/prose/src/lib.rs'] } else { 0 }
+    }
+    $countWeak = {
+        param($text)
+        Set-Content -Path $pl -Value $text
+        $m = Measure-WeakAssertions -Root $t
+        if ($m.ContainsKey('prose')) { $m['prose'] } else { 0 }
+    }
+    # (i) line comment beside a real attribute: exactly 1, never 2 and never 0.
+    if ((& $countSup "// this code used to carry #[allow(dead_code)]`n#[allow(dead_code)]`nfn a() {}`n") -ne 1) {
+        $missed += "a // comment quoting #[allow(dead_code)] moved the site count away from 1 (the real attribute next to it is the control that says the scan is not simply disabled)"
+    }
+    if ((& $countSup "// #[allow(dead_code)]`nfn a() {}`n") -ne 0) {
+        $missed += "a commented-out #[allow(dead_code)] counted as a suppression site - the register can be inflated by prose"
+    }
+    # (ii) nested block comment: Rust comments NEST, so the inner region is
+    #      still comment and only text after the OUTER `*/` is code. A scanner
+    #      without a depth counter gets BOTH halves wrong in opposite directions.
+    if ((& $countSup "/* outer /* inner #[allow(dead_code)] still comment */ outer tail */`n#[allow(dead_code)]`nfn a() {}`n") -ne 1) {
+        $missed += "an attribute inside a NESTED block comment counted as a suppression site"
+    }
+    if ((& $countSup "/* outer /* inner */ #[allow(dead_code)] still comment */`nfn a() {}`n") -ne 0) {
+        $missed += "a nested-comment scanner desynchronised at the inner `*/` and counted prose as code"
+    }
+    # (iii) raw string fixture: r#"..."# is where this repo embeds WGSL and Rust
+    #       samples; sample text is not a suppression either.
+    if ((& $countSup ('let fixture = r#"#[allow(dead_code)] fn planted() {}"#;' + "`n" + '#[allow(dead_code)]' + "`n" + 'fn real() {}')) -ne 1) {
+        $missed += "an attribute inside an r#""# fixture counted as a suppression site, or the real one next to it did not"
+    }
+    # (iv) weak assertions: the same pair.
+    if ((& $countWeak "// the old test said assert!(f().is_ok()); we assert on the value now`n#[test] fn a() { assert!(f().is_ok()); }`n") -ne 1) {
+        $missed += "prose quoting assert!(..is_ok()) changed the weak-assertion count"
+    }
+    if ((& $countWeak "// #[test] fn a() { assert!(f().is_ok()); }`n") -ne 0) {
+        $missed += "a commented-out weak assertion counted - the register can be satisfied by deleting live code"
+    }
+    # (v) and prose must not be able to SATISFY a register either: with the code
+    #     deleted but the comment kept, the ratchet has to fail loudly.
+    Set-Content -Path $pl -Value "// #[allow(dead_code)]`nfn a() {}`n"
+    Set-Content -Path $ps -Value "crates/prose/src/lib.rs | 1"
+    $script:Failures = 0
+    $null = Test-AllowSuppressions -Root $t
+    if ($script:Failures -eq 0) { $missed += "a file whose only remaining `#[allow(dead_code)]` is a comment passed a baseline of 1 - prose satisfied the register" }
+    Remove-Item -Recurse -Force $t
+
     # 10. the checks must PASS on the real tree, or the self-test is a lie too
     $script:Failures = 0
     $null = Test-SceneManifests -Root $RepoRoot
@@ -1134,6 +1437,14 @@ function Invoke-SelfTest {
     $script:Failures = 0
     $null = Test-AllowSuppressions -Root $RepoRoot
     if ($script:Failures -ne 0) { $missed += "real suppression register (tools/allow_suppressions.txt) is out of step - regenerate with -DataReport" }
+    $script:Failures = 0
+    $realWeak = Measure-WeakAssertions -Root $RepoRoot
+    $null = Test-WeakAssertions -Root $RepoRoot -Measured $realWeak
+    if ($script:Failures -ne 0) { $missed += "real weak-assertion register (tools/weak_assertions.txt) does not match the scan - recount and update it deliberately" }
+    $weakTotal = ($realWeak.Values | Measure-Object -Sum).Sum
+    if ($weakTotal -lt 40) {
+        $missed += "weak-assertion scan found only $weakTotal sites tree-wide (this tree measures ~72); the counter is under-reading"
+    }
     $script:Failures = 0
     $null = Test-NoSchemaDirectory -Root $RepoRoot
     if ($script:Failures -ne 0) { $missed += "schemas/ or a dangling schemas/ reference exists on the real tree (the deletion is a deliberate ADR-0023 decision)" }
@@ -1171,14 +1482,15 @@ if ($DeadSurfaceReport) {
 if ($DataReport) {
     # Diagnostic mode for the two file-level registers, so their baselines are
     # generated from measurement rather than from a hand-maintained list.
-    Write-Host "--- allow(dead_code/unused) suppressions per file ---"
-    foreach ($f in (Get-ChildItem -Path (Join-Path $RepoRoot "crates") -Recurse -Filter *.rs -File)) {
-        $hits = @(Select-String -Path $f.FullName -Pattern '#\[allow\((dead_code|unused)')
-        if ($hits.Count -gt 0) {
-            $rel = $f.FullName.Substring($RepoRoot.Length) -replace '^[\\/]', '' -replace '\\', '/'
-            Write-Host "$rel | $($hits.Count)"
-        }
-    }
+    # Both listings call the SAME function the enforcing gate calls, so a
+    # register regenerated here cannot be built from a measurement the check
+    # itself would never make.
+    Write-Host "--- allow(dead_code/unused) suppressions per file (code only) ---"
+    $sup = Measure-AllowSuppressions -Root $RepoRoot
+    foreach ($k in ($sup.Keys | Sort-Object)) { Write-Host "$k | $($sup[$k])" }
+    Write-Host "--- weak assertions per crate (code only, assert! + .is_ok()) ---"
+    $weak = Measure-WeakAssertions -Root $RepoRoot
+    foreach ($k in ($weak.Keys | Sort-Object)) { Write-Host "$k | $($weak[$k])" }
     Write-Host "--- unreferenced data files (against the current allowlist) ---"
     $script:Failures = 0
     $null = Test-ReferencedDataFiles -Root $RepoRoot
@@ -1203,6 +1515,8 @@ try {
     $deadSurface = Measure-DeadSurface -Root $RepoRoot
     $null = Test-DeadSurface -Root $RepoRoot -Measured $deadSurface
     $null = Test-AllowSuppressions -Root $RepoRoot
+    $weakCounted = Measure-WeakAssertions -Root $RepoRoot
+    $null = Test-WeakAssertions -Root $RepoRoot -Measured $weakCounted
     $null = Test-NoSchemaDirectory -Root $RepoRoot
     $null = Test-ReferencedDataFiles -Root $RepoRoot
     $null = Test-TestFaultsReleaseSafe -Root $RepoRoot

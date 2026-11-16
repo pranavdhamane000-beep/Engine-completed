@@ -13,7 +13,9 @@
 //! Invariants proven here never depend on HashMap iteration order, wall
 //! time, or process state — evaluation is stateless by construction.
 
-use anim_core::{EventDefinitionId, FramePos, FrameRate, NodeId, Rational, SceneId};
+use anim_core::{
+    EventDefinitionId, FramePos, FrameRate, NodeId, ProjectId, Rational, SceneId,
+};
 use anim_project::{
     Easing, EventDefinition, EventKind, MarkerKind, NodeData, ProjectDocument, PropertyKey,
     PropertyTrack, PropertyValue, SceneData, SceneMarker, TrackData,
@@ -22,10 +24,35 @@ use std::collections::BTreeMap;
 
 const FPS_24: FrameRate = FrameRate { num: 24, den: 1 };
 const SCENE: u128 = 1;
+/// FIXED project identity. `ProjectDocument::new` mints a random `ProjectId`,
+/// which is harmless for an A/B comparison of two processes reading ONE saved
+/// file but makes a pinned digest unreproducible from run to run. The pin
+/// below is only meaningful if the fixture is byte-identical every time
+/// (same discipline as `anim_test_support::scenes::fixed_document`).
+const PROJECT: u128 = 0x4D_3001;
+
+/// Pinned G3 digests for this fixture at frame 2 (WP22 Tier 3, ADR-0023).
+///
+/// Until now `two_fresh_processes_agree_on_snapshot_and_event_digests`
+/// compared probe A's stdout to probe B's — both produced by the SAME binary
+/// at the SAME HEAD, so the test could only ever detect run-to-run
+/// nondeterminism. A DETERMINISTIC semantic change (a different but
+/// self-consistent hash) passed it, while ADR-0022's ledger cited this gate as
+/// evidence that digests "stayed byte-identical". These constants supply the
+/// missing ground truth.
+///
+/// RE-PINNING RITUAL (ADR-0010): if a digest moves, canonical evaluation
+/// changed. Re-verify the new value on device, confirm every G5/G3/G4 suite
+/// still passes, change the constant deliberately, and record it in the ADR —
+/// never because a run went red.
+const EXPECTED_G3_SNAPSHOT: &str =
+    "c77fc31abe339ff1573ce38ff3e0152e0cae2b69451a6bb20977095505e9d33a";
+const EXPECTED_G3_EVENTS: &str =
+    "81740695acca6c312f0025e5a4ec1f327396050078d1abd1e9b70a3526158c1d";
 
 /// An arena scene: parent "arm" + child "fist", one camera, authored events.
 fn fixture_doc() -> ProjectDocument {
-    let mut d = ProjectDocument::new(FPS_24);
+    let mut d = ProjectDocument::with_id(ProjectId::from_u128(PROJECT), FPS_24);
     let mut sc = SceneData::new("arena");
 
     // node hierarchy: world → arm(tx 10) → fist(tx 5, z keyed)
@@ -317,6 +344,44 @@ fn two_fresh_processes_agree_on_snapshot_and_event_digests() {
     );
     let lines: Vec<&str> = run_a.lines().collect();
     assert_eq!(lines.len(), 2, "snapshot + events lines");
-    assert!(lines[0].starts_with("snapshot "));
-    assert!(lines[1].starts_with("events   "));
+    let observed_snapshot = lines[0]
+        .strip_prefix("snapshot ")
+        .and_then(|rest| rest.split_whitespace().next())
+        .expect("probe must print `snapshot <hex>`")
+        .to_string();
+    let observed_events = lines[1]
+        .strip_prefix("events   ")
+        .and_then(|rest| rest.split_whitespace().next())
+        .expect("probe must print `events   <hex>`")
+        .to_string();
+
+    // THE PIN. Agreement between two runs of one binary proves only that the
+    // process is deterministic; these constants are what make it prove the
+    // digests are the CERTIFIED ones. A deterministic change to canonical
+    // evaluation moves them and must be re-pinned deliberately (ADR-0010).
+    assert_eq!(
+        observed_snapshot, EXPECTED_G3_SNAPSHOT,
+        "G3 snapshot digest moved for the pinned fixture at frame 2: canonical \
+         evaluation changed. Observed {observed_snapshot}. Re-verify on device, \
+         then re-pin deliberately — never because this run went red."
+    );
+    assert_eq!(
+        observed_events, EXPECTED_G3_EVENTS,
+        "G3 event-log digest moved for the pinned fixture at frame 2: the \
+         canonical event order/identity changed. Observed {observed_events}. \
+         Re-verify on device, then re-pin deliberately."
+    );
+
+    // Non-vacuity: if both pins were ever set to the same string, or to a
+    // placeholder, one accidental value could satisfy both asserts above.
+    assert_ne!(
+        EXPECTED_G3_SNAPSHOT, EXPECTED_G3_EVENTS,
+        "the two pinned digests must be distinct values"
+    );
+    assert!(
+        EXPECTED_G3_SNAPSHOT.starts_with(|c: char| c.is_ascii_hexdigit()),
+        "pinned snapshot must be a real hex digest, not a placeholder \
+         (got {:?}) — the pin is the ground truth this gate was missing",
+        EXPECTED_G3_SNAPSHOT
+    );
 }

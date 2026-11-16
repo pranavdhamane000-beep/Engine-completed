@@ -36,13 +36,24 @@ pub const LAYER_QUANTUM: f64 = 4096.0;
 /// editor/UI composition. Documented in ADR-0010.
 pub const PARTICLE_LAYER_ORDER: i32 = i32::MAX / 4;
 
-/// Largest authored z whose quantized layer stays strictly BELOW the
-/// particle band: PARTICLE_LAYER_ORDER / LAYER_QUANTUM ≈ 131071.99.
-/// The old doc prose claimed ±2^29, which the 4096 quantum never
-/// supported — content at z ≥ 131072 quantized above the particle
-/// band and particles silently STOPPED DRAWING ON TOP; draw_list now
-/// refuses such z with a typed error (ADR-0022 T2.f item 22).
-pub const MAX_SCENE_Z: f64 = 131071.0;
+/// Largest authored z whose quantized layer stays strictly BELOW the particle
+/// band, derived by construction from the two constants that define the band —
+/// `PARTICLE_LAYER_ORDER / LAYER_QUANTUM` truncated toward negative infinity by
+/// integer division (536870911 / 4096 = 131071, the real-valued edge being
+/// ≈131071.9998).
+///
+/// It used to be the hand-typed literal `131071.0` with a drift test written as
+/// `(derived - MAX_SCENE_Z).abs() < 1.0`. That tolerance was wider than the
+/// quantity being guarded: setting this to `131072.0` — which pushes content
+/// INTO the particle band, the exact silent "particles stopped drawing on top"
+/// failure ADR-0022 T2.f item 22 exists to prevent — differs from the derived
+/// edge by 0.0002 and passed. A guard that tolerates the failure it names is
+/// not a guard (WP22 Tier 3, ADR-0023).
+///
+/// The old doc prose claimed ±2^29, which the 4096 quantum never supported;
+/// content at z >= 131072 quantizes above the particle band, and draw_list now
+/// refuses such z with a typed `ZOutOfRange`.
+pub const MAX_SCENE_Z: f64 = (PARTICLE_LAYER_ORDER / LAYER_QUANTUM as i32) as f64;
 
 /// The frame's main passes in execution order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -7,6 +7,7 @@
 //! fades, supported channel/rate metadata and matching content hashes.
 
 use crate::error::{AudioError, AudioResult};
+use crate::resample::OUTPUT_SAMPLE_RATE;
 use crate::time::{OfflineAudioSpec, PlannedClip, SampleOffset, SampleRange};
 use anim_assets::{hash::ContentHash, AssetResolver};
 use anim_core::id::TrackId;
@@ -68,17 +69,25 @@ pub fn compile_plan(
             return Err(AudioError::UnsupportedChannelLayout(channels));
         }
 
-        // Get clip timeline range from cue position.
-        // AudioCue has a start position (at), we need a duration.
-        // For now, use a default duration of 1 second (48000 samples).
+        // NAMED DEBT (WP22 Tier 3, ADR-0023) - cue length is FABRICATED, not
+        // authored. `AudioCue` carries only a start position, so every planned
+        // clip gets EXACTLY ONE SECOND of timeline regardless of the asset's
+        // real length, and the comment here already admitted "in a real
+        // implementation, this would come from the asset metadata". A
+        // two-second footstep and a ten-second line of dialogue therefore plan
+        // identically; the mix is deterministic, but its LENGTH per cue is a
+        // constant wearing the shape of authored data. Deriving it from decoded
+        // asset frames is WP08 feature work (it changes planned ranges and
+        // therefore pcm digests), not a repair, so it is recorded rather than
+        // quietly kept invisible. The `let _clip_end_sample = ...` line that sat
+        // here computed a value and discarded it - the underscore form silences
+        // the unused-variable lint exactly like `#[allow(dead_code)]` does, so it
+        // is deleted rather than counted.
         let clip_start_frame = cue.at.frame();
         let clip_start_sample =
-            spec.frame_rate.frame_samples(clip_start_frame, 48_000)?.start as u64;
-
-        // Default duration: 1 second at 48kHz = 48000 samples
-        // In a real implementation, this would come from the asset metadata or track definition
-        const DEFAULT_DURATION_SAMPLES: u64 = 48_000;
-        let _clip_end_sample = clip_start_sample + DEFAULT_DURATION_SAMPLES;
+            spec.frame_rate.frame_samples(clip_start_frame, OUTPUT_SAMPLE_RATE)?.start
+                as u64;
+        const DEFAULT_DURATION_SAMPLES: u64 = OUTPUT_SAMPLE_RATE as u64;
 
         let clip_timeline =
             SampleRange::new(SampleOffset(clip_start_sample), DEFAULT_DURATION_SAMPLES);

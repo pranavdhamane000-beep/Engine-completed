@@ -6,6 +6,10 @@
 //! nonnegative export offsets.
 
 use crate::error::{AudioError, AudioResult};
+// The canonical output rate/channels live in `resample`; the offline spec and
+// every sample conversion consume them rather than restating the numeric rate
+// (WP22 Tier 3, ADR-0023).
+use crate::resample::{OUTPUT_CHANNELS, OUTPUT_SAMPLE_RATE};
 use anim_core::id::TrackId;
 use anim_core::time::{FrameRange, FrameRate};
 
@@ -80,8 +84,8 @@ pub struct OfflineAudioSpec {
 impl Default for OfflineAudioSpec {
     fn default() -> Self {
         Self {
-            sample_rate: 48_000,
-            channels: 2,
+            sample_rate: OUTPUT_SAMPLE_RATE,
+            channels: OUTPUT_CHANNELS,
             frames: FrameRange::new(0, 100).unwrap(),
             frame_rate: FrameRate::new(24000, 1001).unwrap(),
             chunk_samples: 1024,
@@ -100,9 +104,11 @@ impl OfflineAudioSpec {
     pub fn sample_range(&self) -> AudioResult<SampleRange> {
         // frame_samples uses exact Rational arithmetic (WP01).
         let first_sample =
-            self.frame_rate.frame_samples(self.frames.start, 48_000)?.start as u64;
+            self.frame_rate.frame_samples(self.frames.start, OUTPUT_SAMPLE_RATE)?.start
+                as u64;
         let end_sample =
-            self.frame_rate.frame_samples(self.frames.end, 48_000)?.start as u64;
+            self.frame_rate.frame_samples(self.frames.end, OUTPUT_SAMPLE_RATE)?.start
+                as u64;
 
         let start = SampleOffset(first_sample);
         let len =

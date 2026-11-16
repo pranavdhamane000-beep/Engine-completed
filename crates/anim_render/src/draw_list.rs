@@ -579,13 +579,45 @@ mod tests {
             matches!(result, Err(crate::error::RenderError::ZOutOfRange(..))),
             "z beyond MAX_SCENE_Z must be a typed refusal, got {result:?}"
         );
-        // The single source of truth: the bound is exactly what the
-        // quantum and band constants imply, not a second copy.
-        let derived =
-            crate::graph::PARTICLE_LAYER_ORDER as f64 / crate::graph::LAYER_QUANTUM;
+        // The bound is exactly what the quantum and band constants imply,
+        // with NO tolerance: the previous assertion allowed a full 1.0 of
+        // drift, and 1.0 is wider than the gap between the safe edge
+        // (131071.9998) and the first unsafe integer (131072.0) — so the
+        // setting that defeats "particles on top" passed the check written
+        // to catch it (ADR-0023).
+        assert_eq!(
+            crate::graph::MAX_SCENE_Z,
+            (crate::graph::PARTICLE_LAYER_ORDER / crate::graph::LAYER_QUANTUM as i32)
+                as f64,
+            "MAX_SCENE_Z must BE the derivation, not a copy of it"
+        );
+        // And the guard is live at the boundary, not just numerically equal:
+        // the largest accepted z, and the next one up refused.
+        let at_bound =
+            node(NodeId::from_u128(4243), crate::graph::MAX_SCENE_Z, 1.0, true, true);
+        extract_frame(
+            &snapshot(vec![at_bound], Vec::new()),
+            &sim_frame(1, Vec::new(), Vec::new()),
+            &PreviousFrameState::fresh(),
+            RenderQuality::Preview,
+        )
+        .expect(
+            "z exactly at MAX_SCENE_Z must extract - refusing it would be a \
+                 silent regression of authored content",
+        );
+        let just_over =
+            node(NodeId::from_u128(4244), crate::graph::MAX_SCENE_Z + 1.0, 1.0, true, true);
+        let over = extract_frame(
+            &snapshot(vec![just_over], Vec::new()),
+            &sim_frame(1, Vec::new(), Vec::new()),
+            &PreviousFrameState::fresh(),
+            RenderQuality::Preview,
+        );
         assert!(
-            (derived - crate::graph::MAX_SCENE_Z).abs() < 1.0,
-            "MAX_SCENE_Z drifted from the derived band edge"
+            matches!(over, Err(crate::error::RenderError::ZOutOfRange(..))),
+            "z = MAX_SCENE_Z + 1 must be a typed refusal; if it extracts, the \
+             particle band is reachable again and particles stop drawing on top \
+             silently (got {over:?})"
         );
     }
 

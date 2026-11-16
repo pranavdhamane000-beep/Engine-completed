@@ -9,6 +9,7 @@ use {
     crate::mix::MemoryAssetSource,
     crate::plan::MixPlan,
     crate::preview::{PreviewClockSnapshot, PreviewTransport},
+    crate::resample::OUTPUT_SAMPLE_RATE,
     cpal::traits::{DeviceTrait, HostTrait, StreamTrait},
     cpal::{SampleFormat, StreamConfig},
     ringbuf::{
@@ -82,7 +83,7 @@ impl PreviewOutput {
                 config.channels
             )));
         }
-        if config.sample_rate.0 != 48_000 {
+        if config.sample_rate.0 != OUTPUT_SAMPLE_RATE {
             return Err(PreviewError::FormatNotSupported(format!(
                 "expected 48000 Hz, got {}",
                 config.sample_rate.0

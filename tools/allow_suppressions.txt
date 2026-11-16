@@ -1,0 +1,32 @@
+# #[allow(dead_code)] / #[allow(unused*)] register (WP22 Tier 3, ADR-0023).
+#
+# Format: repo-relative-path | max_allowed_count
+#
+# Each suppression silences exactly the lint that would show a declaration
+# nobody consumes, so an untracked allowance is a permanently invisible blind
+# spot. ADR-0022 item 26 deleted real dead code (`safe_atan2`, `apply_limits`,
+# zero call sites workspace-wide) by manual sweep; this freezes the count so the
+# next occurrence fails a gate instead of a reviewer's memory.
+#
+# Rules enforced by Test-AllowSuppressions:
+#   * a file with MORE suppressions than recorded here fails;
+#   * a file with suppressions and NO entry here fails (no silent new home);
+#   * a file with FEWER than recorded also fails - lower the number, so the
+#     register can only shrink deliberately (same ratchet as
+#     clippy_warning_ceiling.txt).
+#
+# Measured 2026-11-16 with: tools/verify_release.ps1 -DataReport  (total 14)
+#
+# anim_render owns 12 of the 14. passes/mod.rs (7) is the largest cluster:
+# pipeline/target helper handles kept alive only because the pass struct stores
+# them for later WP07+ use - i.e. deliberate not-yet-wired surface, not accident.
+# The two test-file entries (anim_camera/tests/camera_truth.rs,
+# anim_sim/tests/determinism.rs) suppress unused fixtures and should be deleted
+# rather than carried.
+crates/anim_render/src/passes/mod.rs | 7
+crates/anim_render/src/memory/allocator.rs | 2
+crates/anim_render/src/device.rs | 1
+crates/anim_render/src/draw_list.rs | 1
+crates/anim_render/src/memory/streaming.rs | 1
+crates/anim_camera/tests/camera_truth.rs | 1
+crates/anim_sim/tests/determinism.rs | 1

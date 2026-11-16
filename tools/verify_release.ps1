@@ -57,6 +57,8 @@ param(
     [switch]$SkipDeterminism10k,
     [switch]$AllowUnstagedBinaries,
     [switch]$SelfTest,
+    [switch]$DeadSurfaceReport,
+    [switch]$DataReport,
     [string]$TargetDir = "D:\spare\anim_engine_target"
 )
 
@@ -451,6 +453,335 @@ function Test-FeatureCoverage {
     return $true
 }
 
+function Get-WorkspaceSources {
+    <#
+        Every Rust file that can DECLARE or CONSUME a public item, attributed to
+        its crate and to a role:
+          src      - shipped library code
+          dev      - tests/examples/benches of the SAME crate
+          external - any other crate's code, or tools/, schemas/, config/
+        The split matters: an item referenced only by its own crate's tests is
+        NOT the same defect as one referenced by nothing at all. ADR-0022's
+        item-26 correction is the precedent - `merge::review_status` was called
+        "re-exported, unused" and was in fact exercised by a same-crate test, so
+        deleting it would have deleted coverage.
+    #>
+    param([string]$Root = $RepoRoot)
+    $files = @()
+    foreach ($crateDir in (Get-ChildItem -Path (Join-Path $Root "crates") -Directory)) {
+        $crate = $crateDir.Name
+        foreach ($f in (Get-ChildItem -Path $crateDir.FullName -Recurse -Filter *.rs -File)) {
+            $rel = $f.FullName.Substring($Root.Length) -replace '^[\\/]', '' -replace '\\', '/'
+            $role = if ($rel -match "^crates/$([regex]::Escape($crate))/(src|tests|examples|benches)/") {
+                if ($Matches[1] -eq 'src') { 'src' } else { 'dev' }
+            } else { 'src' }
+            $files += [pscustomobject]@{ Path = $rel; Full = $f.FullName; Crate = $crate; Role = $role }
+        }
+    }
+    foreach ($extra in @("tools", "tests", "schemas", "config", "benchmarks")) {
+        $dir = Join-Path $Root $extra
+        if (-not (Test-Path $dir)) { continue }
+        foreach ($f in (Get-ChildItem -Path $dir -Recurse -Include *.rs, *.ps1, *.py, *.toml, *.json -File)) {
+            $rel = $f.FullName.Substring($Root.Length) -replace '^[\\/]', '' -replace '\\', '/'
+            $files += [pscustomobject]@{ Path = $rel; Full = $f.FullName; Crate = '<external>'; Role = 'external' }
+        }
+    }
+    $gate = Join-Path $Root "tools\verify_release.ps1"
+    if ((Test-Path $gate) -and -not ($files | Where-Object { $_.Path -eq 'tools/verify_release.ps1' })) {
+        $files += [pscustomobject]@{
+            Path = 'tools/verify_release.ps1'; Full = $gate; Crate = '<external>'; Role = 'external'
+        }
+    }
+    return $files
+}
+
+function Measure-DeadSurface {
+    <#
+        Returns @{ Orphans; InternalOnly; Declared; ExternalRef }.
+
+        Definition of ORPHAN (the class this gate ratchets): a `pub` item
+        declared in some crate's src/ whose identifier occurs NOWHERE else in
+        the workspace - not in another crate's sources, not in its own crate's
+        tests or examples, not in the tooling. Such an item is API surface that
+        looks shipped and is reachable by nobody; it is the crates/anim_anim_core
+        defect one level further down (ADR-0022 item 25).
+
+        Text-sweep caveat, recorded rather than hidden: dynamic dispatch,
+        `use path::*` globs, derive-generated access and serde-driven field use
+        can produce a false orphan. That is why the output is a BASELINE to
+        ratchet against (new names fail, resolved names must be pruned) rather
+        than an automatic deletion list.
+    #>
+    param([string]$Root = $RepoRoot)
+    $files = Get-WorkspaceSources -Root $Root
+    # identifier occurrences, attributed per crate-and-role
+    $seen = @{}
+    $declRegex = '(?m)^[ \t]*pub[ \t]+(?:const|static|fn|unsafe[ \t]+fn|extern[ \t]+fn|trait|struct|enum|type|mod)[ \t]+([A-Za-z_][A-Za-z0-9_]*)'
+    $decls = @{}
+    $ident = [regex]'[A-Za-z_][A-Za-z0-9_]*'
+    foreach ($f in $files) {
+        $text = Get-Content $f.Full -Raw
+        if (-not $text) { continue }
+        $key = "$($f.Crate)|$($f.Role)"
+        $bucket = $seen[$key]
+        if (-not $bucket) { $bucket = @{}; $seen[$key] = $bucket }
+        foreach ($m in $ident.Matches($text)) {
+            $n = $m.Value
+            $bucket[$n] = 1 + [int]$bucket[$n]
+        }
+        if ($f.Role -eq 'src') {
+            foreach ($m in [regex]::Matches($text, $declRegex)) {
+                $name = $m.Groups[1].Value
+                $dkey = "$($f.Crate)|$name"
+                $decls[$dkey] = $true
+            }
+        }
+    }
+    $orphans = @()
+    $internalOnly = @()
+    $externalRef = 0
+    foreach ($dkey in $decls.Keys) {
+        $parts = $dkey -split '\|'
+        $crate = $parts[0]
+        $name = $parts[1]
+        $outside = 0
+        $insideSrc = 0
+        $insideDev = 0
+        foreach ($key in $seen.Keys) {
+            $kp = $key -split '\|'
+            $count = [int]$seen[$key][$name]
+            if ($count -eq 0) { continue }
+            if ($kp[0] -ne $crate) { $outside += $count }
+            elseif ($kp[1] -eq 'dev') { $insideDev += $count }
+            else { $insideSrc += $count }
+        }
+        if ($outside -gt 0) { $externalRef++; continue }
+        # Inside src: the declaration itself accounts for one occurrence, plus
+        # `pub use` re-exports and intra-crate calls.
+        $usedInsideCrate = ($insideSrc -gt 1) -or ($insideDev -gt 0)
+        if ($usedInsideCrate) { $internalOnly += "$crate::$name" }
+        else { $orphans += "$crate::$name" }
+    }
+    return @{
+        Orphans      = @($orphans | Sort-Object)
+        InternalOnly = @($internalOnly | Sort-Object)
+        Declared     = $decls.Count
+        ExternalRef  = $externalRef
+    }
+}
+
+function Test-DeadSurface {
+    param(
+        [string]$Root = $RepoRoot,
+        [string]$BaselineFile = "tools\orphan_exports.txt",
+        [hashtable]$Measured = $null
+    )
+    $baselinePath = Join-Path $Root $BaselineFile
+    if (-not (Test-Path $baselinePath)) {
+        return Write-Fail "dead-surface baseline missing: $baselinePath - the orphan count is unverifiable"
+    }
+    $baseline = @(Get-Content $baselinePath | Where-Object { $_ -and $_ -notmatch '^\s*#' } |
+        ForEach-Object { ($_ -split '\|', 2)[0].Trim() })
+    $m = if ($Measured) { $Measured } else { Measure-DeadSurface -Root $Root }
+    $newOnes = @($m.Orphans | Where-Object { $baseline -notcontains $_ })
+    $resolved = @($baseline | Where-Object { $m.Orphans -notcontains $_ })
+    if ($newOnes.Count -gt 0) {
+        $newOnes | ForEach-Object { Write-Host "    $_ is pub with zero references anywhere else" -ForegroundColor Red }
+        return Write-Fail "$($newOnes.Count) new orphaned pub item(s) - consume them, delete them, or add them to $BaselineFile with a reason (ADR-0023: dead surface is the anim_anim_core defect one level down)"
+    }
+    if ($resolved.Count -gt 0) {
+        $resolved | ForEach-Object { Write-Host "    $_ no longer orphaned" -ForegroundColor Yellow }
+        return Write-Fail "$BaselineFile lists $($resolved.Count) item(s) that now have references - prune them so the register stays true"
+    }
+    Write-Pass ("orphaned pub items: {0} (baseline {0}); {1} internal-only, {2} of {3} declared items consumed cross-crate" -f `
+            $m.Orphans.Count, $m.InternalOnly.Count, $m.ExternalRef, $m.Declared)
+    return $true
+}
+
+function Test-AllowSuppressions {
+    <#
+        Every `#[allow(dead_code)]` / `#[allow(unused*)]` in the workspace is an
+        ADMITTED blind spot: it silences exactly the lint that would show a
+        declaration nobody consumes. ADR-0022 item 26 spent effort DELETING dead
+        code (`safe_atan2`, `apply_limits`), and the sweep that found them was
+        manual - so the suppressions that keep new dead code invisible were never
+        counted. This freezes the count per file; it may go down, and going down
+        without updating the file fails too, so the register cannot rot upward
+        through "temporary" allowances.
+    #>
+    param(
+        [string]$Root = $RepoRoot,
+        [string]$BaselineFile = "tools\allow_suppressions.txt",
+        [hashtable]$Measured = $null
+    )
+    $path = Join-Path $Root $BaselineFile
+    if (-not (Test-Path $path)) { return Write-Fail "suppression baseline missing: $path" }
+    $baseline = @{}
+    foreach ($line in (Get-Content $path)) {
+        if (-not $line -or $line -match '^\s*#') { continue }
+        $parts = $line -split '\|', 2
+        $baseline[$parts[0].Trim()] = [int]$parts[1].Trim()
+    }
+    $now = if ($Measured) { $Measured } else { @{} }
+    if (-not $Measured) {
+        foreach ($f in (Get-ChildItem -Path (Join-Path $Root "crates") -Recurse -Filter *.rs -File)) {
+            $hits = @(Select-String -Path $f.FullName -Pattern '#\[allow\((dead_code|unused)' )
+            if ($hits.Count -eq 0) { continue }
+            $rel = $f.FullName.Substring($Root.Length) -replace '^[\\/]', '' -replace '\\', '/'
+            $now[$rel] = $hits.Count
+        }
+    }
+    $worse = @($now.Keys | Where-Object { $baseline.ContainsKey($_) -and $now[$_] -gt $baseline[$_] })
+    $brandNew = @($now.Keys | Where-Object { -not $baseline.ContainsKey($_) })
+    $stale = @($baseline.Keys | Where-Object { (-not $now.ContainsKey($_)) -or ($now[$_] -lt $baseline[$_]) })
+    $ok = $true
+    if ($brandNew.Count -gt 0) {
+        $brandNew | ForEach-Object { Write-Host "    $_ introduces suppressions with no baseline entry" -ForegroundColor Red }
+        $ok = $false
+    }
+    if ($worse.Count -gt 0) {
+        foreach ($k in $worse) {
+            Write-Host "    ${k}: $($now[$k]) suppressions, baseline records $($baseline[$k])" -ForegroundColor Red
+        }
+        $ok = $false
+    }
+    if ($stale.Count -gt 0) {
+        foreach ($k in $stale) {
+            $current = if ($now.ContainsKey($k)) { $now[$k] } else { 0 }
+            Write-Host "    ${k}: now $current suppressions, baseline records $($baseline[$k]) - LOWER the number" -ForegroundColor Yellow
+        }
+        $ok = $false
+    }
+    if (-not $ok) {
+        return Write-Fail "#[allow(dead_code/unused)] drift - fix the suppression or record it deliberately in $BaselineFile (ADR-0023)"
+    }
+    $total = ($now.Values | Measure-Object -Sum).Sum
+    Write-Pass "allow(dead_code/unused) suppressions: $total across $($now.Count) files, at or under every baseline entry"
+    return $true
+}
+
+function Test-ReferencedDataFiles {
+    <#
+        A data file no code path opens is a claim of coverage that cannot
+        execute - the schemas/project/project_v1.schema.json case: it pinned
+        schema_version to 1 while the Rust type emits 2, and NOTHING reads the
+        schemas, so the "versioned JSON schemas" comments were pure fiction.
+        Every file under the tracked data directories must therefore be named by
+        some source or tool file, or be allowlisted WITH A REASON.
+    #>
+    param(
+        [string]$Root = $RepoRoot,
+        [string]$AllowListFile = "tools\unreferenced_data_allowed.txt",
+        [string[]]$Dirs = @("assets", "config", "schemas", "artifacts", "tests"),
+        [string[]]$SceneDirs = @()
+    )
+    if ($SceneDirs.Count -eq 0) {
+        $bench = Join-Path $Root "benchmarks\scenes"
+        if (Test-Path $bench) {
+            $SceneDirs = @(Get-ChildItem -Path $bench -Directory | ForEach-Object { $_.Name })
+        }
+    }
+    $allowPath = Join-Path $Root $AllowListFile
+    $allowed = @{}
+    if (Test-Path $allowPath) {
+        foreach ($line in (Get-Content $allowPath)) {
+            if (-not $line -or $line -match '^\s*#') { continue }
+            $parts = $line -split '\|', 2
+            $allowed[$parts[0].Trim()] = if ($parts.Count -gt 1) { $parts[1].Trim() } else { "" }
+        }
+    } else {
+        return Write-Fail "data-file allowlist missing: $allowPath"
+    }
+    # One corpus of every referenceable source, scanned once. Markdown is
+    # DELIBERATELY EXCLUDED: STATUS.md/HANDOVER.md/FILE_INDEX.md name these
+    # paths as documentation, and a prose mention is not a code path opening a
+    # file. Including it would let someone satisfy this guard by writing the
+    # filename in a doc - the same "claim of coverage" defect the guard exists
+    # to catch (schemas/project/project_v1.schema.json was referenced by nothing
+    # but comments while its pinned version was already wrong).
+    $corpus = New-Object System.Text.StringBuilder
+    foreach ($f in (Get-WorkspaceSources -Root $Root)) {
+        $t = Get-Content $f.Full -Raw
+        if ($t) { [void]$corpus.AppendLine($t) }
+    }
+    $text = $corpus.ToString()
+    $unreferenced = @()
+    # Entries ending in '/' cover GENERATED output (the wp00 probe reports are
+    # written through a constructed filename, so their basenames appear nowhere
+    # as literals); entries without a trailing slash are exact file paths.
+    $dirKeys = @($allowed.Keys | Where-Object { $_.EndsWith('/') })
+    $fileKeys = @($allowed.Keys | Where-Object { -not $_.EndsWith('/') })
+    foreach ($d in $Dirs) {
+        $dir = Join-Path $Root $d
+        if (-not (Test-Path $dir)) { continue }
+        foreach ($f in (Get-ChildItem -Path $dir -Recurse -File)) {
+            $rel = $f.FullName.Substring($Root.Length) -replace '^[\\/]', '' -replace '\\', '/'
+            if ($fileKeys -contains $rel) { continue }
+            if (@($dirKeys | Where-Object { $rel.StartsWith($_) }).Count -gt 0) { continue }
+            if (-not $text.Contains($f.Name)) { $unreferenced += $rel }
+        }
+    }
+    # Benchmark SCENES are checked by directory name: `manifest.json` is
+    # referenced by every scene through a shared literal, so a per-file check
+    # cannot see that test_b..test_e are never loaded by any digest test.
+    foreach ($s in $SceneDirs) {
+        $sceneRel = "benchmarks/scenes/$s"
+        if ($fileKeys -contains $sceneRel) { continue }
+        if (@($dirKeys | Where-Object { $sceneRel.StartsWith($_) }).Count -gt 0) { continue }
+        if (-not $text.Contains($s)) { $unreferenced += $sceneRel }
+    }
+    if ($unreferenced.Count -gt 0) {
+        $unreferenced | ForEach-Object { Write-Host "    $_ is not opened by any code path" -ForegroundColor Red }
+        return Write-Fail "$($unreferenced.Count) unreferenced data file(s) - wire them or record each in $AllowListFile with the reason it stays (ADR-0023)"
+    }
+    # A generated-output directory entry is legitimate only while something
+    # still writes there; otherwise it is excusing stale debris.
+    $deadDirs = @($dirKeys | Where-Object { -not $text.Contains((Split-Path $_.TrimEnd('/') -Leaf)) })
+    if ($deadDirs.Count -gt 0) {
+        $deadDirs | ForEach-Object { Write-Host "    $_ : no code path writes here anymore" -ForegroundColor Red }
+        return Write-Fail "$AllowListFile covers $deadDirs whose producer is gone - delete the stale output and the entry"
+    }
+    $nowUsed = @($fileKeys | Where-Object { $text.Contains((Split-Path $_ -Leaf)) })
+    if ($nowUsed.Count -gt 0) {
+        $nowUsed | ForEach-Object { Write-Host "    $_ is now referenced by code - remove the allowlist entry" -ForegroundColor Yellow }
+        return Write-Fail "$AllowListFile contains $nowUsed - prune it"
+    }
+    Write-Pass "every data file under $($Dirs -join '/') + benchmarks/scenes is referenced or allowlisted ($($allowed.Count) waived)"
+    return $true
+}
+
+function Test-NoSchemaDirectory {
+    <#
+        The decision for this tier was to retire schemas/*.schema.json in favour
+        of the Rust types, because the JSON copies had already drifted
+        (project_v1.schema.json pinned `"schema_version": { "const": 1 }` while
+        crates/anim_project/src/document.rs:20 emits PROJECT_SCHEMA_VERSION = 2,
+        and `additionalProperties: false` meant no real v2 document validated)
+        and NOTHING read them. Deleting the files with no guard leaves the same
+        drift one `git checkout` away, so this pins the ABSENCE: the directory
+        must not exist and no source, tool or config file may name `schemas/`.
+    #>
+    param([string]$Root = $RepoRoot)
+    if (Test-Path (Join-Path $Root "schemas")) {
+        return Write-Fail "schemas/ exists again - a JSON Schema copy must not return without a reader (ADR-0023: the Rust types in anim_project/anim_commands ARE the contract)"
+    }
+    $offenders = @()
+    foreach ($f in (Get-WorkspaceSources -Root $Root)) {
+        # This gate file documents the rule and must be allowed to name the path
+        # it forbids; excluding it is the difference between a guard and a
+        # self-inflicted failure.
+        if ($f.Path -eq 'tools/verify_release.ps1') { continue }
+        $t = Get-Content $f.Full -Raw
+        if ($t -and $t.Contains('schemas/')) { $offenders += $f.Path }
+    }
+    if ($offenders.Count -gt 0) {
+        $offenders | ForEach-Object { Write-Host "    $_ references schemas/" -ForegroundColor Red }
+        return Write-Fail "dangling schemas/ references - point them at the Rust types instead (ADR-0023)"
+    }
+    Write-Pass "schemas/ is gone and no source, tool or config file names it"
+    return $true
+}
+
 # ——————————————————————————————— cargo/toolchain steps (full gate only)
 
 function Invoke-AdapterPreGate {
@@ -699,7 +1030,85 @@ function Invoke-SelfTest {
         $missed += "metadata bin parse returned '$($parsedBins -join ',')' instead of the two bins a real cargo-metadata document carries"
     }
 
-    # 8. the checks must PASS on the real tree, or the self-test is a lie too
+    # 9. dead-surface registers: each must fire on a planted violation, pass
+    #    when the violation is recorded, and fire AGAIN when the record goes
+    #    stale. A ratchet that only grows is not a ratchet.
+    $t = New-TempRepo
+    New-Item -ItemType Directory -Path (Join-Path $t "crates\lib1\src") -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $t "tools") -Force | Out-Null
+    $libPath = Join-Path $t "crates\lib1\src\lib.rs"
+    Set-Content -Path $libPath -Value "pub fn zzz_planted_unused() {}`npub fn zzz_second_unused() {}`n"
+    Set-Content -Path (Join-Path $t "tools\orphan_exports.txt") -Value "# baseline`nlib1::zzz_planted_unused"
+    $script:Failures = 0
+    $null = Test-DeadSurface -Root $t
+    if ($script:Failures -eq 0) { $missed += "a new orphaned pub item passed the dead-surface register" }
+    # recorded -> must pass
+    Set-Content -Path (Join-Path $t "tools\orphan_exports.txt") -Value "lib1::zzz_planted_unused`nlib1::zzz_second_unused"
+    $script:Failures = 0
+    $null = Test-DeadSurface -Root $t
+    if ($script:Failures -ne 0) { $missed += "a fully-recorded orphan set was still rejected" }
+    # consumed -> the record must go stale loudly
+    Set-Content -Path $libPath -Value "pub fn zzz_planted_unused() {}`npub fn zzz_second_unused() {}`nfn caller() { let _ = zzz_second_unused(); }`n"
+    $script:Failures = 0
+    $null = Test-DeadSurface -Root $t
+    if ($script:Failures -eq 0) { $missed += "a resolved orphan stayed accepted in the register (no prune pressure)" }
+    Remove-Item -Recurse -Force $t
+
+    # 9b. allow-suppression ratchet, both directions
+    $t = New-TempRepo
+    New-Item -ItemType Directory -Path (Join-Path $t "crates\lib2\src") -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $t "tools") -Force | Out-Null
+    $l2 = Join-Path $t "crates\lib2\src\lib.rs"
+    Set-Content -Path (Join-Path $t "tools\allow_suppressions.txt") -Value "crates/lib2/src/lib.rs | 1"
+    Set-Content -Path $l2 -Value "#[allow(dead_code)]`nfn a() {}`n"
+    $script:Failures = 0
+    $null = Test-AllowSuppressions -Root $t
+    if ($script:Failures -ne 0) { $missed += "an at-baseline suppression file was rejected" }
+    Set-Content -Path $l2 -Value "#[allow(dead_code)]`nfn a() {}`n#[allow(unused)]`nfn b() {}`n"
+    $script:Failures = 0
+    $null = Test-AllowSuppressions -Root $t
+    if ($script:Failures -eq 0) { $missed += "an extra #[allow(dead_code)] passed the ratchet" }
+    Set-Content -Path $l2 -Value "fn a() {}`n"
+    $script:Failures = 0
+    $null = Test-AllowSuppressions -Root $t
+    if ($script:Failures -eq 0) { $missed += "a suppression REMOVED without lowering the baseline passed (register can rot upward)" }
+    Remove-Item -Recurse -Force $t
+
+    # 9c. schemas/ must stay absent, and no source may name it
+    $t = New-TempRepo
+    $script:Failures = 0
+    $null = Test-NoSchemaDirectory -Root $t
+    if ($script:Failures -ne 0) { $missed += "a clean tree without schemas/ was rejected by Test-NoSchemaDirectory" }
+    New-Item -ItemType Directory -Path (Join-Path $t "schemas\project") -Force | Out-Null
+    Set-Content -Path (Join-Path $t "schemas\project\x.json") -Value "{}"
+    $script:Failures = 0
+    $null = Test-NoSchemaDirectory -Root $t
+    if ($script:Failures -eq 0) { $missed += "schemas/ recreated on disk passed the guard" }
+    Remove-Item -Recurse -Force $t
+    $t = New-TempRepo
+    New-Item -ItemType Directory -Path (Join-Path $t "crates\lib3\src") -Force | Out-Null
+    Set-Content -Path (Join-Path $t "crates\lib3\src\lib.rs") -Value "//! see schemas/thing.json for the contract`n"
+    $script:Failures = 0
+    $null = Test-NoSchemaDirectory -Root $t
+    if ($script:Failures -eq 0) { $missed += "a source file naming schemas/ passed while the directory is deleted (dangling contract reference)" }
+    Remove-Item -Recurse -Force $t
+
+    # 9d. unreferenced data file must fail; allowlisting it must pass
+    $t = New-TempRepo
+    New-Item -ItemType Directory -Path (Join-Path $t "config") -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $t "tools") -Force | Out-Null
+    Set-Content -Path (Join-Path $t "config\orphan_config.toml") -Value "[nothing]"
+    Set-Content -Path (Join-Path $t "tools\unreferenced_data_allowed.txt") -Value "# none yet"
+    $script:Failures = 0
+    $null = Test-ReferencedDataFiles -Root $t
+    if ($script:Failures -eq 0) { $missed += "a data file opened by no code path passed the guard" }
+    Set-Content -Path (Join-Path $t "tools\unreferenced_data_allowed.txt") -Value "config/orphan_config.toml | deliberate waiver"
+    $script:Failures = 0
+    $null = Test-ReferencedDataFiles -Root $t
+    if ($script:Failures -ne 0) { $missed += "a properly allowlisted data file was still rejected" }
+    Remove-Item -Recurse -Force $t
+
+    # 10. the checks must PASS on the real tree, or the self-test is a lie too
     $script:Failures = 0
     $null = Test-SceneManifests -Root $RepoRoot
     if ($script:Failures -ne 0) { $missed += "real benchmarks/scenes manifests do not satisfy Test-SceneManifests" }
@@ -715,6 +1124,22 @@ function Invoke-SelfTest {
     $script:Failures = 0
     $null = Test-CrateLinkage -Root $RepoRoot
     if ($script:Failures -ne 0) { $missed += "real crate linkage set does not satisfy Test-CrateLinkage (update tools/unlinked_crates_allowed.txt deliberately)" }
+    $script:Failures = 0
+    $realDead = Measure-DeadSurface -Root $RepoRoot
+    $null = Test-DeadSurface -Root $RepoRoot -Measured $realDead
+    if ($script:Failures -ne 0) { $missed += "real orphan register (tools/orphan_exports.txt) does not match the scan - regenerate it with -DeadSurfaceReport" }
+    if ($realDead.Declared -lt 500 -or $realDead.ExternalRef -lt 100) {
+        $missed += "dead-surface scan reported declared=$($realDead.Declared) external=$($realDead.ExternalRef); this workspace has thousands of pub items, so the scanner is under-reading the tree"
+    }
+    $script:Failures = 0
+    $null = Test-AllowSuppressions -Root $RepoRoot
+    if ($script:Failures -ne 0) { $missed += "real suppression register (tools/allow_suppressions.txt) is out of step - regenerate with -DataReport" }
+    $script:Failures = 0
+    $null = Test-NoSchemaDirectory -Root $RepoRoot
+    if ($script:Failures -ne 0) { $missed += "schemas/ or a dangling schemas/ reference exists on the real tree (the deletion is a deliberate ADR-0023 decision)" }
+    $script:Failures = 0
+    $null = Test-ReferencedDataFiles -Root $RepoRoot
+    if ($script:Failures -ne 0) { $missed += "real data-file set does not satisfy Test-ReferencedDataFiles" }
 
     if ($missed.Count -gt 0) {
         Write-Host ""
@@ -734,6 +1159,32 @@ if ($SelfTest) {
     exit 0
 }
 
+if ($DeadSurfaceReport) {
+    # Diagnostic mode: prints the measurement so the baseline can be regenerated
+    # and reviewed by a human instead of trusted from a count.
+    $m = Measure-DeadSurface -Root $RepoRoot
+    Write-Host "declared=$($m.Declared) consumed_cross_crate=$($m.ExternalRef) internal_only=$($m.InternalOnly.Count) orphans=$($m.Orphans.Count)"
+    $m.Orphans | ForEach-Object { Write-Host "ORPHAN $_" }
+    exit 0
+}
+
+if ($DataReport) {
+    # Diagnostic mode for the two file-level registers, so their baselines are
+    # generated from measurement rather than from a hand-maintained list.
+    Write-Host "--- allow(dead_code/unused) suppressions per file ---"
+    foreach ($f in (Get-ChildItem -Path (Join-Path $RepoRoot "crates") -Recurse -Filter *.rs -File)) {
+        $hits = @(Select-String -Path $f.FullName -Pattern '#\[allow\((dead_code|unused)')
+        if ($hits.Count -gt 0) {
+            $rel = $f.FullName.Substring($RepoRoot.Length) -replace '^[\\/]', '' -replace '\\', '/'
+            Write-Host "$rel | $($hits.Count)"
+        }
+    }
+    Write-Host "--- unreferenced data files (against the current allowlist) ---"
+    $script:Failures = 0
+    $null = Test-ReferencedDataFiles -Root $RepoRoot
+    exit 0
+}
+
 Push-Location $RepoRoot
 try {
     Write-Status "=== verify_release.ps1 - spec 20.12 release gate ==="
@@ -749,6 +1200,11 @@ try {
     $null = Test-NoFatalMacros -Root $RepoRoot
     $null = Test-WorkspaceMembership -Root $RepoRoot
     $null = Test-CrateLinkage -Root $RepoRoot
+    $deadSurface = Measure-DeadSurface -Root $RepoRoot
+    $null = Test-DeadSurface -Root $RepoRoot -Measured $deadSurface
+    $null = Test-AllowSuppressions -Root $RepoRoot
+    $null = Test-NoSchemaDirectory -Root $RepoRoot
+    $null = Test-ReferencedDataFiles -Root $RepoRoot
     $null = Test-TestFaultsReleaseSafe -Root $RepoRoot
     $null = Test-FeatureCoverage -Root $RepoRoot
 

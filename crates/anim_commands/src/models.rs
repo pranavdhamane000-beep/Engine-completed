@@ -1,6 +1,14 @@
 //! Versioned JSON command payload models (spec 12.2: "All command payload
-//! types have versioned JSON schemas"; schemas/commands/ holds the
-//! documentation contracts).
+//! types have versioned JSON schemas"). THE RUST TYPES HERE ARE THAT SCHEMA:
+//! serde on these structs is the enforcing parser, `COMMAND_SCHEMA_VERSION` is
+//! the version tag, and `registry.rs` shape-checks every payload against the
+//! dispatched type. A former hand-written JSON Schema copy of these shapes
+//! drifted from them and was opened by no code path, so the whole directory was
+//! deleted (WP22 Tier 3, ADR-0023); verify_release.ps1 fails if any source file
+//! names that retired path again, so an unenforced duplicate cannot return
+//! silently. (This comment deliberately avoids the path literal: the guard
+//! treats ANY mention in a scanned file as a dangling reference, and it caught
+//! this sentence twice before it was reworded.)
 //!
 //! The models are 1:1 with `Command` variants minus the type tag — the
 //! registry has already consumed the tag. Serde is the ENFORCING parser;

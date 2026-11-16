@@ -12,8 +12,10 @@ use anim_assets::ContentHash;
 use anim_core::{CommandId, ProjectId, Revision};
 use serde::{Deserialize, Serialize};
 
-/// Bumped by envelope/behavior changes; `schemas/commands/` holds the
-/// matching external JSON schema (documentation contract).
+/// Bumped by envelope/behavior changes. This constant IS the external contract
+/// version: `CommandEnvelope`'s serde shape is the schema and `registry.rs`
+/// validates incoming payloads against it. There is deliberately no parallel
+/// JSON Schema file - the previous one was never read and drifted (ADR-0023).
 pub const COMMAND_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

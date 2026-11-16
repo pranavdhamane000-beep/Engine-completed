@@ -7,10 +7,17 @@
 //   additive: One / One             (ALPHA_KIND_ADDITIVE; rgb carries coverage)
 // Kind values are the GENERATED ALPHA_KIND table, not literals here.
 
+// MIRROR PIN (WP22 Tier 3, ADR-0023): the GPU never consumes the hand-typed
+// blocks below — module creation substitutes the GENERATED layout text
+// (device::wgsl_source) over them. Layout truth lives in the Rust structs
+// (device::CameraBlock / instance::InstanceData); the frozen layout test
+// (tests/wgsl_layout.rs) still checks these mirrors against the Rust types.
 struct CameraBlockT {
     current: mat4x4<f32>,
 };
 
+// MIRROR PIN (ADR-0023): substituted with GENERATED text at module creation;
+// hand edits here cannot reach the GPU.
 struct InstanceT {
     current: mat4x4<f32>,
     previous: mat4x4<f32>,
@@ -22,6 +29,9 @@ struct InstanceT {
 @group(0) @binding(0) var<uniform> cam: CameraBlockT;
 @group(1) @binding(0) var<storage, read> instances: array<InstanceT>;
 
+// MIRROR PIN (ADR-0023): substituted with the GENERATED corner table
+// (instance::QUAD_VERTICES) at module creation; hand edits here cannot reach
+// the GPU.
 const CORNERS_T: array<vec4<f32>, 4> = array<vec4<f32>, 4>(
     vec4<f32>(-1.0, -1.0, 0.0, 1.0),
     vec4<f32>(1.0, -1.0, 0.0, 1.0),

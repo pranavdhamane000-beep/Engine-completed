@@ -20,6 +20,7 @@ pub(crate) mod secondary;
 pub(crate) mod stylized;
 pub(crate) mod transparent;
 
+use crate::device::wgsl_source::{composed_shader_source, MainShader};
 use crate::draw_list::DrawItem;
 use crate::error::{RenderError, RenderResult};
 use crate::graph::MainPass;
@@ -43,11 +44,10 @@ fn depth_test_state() -> wgpu::DepthStencilState {
     }
 }
 
-pub(crate) const SHADER_SCENE: &str = include_str!("../shaders/scene.wgsl");
-pub(crate) const SHADER_ORDERED_2D: &str = include_str!("../shaders/ordered_2d.wgsl");
-pub(crate) const SHADER_TRANSPARENT: &str = include_str!("../shaders/transparent.wgsl");
-pub(crate) const SHADER_POST: &str = include_str!("../shaders/post.wgsl");
-pub(crate) const SHADER_OUTPUT: &str = include_str!("../shaders/output.wgsl");
+// The five MAIN-pass shader sources are NOT raw file text anymore: they
+// are composed through `device::wgsl_source::composed_shader_source`
+// (generated layout blocks substituted over the files' mirrored copies,
+// plus the GENERATED ALPHA_KIND header where applicable — ADR-0023).
 
 // ---- bind group layouts ----
 
@@ -180,20 +180,10 @@ pub(crate) struct OutputPipeline {
     pub layout: wgpu::PipelineLayout,
 }
 
-fn module(
-    device: &wgpu::Device,
-    label: &'static str,
-    src: &'static str,
-) -> wgpu::ShaderModule {
-    device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some(label),
-        source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(src)),
-    })
-}
-
-/// Owned-source variant: the alpha-decoding shaders receive the
-/// GENERATED ALPHA_KIND table header prepended (single source of
-/// truth with instance.rs::alpha_kind, ADR-0022 item 20).
+/// Owned-source variant: every MAIN-pass shader now receives COMPOSED
+/// source — the generated layout blocks substituted over the files'
+/// mirrored copies (device::wgsl_source, ADR-0023), with the GENERATED
+/// ALPHA_KIND table header prepended for the alpha-decoding shaders.
 fn module_owned(
     device: &wgpu::Device,
     label: &'static str,
@@ -268,27 +258,37 @@ impl Pipelines {
             push_constant_ranges: &[],
         });
 
-        // scene shaders - the generated alpha-kind table header is
-        // prepended so the WGSL guards reference Rust's constants by
-        // NAME instead of restating them (item 20).
-        let alpha_header = crate::instance::alpha_kind::wgsl_consts();
+        // All five MAIN-pass shader modules receive COMPOSED source
+        // (device::wgsl_source::composed_shader_source): the generated
+        // layout blocks are substituted over the files' mirrored copies
+        // and the GENERATED ALPHA_KIND header is prepended for the three
+        // alpha-decoding shaders (ADR-0023). The hand-typed file text can
+        // never reach the GPU.
         let scene_mod = module_owned(
             device,
             "anim_render.shader.scene",
-            format!("{alpha_header}\n{SHADER_SCENE}"),
+            composed_shader_source(MainShader::Scene),
         );
         let ordered_mod = module_owned(
             device,
             "anim_render.shader.ordered_2d",
-            format!("{alpha_header}\n{SHADER_ORDERED_2D}"),
+            composed_shader_source(MainShader::Ordered2D),
         );
         let transparent_mod = module_owned(
             device,
             "anim_render.shader.transparent",
-            format!("{alpha_header}\n{SHADER_TRANSPARENT}"),
+            composed_shader_source(MainShader::Transparent),
         );
-        let post_mod = module(device, "anim_render.shader.post", SHADER_POST);
-        let output_mod = module(device, "anim_render.shader.output", SHADER_OUTPUT);
+        let post_mod = module_owned(
+            device,
+            "anim_render.shader.post",
+            composed_shader_source(MainShader::Post),
+        );
+        let output_mod = module_owned(
+            device,
+            "anim_render.shader.output",
+            composed_shader_source(MainShader::Output),
+        );
 
         let hdr = crate::targets::format::SCENE_HDR;
         let no_blend: Option<wgpu::BlendState> = None;

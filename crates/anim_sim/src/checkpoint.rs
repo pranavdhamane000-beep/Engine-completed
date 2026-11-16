@@ -26,9 +26,12 @@ pub struct Checkpoint {
     /// Absolute tick this checkpoint represents (the state AFTER step_once
     /// at this tick — i.e., state.tick points to the NEXT tick to execute).
     pub tick: SimTick,
-    /// SIM_ALGORITHM_VERSION at capture time.
+    /// SIM_ALGORITHM_VERSION at capture time. Compared against the current
+    /// value by [`restore_checkpoint`]; the hash cannot see it.
     pub algorithm_version: u32,
-    /// SIMULATION_INPUT_VERSION at capture time (for cross-version detection).
+    /// SIMULATION_INPUT_VERSION at capture time (for cross-version
+    /// detection). Compared against the current value by
+    /// [`restore_checkpoint`]; the hash cannot see it.
     pub input_version: u32,
     /// Exact solver iteration count used.
     pub solver_iterations: u16,
@@ -220,13 +223,42 @@ pub fn verify_checkpoint(chk: &Checkpoint) -> SimResult<()> {
     Ok(())
 }
 
-/// Restore state from a checkpoint (verifies hash first). The clock is
-/// supplied by the caller (the SimulationContext owns the canonical
-/// configuration; a checkpoint never carries it).
+/// The versions [`capture_checkpoint`] stamps, compared against the ones this
+/// build compiles.
+///
+/// The envelope is EXCLUDED from the checkpoint hash by design (the hash
+/// covers only the evolving state — see [`verify_checkpoint`]), so a stale
+/// capture verifies cleanly and NOTHING else detects it. Without this
+/// comparison the `SIMULATION_INPUT_VERSION` 1 → 2 bump in 85fea7b records a
+/// version no reader consults, which is the guarantee that bump claimed.
+fn check_checkpoint_versions(chk: &Checkpoint) -> SimResult<()> {
+    let axes = [
+        ("algorithm_version", chk.algorithm_version, SIM_ALGORITHM_VERSION),
+        ("input_version", chk.input_version, crate::events::SIMULATION_INPUT_VERSION),
+    ];
+    for (field, found, expected) in axes {
+        if found != expected {
+            return Err(SimError::CheckpointVersionMismatch {
+                tick: chk.tick.0,
+                field,
+                found,
+                expected,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Restore state from a checkpoint. The clock is supplied by the caller (the
+/// SimulationContext owns the canonical configuration; a checkpoint never
+/// carries it). A capture from a different simulation version is refused
+/// BEFORE its hash is trusted, so a stale checkpoint is reported as stale
+/// rather than silently replayed under new semantics.
 pub fn restore_checkpoint(
     chk: &Checkpoint,
     clock: crate::clock::SimulationClock,
 ) -> SimResult<SimState> {
+    check_checkpoint_versions(chk)?;
     verify_checkpoint(chk)?;
     Ok(SimState {
         tick: chk.tick,

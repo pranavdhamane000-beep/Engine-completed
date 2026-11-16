@@ -25,6 +25,11 @@ pub enum SimError {
     MalformedCheckpoint(String),
     #[error("checkpoint hash mismatch at tick {0}")]
     CheckpointHashMismatch(i64),
+    #[error(
+        "checkpoint at tick {tick} records {field}={found} but this engine is {expected}; \
+         refusing to replay state produced by a different simulation version"
+    )]
+    CheckpointVersionMismatch { tick: i64, field: &'static str, found: u32, expected: u32 },
     #[error("unsupported random algorithm version: {0}")]
     UnsupportedRandomAlgorithm(u32),
     #[error("invalid random lane {0} (must be 0..=3)")]

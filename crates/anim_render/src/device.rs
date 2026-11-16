@@ -28,38 +28,47 @@ use crate::targets::{self, RenderTargets};
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt as _;
 
-/// Camera uniform twin of the WGSL `CameraBlock` (128 bytes).
+/// Camera uniform: the 128-byte `{ current, previous }` block scene.wgsl
+/// declares. ordered_2d.wgsl (`CameraBlock2D`) and transparent.wgsl
+/// (`CameraBlockT`) declare the 64-byte single-matrix PREFIX of the same block
+/// and bind the same buffer, which is legal and reads `current` correctly.
+///
+/// These are `pub` so `tests/wgsl_layout.rs` can assert `size_of`/`offset_of`
+/// against the naga-parsed WGSL structs. Before that test, "128 bytes" was a
+/// comment and nothing verified it — and the comment in four other shaders was
+/// wrong (WP22 Tier 3, ADR-0023).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct CameraBlock {
-    current: [[f32; 4]; 4],
-    previous: [[f32; 4]; 4],
+pub struct CameraBlock {
+    pub current: [[f32; 4]; 4],
+    pub previous: [[f32; 4]; 4],
 }
 
 unsafe impl Pod for CameraBlock {}
 unsafe impl Zeroable for CameraBlock {}
 
-/// WGSL `PostParams` twin (16 bytes).
+/// WGSL `PostParams` twin: 16 bytes, four f32 at 0/4/8/12 (asserted against the
+/// parsed post.wgsl in `tests/wgsl_layout.rs`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct PostParamsBytes {
-    p0: f32,
-    p1: f32,
-    p2: f32,
-    p3: f32,
+pub struct PostParamsBytes {
+    pub p0: f32,
+    pub p1: f32,
+    pub p2: f32,
+    pub p3: f32,
 }
 
 unsafe impl Pod for PostParamsBytes {}
 unsafe impl Zeroable for PostParamsBytes {}
 
-/// WGSL `OutputParams` twin (16 bytes).
+/// WGSL `OutputParams` twin: 16 bytes (asserted as above).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct OutputParamsBytes {
-    transfer_manual: f32,
-    pad_y: f32,
-    pad_z: f32,
-    pad_w: f32,
+pub struct OutputParamsBytes {
+    pub transfer_manual: f32,
+    pub pad_y: f32,
+    pub pad_z: f32,
+    pub pad_w: f32,
 }
 
 unsafe impl Pod for OutputParamsBytes {}

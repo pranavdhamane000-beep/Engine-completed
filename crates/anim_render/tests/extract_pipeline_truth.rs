@@ -204,17 +204,246 @@ fn extracted_frames_leave_the_velocity_target_cleared_motion_blur_is_identity() 
     }
 }
 
-/// Fact 3, source-pinned coupling: post.wgsl gates motion blur on
-/// the validity channel this test proves is always zero, and the
-/// gate text is part of the contract (a silent rewrite of the guard
-/// must break here, not in production pixels).
+/// One `access(texel, N) <op> <f32 literal>` comparison, as found in a WGSL
+/// function's expression arena.
+#[derive(Debug, Clone, PartialEq)]
+struct ThresholdGate {
+    /// Component selected from the loaded texel (0=r, 1=g, 2=b, 3=a). For the
+    /// velocity attachment this is the VALIDITY channel.
+    component: u32,
+    /// Name of the texture binding the texel came from.
+    source_texture: String,
+    threshold: f32,
+}
+
+/// Walk `Load` indirections until reaching the `textureLoad` that produced the
+/// value; `None` if the expression is not derived from a texture load at all
+/// (a uniform field, a computed float, etc.), so unrelated comparisons are not
+/// collected as gates.
+fn texture_origin(
+    fun: &wgpu::naga::Function,
+    start: wgpu::naga::Handle<wgpu::naga::Expression>,
+) -> Option<wgpu::naga::Handle<wgpu::naga::Expression>> {
+    use wgpu::naga::Expression as E;
+    let mut cur = start;
+    loop {
+        match fun.expressions[cur] {
+            E::Load { pointer } => cur = pointer,
+            E::ImageLoad { image, .. } => return Some(image),
+            _ => return None,
+        }
+    }
+}
+
+/// Parse `src` with naga (CPU side, no device) and return every
+/// `something.z > 0.5`-shaped gate inside the function named `fn_name`.
+///
+/// This replaces the ADR-0022 text canary `src.contains("let valid = vd.z >
+/// 0.5;")`, which tested spelling rather than meaning: renaming one local,
+/// adding a type annotation, or parenthesizing the comparison made it fail on
+/// unchanged semantics, while a gate moved to `vd.x` (a DIFFERENT channel,
+/// changing what the blur actually does) kept it green. The structural form
+/// inverts both: it survives any reformat and is sensitive to the component
+/// index and the texture binding, which are the two things fact 2 above
+/// depends on.
+fn threshold_gates(src: &str, fn_name: &str) -> Vec<ThresholdGate> {
+    use wgpu::naga::{BinaryOperator as Op, Expression as E, Literal};
+    let module = wgsl_parse(src, fn_name);
+    let mut out = Vec::new();
+    // `fs_motion_blur` is a @fragment ENTRY POINT, and naga keeps entry points
+    // in `module.entry_points`, NOT in `module.functions`. Iterating only the
+    // latter yields zero functions to scan and therefore zero gates - which is
+    // exactly the vacuous-pass shape this file exists to refuse, so the caller
+    // asserts non-emptiness rather than trusting an empty result.
+    let helpers = module.functions.iter().map(|(_, fun)| fun);
+    let entries = module.entry_points.iter().map(|ep| &ep.function);
+    for fun in helpers.chain(entries) {
+        if fun.name.as_deref() != Some(fn_name) {
+            continue;
+        }
+        for (_h, expr) in fun.expressions.iter() {
+            // Only `X > LIT` / `X >= LIT` with the literal on the right. A
+            // rewrite to `0.5 < vd.z` yields ZERO gates here, and the caller
+            // asserts non-emptiness, so that change fails loudly instead of
+            // quietly dropping the contract.
+            let E::Binary { op, left, right } = expr else { continue };
+            if !matches!(op, Op::Greater | Op::GreaterEqual) {
+                continue;
+            }
+            let E::Literal(Literal::F32(threshold)) = fun.expressions[*right] else {
+                continue;
+            };
+            let E::AccessIndex { base, index } = fun.expressions[*left] else {
+                continue;
+            };
+            // Unwrap any Load chain, then require the origin to be a
+            // textureLoad of a named binding.
+            let Some(image) = texture_origin(fun, base) else {
+                continue;
+            };
+            let E::GlobalVariable(gh) = fun.expressions[image] else {
+                continue;
+            };
+            let Some(name) = module.global_variables[gh].name.clone() else {
+                continue;
+            };
+            out.push(ThresholdGate { component: index, source_texture: name, threshold });
+        }
+    }
+    out
+}
+
+/// naga parse with the failure naming the function under test, so a parse
+/// error cannot be mistaken for "no gates found".
+fn wgsl_parse(src: &str, fn_name: &str) -> wgpu::naga::Module {
+    wgpu::naga::front::wgsl::parse_str(src).unwrap_or_else(|e| {
+        panic!(
+            "{fn_name}: WGSL failed to parse, so no gate \
+                                     analysis was performed: {e}"
+        )
+    })
+}
+
+/// Fact 3, now STRUCTURAL: post.wgsl gates motion blur on the validity channel
+/// of the velocity texture - the very channel fact 2 measures as always zero -
+/// and this pins that coupling by meaning. Renaming, reformatting or
+/// re-wrapping the comparison keeps this green (it should: semantics did not
+/// change); moving the gate to another component, another texture, or dropping
+/// it breaks here rather than in production pixels.
 #[test]
-fn the_motion_gate_is_the_validity_channel_pinned_above() {
+fn the_motion_gate_is_the_velocity_textures_validity_channel() {
     let src = include_str!("../src/shaders/post.wgsl");
+    let gates = threshold_gates(src, "fs_motion_blur");
     assert!(
-        src.contains("let valid = vd.z > 0.5;"),
-        "post.wgsl's motion-blur gate moved; re-derive the item-18 truth \
-         (velocity validity channel is 0 for all production content) and \
-         update ADR-0022 deliberately"
+        !gates.is_empty(),
+        "no f32-threshold gate found in fs_motion_blur by the structural \
+         analyzer - either the blur is no longer gated at all (then motion \
+         blur's dead-for-production status must be re-derived and ADR-0022 \
+         item 18 updated) or the analyzer cannot see the guard, which would \
+         make this test vacuous"
+    );
+    for gate in &gates {
+        assert_eq!(
+            (gate.source_texture.as_str(), gate.component),
+            ("input_b", 2),
+            "fs_motion_blur gate {gate:?} is not the velocity texture's \
+             validity channel (input_b component 2); item 18's proof rests on \
+             the gate reading THAT channel, which extract_frame leaves cleared"
+        );
+        assert!(
+            gate.threshold > 0.0 && gate.threshold < 1.0,
+            "validity threshold {gate:?} is outside (0,1), so the flag is no \
+             longer a 0/1 validity bit and the 0-of-N-texels-set measurement \
+             in this file needs re-deriving"
+        );
+    }
+    assert_eq!(
+        gates.len(),
+        1,
+        "expected exactly one f32-threshold gate in fs_motion_blur, got {gates:?} \
+         - a second gate means the pass now has another unconditional path and \
+         the identity-copy claim needs re-measuring"
+    );
+}
+
+// ————————————————— control: the analyzer must be able to FAIL —————————————————
+
+/// Smallest shaders that declare the same binding shapes as post.wgsl, so the
+/// analyzer can be pointed at a WRONG channel and a WRONG texture. Without
+/// these, "the gate is input_b component 2" is an assertion nobody has seen
+/// fail.
+#[test]
+fn control_gate_analyzer_is_sensitive_to_channel_texture_and_spelling() {
+    let preamble = "@group(1) @binding(0) var input_a: texture_2d<f32>;\n\
+                    @group(2) @binding(0) var input_b: texture_2d<f32>;\n";
+
+    // Same semantics as production, different spelling: renamed local,
+    // parenthesized comparison, no `let` for the threshold.
+    let renamed = format!(
+        "{preamble}fn probe(px: vec2<i32>) -> f32 {{ let q = textureLoad(input_b, px, 0); \
+         if ((q.z > 0.5)) {{ return 1.0; }} return 0.0; }}"
+    );
+    let found = threshold_gates(&renamed, "probe");
+    assert_eq!(
+        found.len(),
+        1,
+        "a reformatted but semantically identical gate must still be found"
+    );
+    assert_eq!(
+        found[0],
+        ThresholdGate { component: 2, source_texture: "input_b".into(), threshold: 0.5 }
+    );
+
+    // WRONG CHANNEL: the alpha component instead of validity. Production text
+    // is unchanged in shape, so only a structural check can tell these apart.
+    let wrong_channel = format!(
+        "{preamble}fn probe(px: vec2<i32>) -> f32 {{ let vd = textureLoad(input_b, px, 0); \
+         if (vd.w > 0.5) {{ return 1.0; }} return 0.0; }}"
+    );
+    let gates = threshold_gates(&wrong_channel, "probe");
+    assert_eq!(gates.len(), 1, "the wrong-channel gate must still be found");
+    assert_eq!(gates[0].component, 3);
+    assert_ne!(
+        (gates[0].source_texture.as_str(), gates[0].component),
+        ("input_b", 2),
+        "the analyzer reported an input_b.2 gate for a shader gating on .w"
+    );
+
+    // WRONG TEXTURE: gating on the color input rather than velocity.
+    let wrong_texture = format!(
+        "{preamble}fn probe(px: vec2<i32>) -> f32 {{ let cd = textureLoad(input_a, px, 0); \
+         if (cd.z > 0.5) {{ return 1.0; }} return 0.0; }}"
+    );
+    let gates = threshold_gates(&wrong_texture, "probe");
+    assert_eq!(gates[0].source_texture, "input_a");
+    assert_ne!(gates[0].source_texture, "input_b");
+
+    // NO GATE AT ALL: the analyzer must find nothing rather than invent the
+    // shape it expects.
+    let ungated = format!(
+        "{preamble}fn probe(px: vec2<i32>) -> f32 {{ let vd = textureLoad(input_b, px, 0); \
+         return vd.z; }}"
+    );
+    assert!(
+        threshold_gates(&ungated, "probe").is_empty(),
+        "an ungated shader must yield zero gates - finding one here would mean \
+         the analyzer is pattern-matching expectation, not code"
+    );
+
+    // ENTRY-POINT SHAPE. Production's fs_motion_blur is a `@fragment` entry
+    // point, and naga keeps those OUTSIDE module.functions: a first version of
+    // this analyzer passed every plain-helper control above while finding zero
+    // gates in the real shader. The entry-point path is pinned here so that
+    // cannot regress into a silently-empty analysis.
+    let entry_point = concat!(
+        "@group(1) @binding(0) var input_a: texture_2d<f32>;\n",
+        "@group(2) @binding(0) var input_b: texture_2d<f32>;\n",
+        "struct FsIn { @builtin(position) pos: vec4<f32> }\n",
+        "@fragment\n",
+        "fn probe(in: FsIn) -> @location(0) vec4<f32> {\n",
+        "    let px = vec2<i32>(i32(in.pos.x), i32(in.pos.y));\n",
+        "    let vd = textureLoad(input_b, px, 0);\n",
+        "    if (vd.z > 0.5) { return vec4<f32>(1.0); }\n",
+        "    return vec4<f32>(0.0);\n",
+        "}\n",
+    );
+    let gates = threshold_gates(entry_point, "probe");
+    assert_eq!(
+        gates.len(),
+        1,
+        "an entry-point gate must be found; naga stores entry_points \
+         separately from functions"
+    );
+    assert_eq!(gates[0].component, 2);
+    assert_eq!(gates[0].source_texture, "input_b");
+
+    // INTEGER comparisons (steps > 1) are NOT validity gates and must not be
+    // collected: fs_motion_blur legitimately contains them.
+    let int_gate = format!(
+        "{preamble}fn probe(steps: i32) -> f32 {{ if (steps > 1) {{ return 1.0; }} return 0.0; }}"
+    );
+    assert!(
+        threshold_gates(&int_gate, "probe").is_empty(),
+        "an i32 step-count comparison must not be read as a validity gate"
     );
 }

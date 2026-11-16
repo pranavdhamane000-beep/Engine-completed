@@ -7,30 +7,9 @@
 
 use anim_render::{create_renderer, graph::MAIN_PASS_SEQUENCE};
 use glam::Mat4;
-use wgpu::Backends;
 
-fn gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-        backends: Backends::all(),
-        ..Default::default()
-    });
-    let adapter =
-        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: None,
-            force_fallback_adapter: false,
-        }))
-        .ok()?;
-    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("anim_render.smoke"),
-        required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::default(),
-        memory_hints: Default::default(),
-        trace: Default::default(),
-        experimental_features: wgpu::ExperimentalFeatures::disabled(),
-    }))
-    .ok()
-}
+#[path = "support/gpu_device.rs"]
+mod gpu_device;
 
 /// One straight-authored ordered-2D quad + one premultiplied transparent
 /// quad + one additive particle-band quad: covers all three blended
@@ -98,10 +77,7 @@ fn smoke_frame(aspect: f64) -> anim_render::RenderFrame {
 
 #[test]
 fn full_main_sequence_runs_on_real_gpu() {
-    let Some((device, queue)) = gpu() else {
-        eprintln!("no GPU adapter available; skipping smoke");
-        return;
-    };
+    let (device, queue) = gpu_device::require_gpu("smoke");
 
     let config = anim_render::RenderConfig {
         extent: wgpu::Extent3d { width: 64, height: 48, depth_or_array_layers: 1 },
@@ -174,10 +150,7 @@ fn full_main_sequence_runs_on_real_gpu() {
 
 #[test]
 fn device_reinit_preserves_nothing_but_revalidates_formats() {
-    let Some((device, queue)) = gpu() else {
-        eprintln!("no GPU adapter available; skipping reinit smoke");
-        return;
-    };
+    let (device, queue) = gpu_device::require_gpu("smoke.reinit");
     let config = anim_render::RenderConfig {
         extent: wgpu::Extent3d { width: 8, height: 8, depth_or_array_layers: 1 },
         quality: anim_render::RenderQuality::Export,

@@ -147,28 +147,8 @@ fn decode_f16_rgba(padded: &[u8]) -> Vec<[f32; 4]> {
         .collect()
 }
 
-fn gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::all(),
-        ..Default::default()
-    });
-    let adapter =
-        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: None,
-            force_fallback_adapter: false,
-        }))
-        .ok()?;
-    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("anim_render.extract_truth"),
-        required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::default(),
-        memory_hints: Default::default(),
-        trace: Default::default(),
-        experimental_features: wgpu::ExperimentalFeatures::disabled(),
-    }))
-    .ok()
-}
+#[path = "support/gpu_device.rs"]
+mod gpu_device;
 
 /// Fact 2, GPU side (the pipeline-driven golden the defect asked
 /// for): an extracted frame with a genuinely moving, CPU-flagged
@@ -179,10 +159,7 @@ fn gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
 /// test drives the REAL extract_frame.
 #[test]
 fn extracted_frames_leave_the_velocity_target_cleared_motion_blur_is_identity() {
-    let Some((device, queue)) = gpu() else {
-        eprintln!("no GPU adapter; skipping pipeline golden");
-        return;
-    };
+    let (device, queue) = gpu_device::require_gpu("extract_pipeline_truth");
     let config = anim_render::RenderConfig {
         extent: wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
         quality: RenderQuality::Preview,

@@ -23,7 +23,6 @@
 use anim_project::schema::vfx::{PostEffectId, PostEffectKind, PostEffectRequest};
 use anim_render::graph::PINNED_POST_PROFILE;
 use anim_render::{resolve_render_post_settings, RenderQuality};
-use wgpu::Backends;
 
 fn request(id: u64, order: u16, kind: PostEffectKind) -> PostEffectRequest {
     PostEffectRequest {
@@ -139,30 +138,10 @@ fn pinned_numeric_profile_is_the_documented_single_source() {
     assert_eq!(PINNED_POST_PROFILE.bloom_strength, 1.0);
 }
 
-// ---------- GPU-side proofs (skipped when no adapter) ----------
+// ---------- GPU-side proofs (hard-fail when no adapter) ----------
 
-fn gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-        backends: Backends::all(),
-        ..Default::default()
-    });
-    let adapter =
-        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: None,
-            force_fallback_adapter: false,
-        }))
-        .ok()?;
-    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("anim_render.post_wiring"),
-        required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::default(),
-        memory_hints: Default::default(),
-        trace: Default::default(),
-        experimental_features: wgpu::ExperimentalFeatures::disabled(),
-    }))
-    .ok()
-}
+#[path = "support/gpu_device.rs"]
+mod gpu_device;
 
 fn minimal_frame(quality: RenderQuality) -> anim_render::draw_list::RenderFrame {
     let camera = anim_render::CameraMatrices::eval2d(None, 64.0 / 48.0).expect("camera");
@@ -181,10 +160,7 @@ fn minimal_frame(quality: RenderQuality) -> anim_render::draw_list::RenderFrame 
 fn render_scene_refuses_a_malformed_chain_on_the_render_path() {
     // The item-19 headline: AT HEAD render_scene ignored the chain
     // entirely (compile-red here: set_post_requests did not exist).
-    let Some((device, queue)) = gpu() else {
-        eprintln!("no adapter; skipping GPU proof");
-        return;
-    };
+    let (device, queue) = gpu_device::require_gpu("post_wiring");
     let config = anim_render::RenderConfig {
         extent: wgpu::Extent3d { width: 64, height: 48, depth_or_array_layers: 1 },
         quality: RenderQuality::Preview,
@@ -213,10 +189,7 @@ fn render_scene_refuses_a_malformed_chain_on_the_render_path() {
 fn render_scene_empty_chain_still_succeeds_after_wiring() {
     // Regression control: the wired reader must not disturb the
     // no-request path the goldens run through.
-    let Some((device, queue)) = gpu() else {
-        eprintln!("no adapter; skipping GPU proof");
-        return;
-    };
+    let (device, queue) = gpu_device::require_gpu("post_wiring");
     let config = anim_render::RenderConfig {
         extent: wgpu::Extent3d { width: 64, height: 48, depth_or_array_layers: 1 },
         quality: RenderQuality::Preview,

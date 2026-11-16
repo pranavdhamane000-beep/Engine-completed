@@ -29,36 +29,15 @@ use anim_render::{
     create_renderer, CameraMatrices, InternalTarget, RenderConfig, RenderQuality,
 };
 use glam::Mat4;
-use wgpu::Backends;
+
+#[path = "support/gpu_device.rs"]
+mod gpu_device;
 
 const W: u32 = 64;
 const H: u32 = 48;
 const ASPECT: f32 = W as f32 / H as f32;
 /// eval2d default: half-height 5 world units → half-width 5*aspect.
 const HALF_WIDTH: f32 = 5.0 * ASPECT;
-
-fn gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-        backends: Backends::all(),
-        ..Default::default()
-    });
-    let adapter =
-        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: None,
-            force_fallback_adapter: false,
-        }))
-        .ok()?;
-    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("anim_render.motion_edge"),
-        required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::default(),
-        memory_hints: Default::default(),
-        trace: Default::default(),
-        experimental_features: wgpu::ExperimentalFeatures::disabled(),
-    }))
-    .ok()
-}
 
 fn decode_f16_rgba(padded: &[u8]) -> Vec<[f32; 4]> {
     let tight = anim_render::readback::unpad_rows(padded, 8, W, H).expect("unpad");
@@ -120,10 +99,7 @@ fn strip(entity: u128, x_lo: f32, x_hi: f32, tint: [f32; 4]) -> DrawItem {
 
 #[test]
 fn motion_blur_drops_out_of_frame_taps_and_renormalizes_weights() {
-    let Some((device, queue)) = gpu() else {
-        eprintln!("no GPU adapter; skipping edge renorm proof");
-        return;
-    };
+    let (device, queue) = gpu_device::require_gpu("motion_edge_renorm");
     let config = RenderConfig {
         extent: wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
         quality: RenderQuality::Preview,

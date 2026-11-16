@@ -27,32 +27,11 @@ use anim_render::{
     create_renderer, CameraMatrices, InternalTarget, RenderConfig, RenderQuality,
 };
 use glam::{Mat4, Vec3};
-use wgpu::Backends;
 
 // ---------- shared helpers ----------
 
-fn gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-        backends: Backends::all(),
-        ..Default::default()
-    });
-    let adapter =
-        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: None,
-            force_fallback_adapter: false,
-        }))
-        .ok()?;
-    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("anim_render.golden"),
-        required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::default(),
-        memory_hints: Default::default(),
-        trace: Default::default(),
-        experimental_features: wgpu::ExperimentalFeatures::disabled(),
-    }))
-    .ok()
-}
+#[path = "support/gpu_device.rs"]
+mod gpu_device;
 
 const W: u32 = 64;
 const H: u32 = 48;
@@ -196,10 +175,7 @@ fn assert_bytes(got: &[u8], want: [u8; 3], tol: i32, ctx: &str) {
 /// win over the ordered-2D background (order verification).
 #[test]
 fn pass_order_and_premul_over_matches_cpu_reference() {
-    let Some((device, queue)) = gpu() else {
-        eprintln!("no GPU adapter; skipping golden");
-        return;
-    };
+    let (device, queue) = gpu_device::require_gpu("golden");
     let mut renderer =
         create_renderer(&device, &queue, &config(wgpu::TextureFormat::Rgba8UnormSrgb))
             .expect("renderer creation");
@@ -270,10 +246,7 @@ fn pass_order_and_premul_over_matches_cpu_reference() {
 /// depth write) so the composition equals the sum of the two refs.
 #[test]
 fn additive_matches_cpu_and_equal_depth_ties_both_draw() {
-    let Some((device, queue)) = gpu() else {
-        eprintln!("no GPU adapter; skipping golden");
-        return;
-    };
+    let (device, queue) = gpu_device::require_gpu("golden");
     let mut renderer =
         create_renderer(&device, &queue, &config(wgpu::TextureFormat::Rgba8UnormSrgb))
             .expect("renderer creation");
@@ -325,10 +298,7 @@ fn additive_matches_cpu_and_equal_depth_ties_both_draw() {
 /// GOLDEN: alpha-test discard before any write; cutoff in (0, 1].
 #[test]
 fn alpha_test_discards_below_cutoff() {
-    let Some((device, queue)) = gpu() else {
-        eprintln!("no GPU adapter; skipping golden");
-        return;
-    };
+    let (device, queue) = gpu_device::require_gpu("golden");
     let mut renderer =
         create_renderer(&device, &queue, &config(wgpu::TextureFormat::Rgba8UnormSrgb))
             .expect("renderer creation");
@@ -401,10 +371,7 @@ fn alpha_test_discards_below_cutoff() {
 /// through the pinned chain (tone map + transfer).
 #[test]
 fn zero_alpha_straight_contributes_no_color() {
-    let Some((device, queue)) = gpu() else {
-        eprintln!("no GPU adapter; skipping golden");
-        return;
-    };
+    let (device, queue) = gpu_device::require_gpu("golden");
     let mut renderer =
         create_renderer(&device, &queue, &config(wgpu::TextureFormat::Rgba8UnormSrgb))
             .expect("renderer creation");
@@ -448,10 +415,7 @@ fn zero_alpha_straight_contributes_no_color() {
 /// sort order governs GPU composition.
 #[test]
 fn higher_layer_paints_over_lower_layer() {
-    let Some((device, queue)) = gpu() else {
-        eprintln!("no GPU adapter; skipping golden");
-        return;
-    };
+    let (device, queue) = gpu_device::require_gpu("golden");
     let mut renderer =
         create_renderer(&device, &queue, &config(wgpu::TextureFormat::Rgba8UnormSrgb))
             .expect("renderer creation");
@@ -503,10 +467,7 @@ fn higher_layer_paints_over_lower_layer() {
 /// because lum = 1.215 > threshold 1.0 for the uniform bright quad).
 #[test]
 fn hdr_survives_pre_tone_map_but_not_after() {
-    let Some((device, queue)) = gpu() else {
-        eprintln!("no GPU adapter; skipping golden");
-        return;
-    };
+    let (device, queue) = gpu_device::require_gpu("golden");
     let mut renderer =
         create_renderer(&device, &queue, &config(wgpu::TextureFormat::Rgba8UnormSrgb))
             .expect("renderer creation");
@@ -565,10 +526,7 @@ fn hdr_survives_pre_tone_map_but_not_after() {
 /// bytes. A double encode or a missing encode would break equality.
 #[test]
 fn output_transfer_runs_exactly_once_for_srgb_and_manual() {
-    let Some((device, queue)) = gpu() else {
-        eprintln!("no GPU adapter; skipping golden");
-        return;
-    };
+    let (device, queue) = gpu_device::require_gpu("golden");
     let linear_scene = || {
         vec![item(
             0,
@@ -619,10 +577,7 @@ fn output_transfer_runs_exactly_once_for_srgb_and_manual() {
 /// the serial once, the non-cut frame leaves it, resize invalidates.
 #[test]
 fn velocity_pairs_match_reference_and_bookkeeping_holds() {
-    let Some((device, queue)) = gpu() else {
-        eprintln!("no GPU adapter; skipping golden");
-        return;
-    };
+    let (device, queue) = gpu_device::require_gpu("golden");
     let mut renderer =
         create_renderer(&device, &queue, &config(wgpu::TextureFormat::Rgba8UnormSrgb))
             .expect("renderer creation");

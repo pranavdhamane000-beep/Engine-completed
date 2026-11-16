@@ -1,0 +1,24 @@
+# Non-default cargo features and the gate step that COMPILES AND TESTS each
+# (WP22 Tier 3, ADR-0023).
+#
+# Format: feature-name | command that covers it
+#
+# Rationale: `cargo test --workspace` builds default features only. Any cfg'd
+# code behind a non-default feature therefore ships entirely untested unless a
+# gate step names it. At the start of this tier that was true of both features
+# below — and crates/anim_export/tests/faults.rs is ENTIRELY
+# `#[cfg(feature = "test-faults")]`, so the fault-injection suite the header
+# advertises ran ZERO tests in every gate while the file still appeared in the
+# "test suites" listing.
+#
+# The gate fails on any declared non-default feature missing from this file,
+# so a new feature cannot arrive without a coverage decision.
+
+# Fault injection. Test-only: it must NEVER enter a release build, which
+# Test-TestFaultsReleaseSafe enforces separately by rejecting it in any
+# member's `default` list. Enabling it here is a TEST profile invocation.
+test-faults | cargo test -p anim_export --features test-faults
+
+# cpal/ringbuf-backed live preview transport in anim_audio
+# (src/output.rs, src/lib.rs cfg sites). Never compiled by any prior gate.
+preview-audio | cargo test -p anim_audio --features preview-audio

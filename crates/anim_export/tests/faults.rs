@@ -7,7 +7,32 @@
 //! its specified SAFE behavior without corrupting state or leaking
 //! resources.
 
+//! Imports note (WP22 Tier 3): this file's fault-injection modules are cfg'd on
+//! `test-faults` and NO gate ever enabled that feature, so the file had never
+//! been compiled and its import list was incomplete — `inject`/`take` exist in
+//! anim_test_support::faults but were not imported, same for ExportSettings,
+//! FrameRate, PathBuf and ProjectDocument: 37 errors. verify_release.ps1 now
+//! builds this suite on every release gate, which is what surfaced it. The
+//! import list below is split by configuration because the always-compiled
+//! `test_faults_disabled` module and the feature-gated modules need different
+//! names, and over-importing in a default build trips the gate's warning
+//! ratchet.
+
+// Needed by BOTH configurations: `mod test_faults_disabled` at the bottom of
+// this file is `#[cfg(not(feature = "test-faults"))]`, so a default build
+// compiles it and it references Failure/FaultPoint through `use super::*`.
 use anim_test_support::faults::{Failure, FaultPoint};
+
+// Needed only when the feature is on. Left un-gated these are five unused
+// imports in a default build, which trips the release gate's warning ratchet.
+#[cfg(feature = "test-faults")]
+use {
+    anim_core::FrameRate,
+    anim_export::ExportSettings,
+    anim_project::ProjectDocument,
+    anim_test_support::faults::{inject, take},
+    std::path::PathBuf,
+};
 
 #[cfg(feature = "test-faults")]
 mod faults_enabled {

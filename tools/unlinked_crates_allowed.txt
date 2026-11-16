@@ -1,0 +1,29 @@
+# Library crates with NO workspace dependent (WP22 Tier 3, ADR-0023).
+#
+# Format: crate-name | reason | revisit condition
+#
+# A lib member that nothing depends on is compiled, clippy-checked and tested
+# by `cargo test --workspace`, so it looks healthy in every number the project
+# reports — while no product path can ever reach its code. This is the
+# crates/anim_anim_core defect (ADR-0022 item 25) one level up: there the
+# directory was outside the workspace entirely; here it is inside the workspace
+# and outside the PRODUCT.
+#
+# The gate fails on any lib member with zero dependents that is not listed
+# here, and also fails on any entry below that HAS gained a dependent (the
+# exception must be removed deliberately).
+#
+# Deliberately NOT deleted and NOT wired in Tier 3: user decision for this pass
+# was verification-only, so the gap is made visible rather than closed. Wiring
+# either crate into the product is a feature-integration change with its own
+# pixel/timeline consequences and belongs above a repair tier.
+
+# Camera choreography: ARC_PAN / CRANE / WHIP_PAN / RACK_FOCUS / HANDHELD /
+# ADAPTIVE_FRAMING layer resolution + the typed Unsupported refusals added by
+# T2.d. Tested (camera_truth.rs, choreography.rs) and referenced by NO member.
+anim_camera | choreography library not yet consumed by anim_app/anim_render | anim_app's camera panel or anim_render's cinematic pass calls into it
+
+# Weapon/combat mechanics: swing arc, contact window, trail emission + the
+# typed refusals from T2.b/T2.f. Tested (combat_truth.rs) and referenced by NO
+# member; anim_actions carries its own combat event path.
+anim_combat | mechanics library not yet consumed by anim_actions/anim_app | anim_actions' bake pipeline or anim_app's overlay consumes it

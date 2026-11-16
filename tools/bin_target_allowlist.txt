@@ -1,0 +1,37 @@
+# Bin targets the release gate BUILDS but does not RUN (WP22 Tier 3, ADR-0023).
+#
+# Format: target-name | reason
+#
+# Every bin in `cargo metadata` must be either invoked by a gate step or listed
+# here. Before this file existed the gate claimed "benchmark records" and
+# "reproducible packaging" while seven of eleven buildable binaries were never
+# executed by anything automated — a target compiling is not a target working.
+#
+# This is a GUARD, not coverage: each reason below names work still owed. The
+# gate fails if an entry gains/loses existence without the list being updated.
+
+# Editor application. Requires a windowed session and a pen digitizer to
+# exercise (this machine has neither — D-10 pen probe deferred since Phase 0,
+# no touch/pen digitizer present). Built by `cargo build --workspace --release`
+# on every gate run; not drivable headlessly yet.
+anim_app | compiled by the release build; no headless driver exists, and D-10 blocks any "editor verified" claim
+
+# Live DXGI budget/pressure report (WP07 G6 anchor). Samples on a wall-clock
+# Duration loop, so a gate step needs a bounded timeout + reap before it can
+# run unattended. Currently invoked manually per ADR-0011.
+budget_report | needs a bounded-timeout driver; run manually today (WP07 chunk 2)
+
+# Second clap entry point over the SAME cli::Cli as anim_headless
+# (crates/anim_headless/src/export.rs is `mod cli;` + main). Exercised only in
+# its anim_headless naming. Candidate for deletion — charged to ADR-0023's
+# orphan-surface item rather than deleted inside a verification tier.
+export | duplicate entry point over cli::Cli; anim_headless is the covered name
+
+# Phase-0 environment probes (ADR-0002/0003/0004). Zero-arg, run manually to
+# produce artifacts/probe/wp00_*_report.json. Two owed follow-ups, both named
+# in ADR-0023: nothing reads those reports except wp00_gpu's, and none of them
+# is asserted by an automated gate.
+wp00_adapter | Phase-0 adapter/LUID probe, manual per ADR-0003; report written but unread
+wp00_media | Phase-0 FFmpeg/symphonia probe, manual per ADR-0004; needs assets present
+wp00_export | Phase-0 export probe, manual per ADR-0004
+wp00_replace | Phase-0 asset-replace probe, manual per ADR-0004

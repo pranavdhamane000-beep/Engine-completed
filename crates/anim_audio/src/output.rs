@@ -5,28 +5,30 @@
 
 #[cfg(feature = "preview-audio")]
 use {
+    crate::error::{PreviewError, PreviewResult},
     crate::mix::MemoryAssetSource,
     crate::plan::MixPlan,
-    crate::preview::{
-        PreviewClockSnapshot, PreviewError, PreviewResult, PreviewTransport, TransportState,
-    },
+    crate::preview::{PreviewClockSnapshot, PreviewTransport},
     cpal::traits::{DeviceTrait, HostTrait, StreamTrait},
-    cpal::{SampleFormat, SampleRate, StreamConfig, SupportedStreamConfig},
-    ringbuf::{Consumer, HeapRb, Producer},
+    cpal::{SampleFormat, StreamConfig},
+    ringbuf::{
+        traits::{Consumer as _, Producer as _, Split},
+        HeapCons, HeapProd, HeapRb,
+    },
     std::sync::{Arc, Mutex},
 };
 
 /// Lock-free ring buffer for audio output (spec Section17.9: preallocated lock-free ring).
 #[cfg(feature = "preview-audio")]
-type AudioRing = ringbuf::HeapRb<i16>;
+type AudioRing = HeapRb<i16>;
 
 /// Preview audio output manager (only available with `preview-audio` feature).
 #[cfg(feature = "preview-audio")]
 pub struct PreviewOutput {
     transport: Arc<PreviewTransport>,
     stream: Option<cpal::Stream>,
-    ring_producer: Arc<Mutex<Producer<i16>>>,
-    ring_consumer: Arc<Mutex<Consumer<i16>>>,
+    ring_producer: Arc<Mutex<HeapProd<i16>>>,
+    ring_consumer: Arc<Mutex<HeapCons<i16>>>,
     device_name: String,
 }
 
@@ -43,7 +45,7 @@ impl PreviewOutput {
 
         // Create ring buffer (preallocated, lock-free).
         let ring_size = (chunk_samples as usize * 2 * 4).next_power_of_two(); // 4 chunks of stereo
-        let ring = AudioRing::new(ring_size);
+        let ring = Arc::new(AudioRing::new(ring_size));
         let (producer, consumer) = ring.split();
         let ring_producer = Arc::new(Mutex::new(producer));
         let ring_consumer = Arc::new(Mutex::new(consumer));
@@ -89,54 +91,62 @@ impl PreviewOutput {
 
         let transport = Arc::clone(&self.transport);
         let ring_producer = Arc::clone(&self.ring_producer);
+        let ring_consumer = Arc::clone(&self.ring_consumer);
 
         // Build the stream with our callback.
         let stream = match sample_format {
-            SampleFormat::I16 => device.build_output_stream(
-                &config,
-                move |data: &mut [i16], _: &cpal::OutputCallbackInfo| {
-                    let mut producer = ring_producer.lock().unwrap();
-                    let transport = Arc::clone(&transport);
+            SampleFormat::I16 => device
+                .build_output_stream(
+                    &config,
+                    move |data: &mut [i16], _: &cpal::OutputCallbackInfo| {
+                        // The callback CONSUMES and the feeder PRODUCES. The
+                        // original code popped from `ring_producer`, which is not a
+                        // consumer operation — one more symptom of a feature no
+                        // gate ever compiled (ADR-0023).
+                        let mut producer = ring_producer.lock().unwrap();
+                        let mut consumer = ring_consumer.lock().unwrap();
+                        let transport = Arc::clone(&transport);
 
-                    // Fill from ring buffer first
-                    let mut written = 0;
-                    while written < data.len() {
-                        if let Some(sample) = producer.pop() {
-                            data[written] = sample;
-                            written += 1;
-                        } else {
-                            break;
-                        }
-                    }
-
-                    // If ring buffer underrun, call transport callback for fresh mix
-                    if written < data.len() {
-                        let mut mix_buffer = vec![0i16; data.len() - written];
-                        if transport.callback(&mut mix_buffer).is_ok() {
-                            // Push fresh mix to ring buffer
-                            for &sample in &mix_buffer {
-                                let _ = producer.push(sample);
+                        // Fill from ring buffer first
+                        let mut written = 0;
+                        while written < data.len() {
+                            if let Some(sample) = consumer.try_pop() {
+                                data[written] = sample;
+                                written += 1;
+                            } else {
+                                break;
                             }
-                            // Fill remaining from ring
-                            while written < data.len() {
-                                if let Some(sample) = producer.pop() {
-                                    data[written] = sample;
-                                    written += 1;
-                                } else {
-                                    break;
+                        }
+
+                        // If ring buffer underrun, call transport callback for fresh mix
+                        if written < data.len() {
+                            let mut mix_buffer = vec![0i16; data.len() - written];
+                            if transport.callback(&mut mix_buffer).is_ok() {
+                                // Push fresh mix to ring buffer
+                                for &sample in &mix_buffer {
+                                    let _ = producer.try_push(sample);
+                                }
+                                // Fill remaining from ring
+                                while written < data.len() {
+                                    if let Some(sample) = consumer.try_pop() {
+                                        data[written] = sample;
+                                        written += 1;
+                                    } else {
+                                        break;
+                                    }
                                 }
                             }
-                        }
 
-                        // Fill any remaining with silence
-                        for sample in &mut data[written..] {
-                            *sample = 0;
+                            // Fill any remaining with silence
+                            for sample in &mut data[written..] {
+                                *sample = 0;
+                            }
                         }
-                    }
-                },
-                |err| eprintln!("Audio stream error: {}", err),
-                None,
-            )?,
+                    },
+                    |err| eprintln!("Audio stream error: {}", err),
+                    None,
+                )
+                .map_err(|e| PreviewError::StreamError(e.to_string()))?,
             SampleFormat::F32 => {
                 return Err(PreviewError::FormatNotSupported("F32 not supported".into()))
             }

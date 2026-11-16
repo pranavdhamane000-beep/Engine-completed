@@ -31,8 +31,13 @@ pub use resample::{
 pub use time::{OfflineAudioSpec, PlannedClip, SampleOffset, SampleRange};
 pub use wav::{write_wav, write_wav_streaming};
 
+// `PreviewClockSnapshot` already ships from `preview` above. The previous line
+// here asked `output` to re-export an item it only imports privately, so
+// anim_audio did not build with `--features preview-audio` at all — the state
+// this project shipped in, because no gate ever compiled that feature
+// (ADR-0023).
 #[cfg(feature = "preview-audio")]
-pub use output::{PreviewClockSnapshot as OutputPreviewClockSnapshot, PreviewOutput};
+pub use output::PreviewOutput;
 
 #[cfg(test)]
 mod tests {

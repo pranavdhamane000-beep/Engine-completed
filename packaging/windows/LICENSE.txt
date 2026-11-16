@@ -1,0 +1,24 @@
+UNLICENSED — ALL RIGHTS RESERVED
+
+The alpha animation engine and this packaged build are proprietary and
+confidential. No license is granted to use, copy, modify, redistribute, or
+sublicense this software, in source or binary form, without prior written
+permission from the copyright holder.
+
+This matches the crate metadata: the workspace declares
+`license = "UNLICENSED"` and `publish = false`, and the crates are not
+intended for publication to a registry.
+
+THIRD-PARTY COMPONENTS
+----------------------
+Bundled third-party binaries included in a staged package (ffmpeg.exe,
+ffprobe.exe) remain subject to their own licenses, which must accompany them
+in the distributed archive. Rust crate dependencies and their licenses are
+listed in the committed Cargo.lock; the corresponding license texts are not
+reproduced here.
+
+NO WARRANTY
+-----------
+The software is provided "as is", without warranty of any kind, express or
+implied, including but not limited to the warranties of merchantability,
+fitness for a particular purpose and noninfringement.

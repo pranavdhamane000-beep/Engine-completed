@@ -65,6 +65,36 @@ $RepoRoot = Split-Path $PSScriptRoot -Parent
 $script:Skipped = @()
 $script:Failures = 0
 
+function Invoke-Logged {
+    <#
+        Runs a native command, capturing merged stdout+stderr to $LogPath, and
+        returns @{ Exit; Lines }.
+
+        WHY THIS EXISTS: $ErrorActionPreference = "Stop" (set at the top of this
+        script, correctly, for cmdlet errors) also promotes a NATIVE command's
+        stderr into a terminating ErrorRecord. cargo writes warnings to stderr
+        ON PURPOSE, so the first end-to-end run of this rewritten gate died at
+        the clippy step with NativeCommandError instead of measuring the warning
+        count. Native steps must run under Continue and be judged by
+        $LASTEXITCODE, which is what this wrapper enforces in one place.
+    #>
+    param(
+        [string]$FilePath,
+        [string[]]$Arguments = @(),
+        [string]$LogPath = $null
+    )
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $lines = @(& $FilePath @Arguments 2>&1 | ForEach-Object { $_.ToString() })
+        $code = if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 0 }
+        if ($LogPath) { $lines | Set-Content -Path $LogPath }
+        return @{ Exit = $code; Lines = $lines }
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+}
+
 function Write-Status { param([string]$msg) Write-Host "[$(Get-Date -Format 'HH:mm:ss')] $msg" -ForegroundColor Cyan }
 function Write-Pass   { param([string]$msg) Write-Host "  + $msg" -ForegroundColor Green }
 function Write-Warn   { param([string]$msg) Write-Host "  ! $msg" -ForegroundColor Yellow }
@@ -83,8 +113,8 @@ function Test-Format {
     param([string]$Root = $RepoRoot)
     Push-Location $Root
     try {
-        & cargo fmt --all -- --check
-        return ($LASTEXITCODE -eq 0)
+        $result = Invoke-Logged -FilePath "cargo" -Arguments @("fmt", "--all", "--", "--check")
+        return ($result.Exit -eq 0)
     } finally { Pop-Location }
 }
 
@@ -322,6 +352,23 @@ function Test-ClippyCeiling {
     return $true
 }
 
+function Get-BinTargetsFromMetadata {
+    <#
+        `cargo metadata --no-deps` has NO top-level `targets` key: the arrays
+        live on each entry of `packages[]`. Reading `.targets` returns nothing,
+        which made Test-BinTargetCoverage believe every allowlisted target had
+        been deleted - and the -SelfTest control missed it because the control
+        supplied the list BY HAND, exercising the checker's logic but not the
+        plumbing that feeds it. Hence the vacuity guard in the caller.
+    #>
+    param([string]$MetadataJson)
+    $parsed = $MetadataJson | ConvertFrom-Json
+    if ($null -eq $parsed) { return @() }
+    return @($parsed.packages | ForEach-Object { $_.targets } |
+        Where-Object { $null -ne $_ -and ($_.kind -contains 'bin') } |
+        ForEach-Object { $_.name } | Sort-Object -Unique)
+}
+
 function Test-BinTargetCoverage {
     param(
         [string[]]$BinTargets,
@@ -415,8 +462,8 @@ function Invoke-AdapterPreGate {
     # evidence ("G5 goldens 8/8 live").
     Push-Location $Root
     try {
-        & cargo run --bin wp00_gpu 2>&1 | Out-Null
-        if ($LASTEXITCODE -ne 0) { return , @($false, "wp00_gpu exited $LASTEXITCODE") }
+        $probe = Invoke-Logged -FilePath "cargo" -Arguments @("run", "--bin", "wp00_gpu")
+        if ($probe.Exit -ne 0) { return , @($false, "wp00_gpu exited $($probe.Exit)") }
         $reportPath = Join-Path $Root "artifacts\probe\wp00_gpu_report.json"
         if (-not (Test-Path $reportPath)) { return , @($false, "wp00_gpu report not written: $reportPath") }
         $report = Get-Content $reportPath -Raw | ConvertFrom-Json
@@ -458,9 +505,10 @@ function Invoke-TestSuite {
         [string]$LogPath
     )
     Write-Status "  $Label ..."
-    & cargo @CargoArgs 2>&1 | Tee-Object -FilePath $LogPath | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        & cargo @CargoArgs 2>&1 | Select-String -Pattern "test result: FAILED|^failures:|panicked" | Select-Object -First 20 | ForEach-Object { Write-Host "    $_" -ForegroundColor Red }
+    $run = Invoke-Logged -FilePath "cargo" -Arguments $CargoArgs -LogPath $LogPath
+    if ($run.Exit -ne 0) {
+        @($run.Lines | Where-Object { $_ -match "test result: FAILED|^failures:|panicked" } |
+            Select-Object -First 20) | ForEach-Object { Write-Host "    $_" -ForegroundColor Red }
         return Write-Fail "$Label failed (log: $LogPath)"
     }
     $total = 0
@@ -636,6 +684,21 @@ function Invoke-SelfTest {
     if ($script:Failures -ne 0) { $missed += "a covered feature was still reported uncovered" }
     Remove-Item -Recurse -Force $t
 
+    # 7d. the metadata PARSE, not just the coverage logic. The first
+    #     end-to-end run of this gate failed here: the code read a top-level
+    #     `.targets` key that `cargo metadata` does not produce (targets live
+    #     under packages[]), so the bin list came back EMPTY and
+    #     Test-BinTargetCoverage reported all seven allowlisted targets as
+    #     deleted. The hand-fed control in 7 could not see that, because it
+    #     supplied the list itself - a checker can be correctly implemented and
+    #     still be fed nothing.
+    $synthetic = '{"packages":[{"targets":[{"name":"g3_probe","kind":["bin"]},' +
+        '{"name":"anim_render","kind":["lib"]}]},{"targets":[{"name":"wp00_gpu","kind":["bin"]}]}]}'
+    $parsedBins = Get-BinTargetsFromMetadata -MetadataJson $synthetic
+    if ($parsedBins.Count -ne 2 -or $parsedBins -notcontains "g3_probe" -or $parsedBins -notcontains "wp00_gpu") {
+        $missed += "metadata bin parse returned '$($parsedBins -join ',')' instead of the two bins a real cargo-metadata document carries"
+    }
+
     # 8. the checks must PASS on the real tree, or the self-test is a lie too
     $script:Failures = 0
     $null = Test-SceneManifests -Root $RepoRoot
@@ -681,8 +744,7 @@ try {
     $null = Test-CargoLock
     Write-Status "toolchain: $(rustc --version) / $(cargo --version)"
 
-    $null = Test-Format
-    if ($LASTEXITCODE -ne 0) { $null = Write-Fail "cargo fmt --check failed" }
+    if (-not (Test-Format)) { $null = Write-Fail "cargo fmt --check failed" }
 
     $null = Test-NoFatalMacros -Root $RepoRoot
     $null = Test-WorkspaceMembership -Root $RepoRoot
@@ -694,9 +756,9 @@ try {
     # the ceiling is how a tree with legacy warnings honors it honestly.
     Write-Status "clippy --workspace --all-targets (warning count for the ratchet)..."
     $clippyLog = Join-Path $TargetDir "verify_clippy.log"
-    & cargo clippy --workspace --all-targets --message-format=short 2>&1 | Tee-Object -FilePath $clippyLog | Out-Null
-    if ($LASTEXITCODE -ne 0) { $null = Write-Fail "clippy reported ERRORS (see $clippyLog)" }
-    $warnCount = @(Get-Content $clippyLog | Where-Object { $_ -match '\.rs:\d+:\d+: warning:' }).Count
+    $clippy = Invoke-Logged -FilePath "cargo" -Arguments @("clippy", "--workspace", "--all-targets", "--message-format=short") -LogPath $clippyLog
+    if ($clippy.Exit -ne 0) { $null = Write-Fail "clippy reported ERRORS (see $clippyLog)" }
+    $warnCount = @($clippy.Lines | Where-Object { $_ -match '\.rs:\d+:\d+: warning:' }).Count
     $null = Test-ClippyCeiling -Measured $warnCount
 
     $adapter = Invoke-AdapterPreGate -Root $RepoRoot
@@ -712,8 +774,8 @@ try {
     $null = Invoke-TestSuite -Label "anim_audio (preview-audio)" -CargoArgs @("test", "-p", "anim_audio", "--features", "preview-audio") -LogPath (Join-Path $TargetDir "verify_audio_preview.log")
 
     Write-Status "release build..."
-    & cargo build --workspace --locked --release
-    if ($LASTEXITCODE -ne 0) { $null = Write-Fail "release build failed" } else { Write-Pass "release build successful" }
+    $releaseBuild = Invoke-Logged -FilePath "cargo" -Arguments @("build", "--workspace", "--locked", "--release") -LogPath (Join-Path $TargetDir "verify_release_build.log")
+    if ($releaseBuild.Exit -ne 0) { $null = Write-Fail "release build failed (see $(Join-Path $TargetDir 'verify_release_build.log'))" } else { Write-Pass "release build successful" }
 
     $null = Invoke-TestSuite -Label "test suite (release)" -CargoArgs @("test", "--workspace", "--locked", "--release", "--no-fail-fast") -LogPath (Join-Path $TargetDir "verify_tests_release.log")
 
@@ -725,18 +787,34 @@ try {
             $sceneA = Join-Path $RepoRoot "benchmarks\scenes\test_a\scene.frozen"
             $out1 = Join-Path ([IO.Path]::GetTempPath()) "det_10k_run1"
             $out2 = Join-Path ([IO.Path]::GetTempPath()) "det_10k_run2"
+            $detArgs = @("determinism", "--scene", $sceneA, "--frames", "10000", "--cadence",
+                "120", "--audio-chunk", "1024", "--readback-slots", "4", "--out")
+            $ranBoth = $true
             foreach ($o in @($out1, $out2)) {
-                & $runner determinism --scene $sceneA --frames 10000 --cadence 120 --audio-chunk 1024 --readback-slots 4 --out $o
-                if ($LASTEXITCODE -ne 0) { $null = Write-Fail "determinism run failed for $o" }
+                $det = Invoke-Logged -FilePath $runner -Arguments ($detArgs + @($o))
+                if ($det.Exit -ne 0) {
+                    $null = Write-Fail "determinism run failed for $o (exit $($det.Exit))"
+                    $ranBoth = $false
+                }
             }
-            $r1 = Get-Content (Join-Path $out1 "report.json") -Raw | ConvertFrom-Json
-            $r2 = Get-Content (Join-Path $out2 "report.json") -Raw | ConvertFrom-Json
-            foreach ($f in @("frame_input_hash", "pcm_hash", "simulation_hash", "event_hash", "frames")) {
-                if (-not (Test-FieldPresent -Object $r1 -Name $f)) { $null = Write-Fail "report 1 missing field $f"; continue }
-                if (-not (Test-FieldPresent -Object $r2 -Name $f)) { $null = Write-Fail "report 2 missing field $f"; continue }
-                if ($r1.$f -ne $r2.$f) { $null = Write-Fail "determinism mismatch in ${f}: $($r1.$f) vs $($r2.$f)" }
+            if ($ranBoth) {
+                foreach ($p in @($out1, $out2)) {
+                    if (-not (Test-Path (Join-Path $p "report.json"))) {
+                        $null = Write-Fail "determinism exited 0 but wrote no report.json in $p"
+                        $ranBoth = $false
+                    }
+                }
             }
-            Write-Pass "10,000-frame determinism: both runs identical"
+            if ($ranBoth) {
+                $r1 = Get-Content (Join-Path $out1 "report.json") -Raw | ConvertFrom-Json
+                $r2 = Get-Content (Join-Path $out2 "report.json") -Raw | ConvertFrom-Json
+                foreach ($f in @("frame_input_hash", "pcm_hash", "simulation_hash", "event_hash", "frames")) {
+                    if (-not (Test-FieldPresent -Object $r1 -Name $f)) { $null = Write-Fail "report 1 missing field $f"; continue }
+                    if (-not (Test-FieldPresent -Object $r2 -Name $f)) { $null = Write-Fail "report 2 missing field $f"; continue }
+                    if ($r1.$f -ne $r2.$f) { $null = Write-Fail "determinism mismatch in ${f}: $($r1.$f) vs $($r2.$f)" }
+                }
+                Write-Pass "10,000-frame determinism: both runs identical"
+            }
         }
     } else {
         Write-Warn "10,000-frame determinism SKIPPED by -SkipDeterminism10k"
@@ -762,8 +840,13 @@ try {
         } elseif (-not (Test-Path $project)) {
             $null = Write-Fail "no long-export project fixture at $project - add one or pass -SkipLongExport (which records the omission rather than hiding it)"
         } else {
-            & $runner export --project $project --output $outFile --frames "0..600" --overwrite
-            if ($LASTEXITCODE -ne 0) { $null = Write-Fail "long export failed (exit $LASTEXITCODE)" }
+            # FFmpeg progress goes to stderr by design, so this must not run
+            # under $ErrorActionPreference = "Stop" (see Invoke-Logged).
+            $exp = Invoke-Logged -FilePath $runner -Arguments @(
+                "export", "--project", $project, "--output", $outFile,
+                "--frames", "0..600", "--overwrite"
+            )
+            if ($exp.Exit -ne 0) { $null = Write-Fail "long export failed (exit $($exp.Exit))" }
             elseif (-not (Test-Path $outFile)) { $null = Write-Fail "long export exited 0 but produced no output file" }
             else {
                 $size = (Get-Item $outFile).Length
@@ -779,18 +862,27 @@ try {
 
     # bin target coverage from cargo metadata (the authoritative list)
     Push-Location $RepoRoot
-    $meta = & cargo metadata --no-deps --format-version 1 2>$null | Out-String
+    $metaRun = Invoke-Logged -FilePath "cargo" -Arguments @("metadata", "--no-deps", "--format-version", "1")
     Pop-Location
-    if (-not $meta) { $null = Write-Fail "cargo metadata produced nothing" }
-    else {
-        $bins = @((($meta | ConvertFrom-Json).targets | Where-Object { $_.kind -contains "bin" } | ForEach-Object { $_.name }) | Sort-Object -Unique)
-        $null = Test-BinTargetCoverage -BinTargets $bins
+    $metaJson = @($metaRun.Lines | Where-Object { $_.StartsWith("{") } | Select-Object -First 1)
+    if ($metaRun.Exit -ne 0 -or $metaJson.Count -eq 0) {
+        $null = Write-Fail "cargo metadata failed (exit $($metaRun.Exit)) - bin target coverage is unverifiable"
+    } else {
+        $bins = Get-BinTargetsFromMetadata -MetadataJson $metaJson[0]
+        # Vacuity guard: an empty list makes the coverage check pass by
+        # construction while certifying nothing (exactly what happened on the
+        # first end-to-end run of this rewritten gate).
+        if ($bins.Count -lt 5) {
+            $null = Write-Fail "cargo metadata parse yielded $($bins.Count) bin target(s); this workspace builds 11 - the parse is broken, not the coverage"
+        } else {
+            $null = Test-BinTargetCoverage -BinTargets $bins
+        }
     }
 
     Write-Host ""
     if ($script:Failures -gt 0) {
         Write-Host "=== GATE FAILED: $($script:Failures) check(s) failed ===" -ForegroundColor Red
-        if ($script:Skipped.Count -gt 0) { Write-Host "    and these were NOT run: $($script:Skipped -join '; ')" -ForegroundColor Yellow }
+        if ($script:Skipped.Count -gt 0) { Write-Host "    checks waived or not run: $($script:Skipped -join '; ')" -ForegroundColor Yellow }
         exit 1
     }
     if ($script:Skipped.Count -gt 0) {

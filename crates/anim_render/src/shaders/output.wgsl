@@ -18,6 +18,11 @@
 // codec requires it (anim_export, WP09) — this pass never silently
 // converts. Zero-alpha RGB is explicitly defined as [0, 0, 0].
 
+// MIRROR PIN (WP22 Tier 3, ADR-0023): the GPU never consumes the hand-typed
+// blocks below — module creation substitutes the GENERATED layout text
+// (device::wgsl_source) over them. Layout truth lives in the Rust structs
+// (device::OutputParamsBytes); the frozen layout test (tests/wgsl_layout.rs)
+// still checks these mirrors against the Rust types.
 struct OutputParams {
     transfer_manual: f32,
     pad_y: f32,
@@ -28,6 +33,9 @@ struct OutputParams {
 @group(0) @binding(0) var<uniform> params: OutputParams;
 @group(1) @binding(0) var input_a: texture_2d<f32>;
 
+// MIRROR PIN (ADR-0023): substituted with the GENERATED corner table
+// (instance::QUAD_VERTICES) at module creation; hand edits here cannot reach
+// the GPU.
 const OUT_CORNERS: array<vec4<f32>, 4> = array<vec4<f32>, 4>(
     vec4<f32>(-1.0, -1.0, 0.0, 1.0),
     vec4<f32>(1.0, -1.0, 0.0, 1.0),

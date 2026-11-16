@@ -110,6 +110,287 @@ pub const QUAD_VERTICES: &[[f32; 4]] = &[
 /// How many vertices one instance occupies.
 pub const QUAD_VERTEX_COUNT: u32 = 4;
 
+/// WGSL text generation core (WP22 Tier 3, ADR-0023).
+///
+/// `alpha_kind::wgsl_consts` established the pattern: WGSL text is
+/// FORMATTED FROM Rust values so the two cannot drift. This module is the
+/// generic emitter behind [`wgsl_instance_block`], [`wgsl_corner_table`]
+/// and `device::wgsl_source`'s camera/params generators: member order and
+/// the printed offsets are MEASURED (`offset_of!`/`size_of!`), never
+/// restated, and every layout the emitter cannot express faithfully is a
+/// LOUD panic rather than approximate text.
+pub mod wgsl_gen {
+    use std::fmt::Write as _;
+
+    /// WGSL type of one struct member, with the byte size the WGSL layout
+    /// rules assign in uniform/storage address space.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum WgslTy {
+        /// `mat4x4<f32>` — 64 bytes.
+        Mat4x4F32,
+        /// `vec4<f32>` — 16 bytes.
+        Vec4F32,
+        /// `f32` — 4 bytes.
+        ScalarF32,
+    }
+
+    impl WgslTy {
+        /// WGSL spelling.
+        pub fn wgsl_name(self) -> &'static str {
+            match self {
+                WgslTy::Mat4x4F32 => "mat4x4<f32>",
+                WgslTy::Vec4F32 => "vec4<f32>",
+                WgslTy::ScalarF32 => "f32",
+            }
+        }
+
+        /// Byte size under WGSL layout rules.
+        pub fn byte_size(self) -> usize {
+            match self {
+                WgslTy::Mat4x4F32 => 64,
+                WgslTy::Vec4F32 => 16,
+                WgslTy::ScalarF32 => 4,
+            }
+        }
+
+        /// Alignment a member of this type requires AT ITS OFFSET
+        /// (mat4x4/vec4 are 16-byte aligned; f32 is 4-byte aligned).
+        fn offset_alignment(self) -> usize {
+            match self {
+                WgslTy::Mat4x4F32 | WgslTy::Vec4F32 => 16,
+                WgslTy::ScalarF32 => 4,
+            }
+        }
+    }
+
+    /// One struct member: WGSL name/type, the MEASURED Rust offset, and an
+    /// optional semantics line carried into the generated text.
+    #[derive(Debug, Clone, Copy)]
+    pub struct WgslMember {
+        pub name: &'static str,
+        pub ty: WgslTy,
+        /// Measured from the Rust twin — `offset_of!(RustTy, field)`.
+        pub rust_offset: usize,
+        /// Optional `//` comment printed above the member.
+        pub doc: Option<&'static str>,
+    }
+
+    /// Emit the WGSL `struct` text FROM measured Rust layout.
+    ///
+    /// `produced_from` names the Rust type for the provenance comment and
+    /// `rust_size` is `size_of::<RustTy>()`. The emitter:
+    ///   * orders members by measured offset — argument order is
+    ///     irrelevant, WGSL order FOLLOWS the Rust layout;
+    ///   * refuses a layout it cannot express faithfully: first member at
+    ///     offset 0, per-type offset alignment, no duplicate offsets, no
+    ///     gaps (WGSL member order cannot state implicit padding), total
+    ///     span equal to `rust_size` and 16-aligned (uniform struct
+    ///     rounding would otherwise silently disagree);
+    ///   * prints each member's Rust offset as a comment, so the
+    ///     construction is visible in the shader text itself.
+    pub fn emit_struct(
+        struct_name: &str,
+        produced_from: &str,
+        rust_size: usize,
+        members: &[WgslMember],
+    ) -> String {
+        assert!(
+            !members.is_empty(),
+            "wgsl struct `{struct_name}`: an empty member list cannot be a \
+             layout block - the generator refuses to emit one"
+        );
+        let mut members: Vec<WgslMember> = members.to_vec();
+        members.sort_by_key(|m| m.rust_offset);
+        for i in 1..members.len() {
+            let (prev, m) = (members[i - 1], members[i]);
+            let prev_end = prev.rust_offset + prev.ty.byte_size();
+            assert!(
+                m.rust_offset.is_multiple_of(m.ty.offset_alignment()),
+                "wgsl struct `{struct_name}`: member `{}` ({} at Rust offset {}) \
+                 is not {}-aligned - WGSL layout rules would move it, so the \
+                 generator refuses rather than emit text that parses to a \
+                 different layout than the Rust struct",
+                m.name,
+                m.ty.wgsl_name(),
+                m.rust_offset,
+                m.ty.offset_alignment(),
+            );
+            assert!(
+                m.rust_offset != prev.rust_offset,
+                "wgsl struct `{struct_name}`: members `{}` and `{}` share the \
+                 measured Rust offset {} - the generator cannot resolve two \
+                 members at one offset",
+                prev.name,
+                m.name,
+                m.rust_offset,
+            );
+            assert!(
+                m.rust_offset == prev_end,
+                "wgsl struct `{struct_name}`: member `{}` sits at Rust offset {} \
+                 but `{}` ends at {} - the {}-byte gap would need IMPLICIT \
+                 PADDING, which WGSL member order cannot express; restructure \
+                 the Rust type or handle the padding deliberately",
+                m.name,
+                m.rust_offset,
+                prev.name,
+                prev_end,
+                m.rust_offset - prev_end,
+            );
+        }
+        let first = members[0];
+        assert!(
+            first.rust_offset == 0,
+            "wgsl struct `{struct_name}`: the first member starts at Rust offset \
+             {} - WGSL member order starts at 0, so the generator cannot emit \
+             a leading pad",
+            first.rust_offset,
+        );
+        let last = members[members.len() - 1];
+        let span = last.rust_offset + last.ty.byte_size();
+        assert!(
+            span == rust_size,
+            "wgsl struct `{struct_name}`: the members span {span} bytes but \
+             `size_of` of {produced_from} is {rust_size} - trailing padding \
+             cannot be expressed in WGSL member order and the generated block \
+             would disagree with the Rust type"
+        );
+        assert!(
+            span.is_multiple_of(16),
+            "wgsl struct `{struct_name}`: the {span}-byte span is not a multiple \
+             of the 16-byte uniform struct alignment - WGSL would round the \
+             struct up and the sizes would silently disagree"
+        );
+
+        let mut text = String::new();
+        let _ = writeln!(
+            text,
+            "// GENERATED by anim_render::wgsl_gen::emit_struct for \
+             {produced_from} (WP22 Tier 3, ADR-0023)."
+        );
+        let _ = writeln!(
+            text,
+            "// Member order and the printed offsets are MEASURED from the Rust \
+             type (offset_of!/size_of!) - never restated by hand."
+        );
+        let _ = writeln!(
+            text,
+            "// Do not edit by hand: module creation substitutes this text over \
+             the shader file's mirrored block, so the GPU never consumes the \
+             hand-typed copy."
+        );
+        let _ = writeln!(text, "struct {struct_name} {{");
+        for m in &members {
+            if let Some(doc) = m.doc {
+                let _ = writeln!(text, "    // {doc}");
+            }
+            let _ = writeln!(
+                text,
+                "    {}: {}, // Rust offset {}",
+                m.name,
+                m.ty.wgsl_name(),
+                m.rust_offset
+            );
+        }
+        let _ = writeln!(text, "}};");
+        text
+    }
+
+    /// Emit the WGSL `const` corner-table text FROM the Rust slice.
+    /// Refuses any topology that is not exactly four finite corners: the
+    /// full-screen quad is a 4-corner triangle strip, and a non-finite
+    /// corner cannot be a vertex position.
+    pub fn corner_table_text(table_name: &str, corners: &[[f32; 4]]) -> String {
+        assert!(
+            corners.len() == 4,
+            "corner table `{table_name}`: the full-screen quad is a 4-corner \
+             triangle strip, but {} corners were given - the generator refuses \
+             to fabricate a different topology",
+            corners.len()
+        );
+        for (i, v) in corners.iter().enumerate() {
+            assert!(
+                v.len() == 4,
+                "corner table `{table_name}`: vertex {i} has {} components - \
+                 corners are vec4<f32>",
+                v.len()
+            );
+            for (j, c) in v.iter().enumerate() {
+                assert!(
+                    c.is_finite(),
+                    "corner table `{table_name}`: vertex {i} component {j} is \
+                     {c:?} - a non-finite corner cannot be a vertex position"
+                );
+            }
+        }
+        let mut text = String::new();
+        let _ = writeln!(
+            text,
+            "// GENERATED by anim_render::wgsl_gen::corner_table_text from \
+             instance::QUAD_VERTICES (WP22 Tier 3, ADR-0023)."
+        );
+        let _ = writeln!(
+            text,
+            "// Five hand-typed copies of this table used to drift silently; the \
+             GPU now receives one generated copy per shader instead."
+        );
+        let _ = writeln!(
+            text,
+            "const {table_name}: array<vec4<f32>, 4> = array<vec4<f32>, 4>("
+        );
+        for v in corners {
+            let _ = writeln!(
+                text,
+                "    vec4<f32>({:?}, {:?}, {:?}, {:?}),",
+                v[0], v[1], v[2], v[3]
+            );
+        }
+        let _ = writeln!(text, ");");
+        text
+    }
+}
+
+/// Generate the WGSL `Instance`/`Instance2D`/`InstanceT` struct text from
+/// [`InstanceData`]'s MEASURED layout. The three WGSL names share one Rust
+/// twin - pass the shader's own name.
+pub fn wgsl_instance_block(wgsl_name: &str) -> String {
+    wgsl_gen::emit_struct(
+        wgsl_name,
+        "instance::InstanceData",
+        std::mem::size_of::<InstanceData>(),
+        &[
+            wgsl_gen::WgslMember {
+                name: "current",
+                ty: wgsl_gen::WgslTy::Mat4x4F32,
+                rust_offset: std::mem::offset_of!(InstanceData, current),
+                doc: Some("column-major current world transform"),
+            },
+            wgsl_gen::WgslMember {
+                name: "previous",
+                ty: wgsl_gen::WgslTy::Mat4x4F32,
+                rust_offset: std::mem::offset_of!(InstanceData, previous),
+                doc: Some("column-major previous world transform (velocity pass)"),
+            },
+            wgsl_gen::WgslMember {
+                name: "tint",
+                ty: wgsl_gen::WgslTy::Vec4F32,
+                rust_offset: std::mem::offset_of!(InstanceData, tint),
+                doc: Some("straight-authored linear tint"),
+            },
+            wgsl_gen::WgslMember {
+                name: "flags",
+                ty: wgsl_gen::WgslTy::Vec4F32,
+                rust_offset: std::mem::offset_of!(InstanceData, flags),
+                doc: Some("x: alpha_kind, y: alpha-test cutoff, z: velocity_valid, w: pad"),
+            },
+        ],
+    )
+}
+
+/// Generate a WGSL corner-table const from [`QUAD_VERTICES`].
+pub fn wgsl_corner_table(table_name: &str) -> String {
+    wgsl_gen::corner_table_text(table_name, QUAD_VERTICES)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

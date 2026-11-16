@@ -22,6 +22,11 @@
 // All sampling is textureLoad on exact pixel coordinates — no filter
 // error; each pass is reproducible for the G5 goldens.
 
+// MIRROR PIN (WP22 Tier 3, ADR-0023): the GPU never consumes the hand-typed
+// blocks below — module creation substitutes the GENERATED layout text
+// (device::wgsl_source) over them. Layout truth lives in the Rust structs
+// (device::PostParamsBytes); the frozen layout test (tests/wgsl_layout.rs)
+// still checks these mirrors against the Rust types.
 struct PostParams {
     p0: f32, // step-specific parameter
     p1: f32,
@@ -33,6 +38,9 @@ struct PostParams {
 @group(1) @binding(0) var input_a: texture_2d<f32>;
 @group(2) @binding(0) var input_b: texture_2d<f32>;
 
+// MIRROR PIN (ADR-0023): substituted with the GENERATED corner table
+// (instance::QUAD_VERTICES) at module creation; hand edits here cannot reach
+// the GPU.
 const FS_CORNERS: array<vec4<f32>, 4> = array<vec4<f32>, 4>(
     vec4<f32>(-1.0, -1.0, 0.0, 1.0),
     vec4<f32>(1.0, -1.0, 0.0, 1.0),

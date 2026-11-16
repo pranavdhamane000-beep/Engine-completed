@@ -74,6 +74,369 @@ pub struct OutputParamsBytes {
 unsafe impl Pod for OutputParamsBytes {}
 unsafe impl Zeroable for OutputParamsBytes {}
 
+/// WGSL source composition for the five MAIN-pass shader modules
+/// (WP22 Tier 3, ADR-0023).
+///
+/// Two guarantees, by construction:
+///   1. every uniform-block and corner-table definition the GPU sees is
+///      GENERATED text produced from the Rust types (offsets measured via
+///      `offset_of!`/`size_of!` — see `instance::wgsl_gen`), never the
+///      hand-typed copies in the shader files;
+///   2. the hand-typed copies remain in the files ONLY as pinned mirrors.
+///      The frozen layout oracle (`tests/wgsl_layout.rs`) parses the FILE
+///      text, so the files must keep parseable blocks; [`compose`]
+///      substitutes the generated text over them at module creation. A
+///      missing/renamed mirror fails the build LOUDLY; a drifted mirror
+///      fails the frozen oracle and still cannot reach the GPU.
+pub mod wgsl_source {
+    use super::{CameraBlock, OutputParamsBytes, PostParamsBytes};
+    use crate::instance::wgsl_gen::{emit_struct, WgslMember, WgslTy};
+    use crate::instance::{alpha_kind, wgsl_corner_table, wgsl_instance_block};
+
+    /// Raw shader files (the mirrored blocks live in these).
+    pub const SCENE: &str = include_str!("shaders/scene.wgsl");
+    pub const ORDERED_2D: &str = include_str!("shaders/ordered_2d.wgsl");
+    pub const TRANSPARENT: &str = include_str!("shaders/transparent.wgsl");
+    pub const POST: &str = include_str!("shaders/post.wgsl");
+    pub const OUTPUT: &str = include_str!("shaders/output.wgsl");
+
+    /// Which MAIN-pass shader module to compose.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum MainShader {
+        Scene,
+        Ordered2D,
+        Transparent,
+        Post,
+        Output,
+    }
+
+    /// One generated block to substitute over the shader file's mirrored
+    /// hand-typed copy.
+    #[derive(Debug, Clone)]
+    pub struct GeneratedBlock {
+        /// WGSL identifier being replaced (`"CameraBlock"`, `"CORNERS"`).
+        pub name: &'static str,
+        /// `true`: struct block (`struct NAME {` … first `};`).
+        /// `false`: const array (`const NAME:` … first `);`).
+        pub is_struct: bool,
+        /// Full replacement text, INCLUDING the GENERATED provenance comment.
+        pub text: String,
+    }
+
+    /// Substitute every generated block over its mirrored copy in `src`.
+    ///
+    /// Pub for the layout tests: this is the same substitution module
+    /// creation performs, exposed so tests can prove (a) it replaces
+    /// rather than passes through, and (b) it fails LOUDLY when a mirror
+    /// block is missing, renamed or unclosed.
+    pub fn compose(label: &str, src: &str, blocks: &[GeneratedBlock]) -> String {
+        let mut text = src.to_string();
+        for block in blocks {
+            let anchor = if block.is_struct {
+                format!("struct {}", block.name)
+            } else {
+                format!("const {}:", block.name)
+            };
+            let closer = if block.is_struct { "};" } else { ");" };
+            let start = text.find(&anchor).unwrap_or_else(|| {
+                panic!(
+                    "{label}: WGSL block `{}` not found - module creation cannot \
+                     substitute the generated layout text (ADR-0023). The mirrored \
+                     block was renamed, moved or deleted; the build must fail \
+                     loudly rather than consume an ungenerated layout.",
+                    block.name
+                )
+            });
+            let end = start
+                + text[start..].find(closer).unwrap_or_else(|| {
+                    panic!(
+                        "{label}: WGSL block `{}` has no closing `{closer}` - the \
+                         mirrored block is truncated and the build must fail \
+                         loudly rather than consume an ungenerated layout",
+                        block.name
+                    )
+                })
+                + closer.len();
+            text.replace_range(start..end, &block.text);
+        }
+        // Substitution proof: every generated block MUST be present in the
+        // composed source. The generated text carries a GENERATED provenance
+        // comment the hand-typed mirror does not have, so a pass-through
+        // (replace found nothing and left the mirror in place) cannot pass
+        // silently.
+        for block in blocks {
+            assert!(
+                text.contains(block.text.as_str()),
+                "{label}: generated block `{}` is absent from the composed shader \
+                 source - substitution did not run; compose must never hand the \
+                 mirrored hand-typed text to the GPU",
+                block.name
+            );
+        }
+        text
+    }
+
+    /// The 128-byte camera uniform text, from `CameraBlock`'s MEASURED
+    /// layout.
+    pub fn camera_block() -> String {
+        emit_struct(
+            "CameraBlock",
+            "device::CameraBlock",
+            std::mem::size_of::<CameraBlock>(),
+            &[
+                WgslMember {
+                    name: "current",
+                    ty: WgslTy::Mat4x4F32,
+                    rust_offset: std::mem::offset_of!(CameraBlock, current),
+                    doc: Some("column-major current view-projection"),
+                },
+                WgslMember {
+                    name: "previous",
+                    ty: WgslTy::Mat4x4F32,
+                    rust_offset: std::mem::offset_of!(CameraBlock, previous),
+                    doc: Some("column-major previous view-projection (velocity)"),
+                },
+            ],
+        )
+    }
+
+    /// The 64-byte single-matrix PREFIX text: ordered_2d.wgsl
+    /// `CameraBlock2D` and transparent.wgsl `CameraBlockT`. Both bind the
+    /// SAME 128-byte buffer as the scene pass and read `current` only —
+    /// legal as a prefix, and ONLY while `current` stays at offset 0,
+    /// which is asserted HERE, at generation time.
+    fn camera_block_prefix(struct_name: &str) -> String {
+        assert_eq!(
+            std::mem::offset_of!(CameraBlock, current),
+            0,
+            "{struct_name} is the 64-byte prefix of CameraBlock - that \
+             relationship requires `current` to stay first"
+        );
+        assert!(
+            std::mem::size_of::<CameraBlock>() >= 64,
+            "{struct_name} reads the first 64 bytes of CameraBlock"
+        );
+        emit_struct(
+            struct_name,
+            "device::CameraBlock (64-byte `current` prefix view)",
+            64,
+            &[WgslMember {
+                name: "current",
+                ty: WgslTy::Mat4x4F32,
+                rust_offset: std::mem::offset_of!(CameraBlock, current),
+                doc: Some(
+                    "column-major current view-projection (the same 128-byte \
+                     buffer is bound; this view reads the prefix)",
+                ),
+            }],
+        )
+    }
+
+    /// ordered_2d.wgsl `CameraBlock2D` text.
+    pub fn camera_block_2d() -> String {
+        camera_block_prefix("CameraBlock2D")
+    }
+
+    /// transparent.wgsl `CameraBlockT` text.
+    pub fn camera_block_t() -> String {
+        camera_block_prefix("CameraBlockT")
+    }
+
+    /// post.wgsl `PostParams` text from `PostParamsBytes`' measured layout.
+    pub fn post_params() -> String {
+        emit_struct(
+            "PostParams",
+            "device::PostParamsBytes",
+            std::mem::size_of::<PostParamsBytes>(),
+            &[
+                WgslMember {
+                    name: "p0",
+                    ty: WgslTy::ScalarF32,
+                    rust_offset: std::mem::offset_of!(PostParamsBytes, p0),
+                    doc: Some("step-specific parameter"),
+                },
+                WgslMember {
+                    name: "p1",
+                    ty: WgslTy::ScalarF32,
+                    rust_offset: std::mem::offset_of!(PostParamsBytes, p1),
+                    doc: None,
+                },
+                WgslMember {
+                    name: "p2",
+                    ty: WgslTy::ScalarF32,
+                    rust_offset: std::mem::offset_of!(PostParamsBytes, p2),
+                    doc: None,
+                },
+                WgslMember {
+                    name: "p3",
+                    ty: WgslTy::ScalarF32,
+                    rust_offset: std::mem::offset_of!(PostParamsBytes, p3),
+                    doc: None,
+                },
+            ],
+        )
+    }
+
+    /// output.wgsl `OutputParams` text from `OutputParamsBytes`.
+    pub fn output_params() -> String {
+        emit_struct(
+            "OutputParams",
+            "device::OutputParamsBytes",
+            std::mem::size_of::<OutputParamsBytes>(),
+            &[
+                WgslMember {
+                    name: "transfer_manual",
+                    ty: WgslTy::ScalarF32,
+                    rust_offset: std::mem::offset_of!(OutputParamsBytes, transfer_manual),
+                    doc: Some(
+                        "0.0: target is sRGB-aware (hardware encodes); 1.0: manual encode",
+                    ),
+                },
+                WgslMember {
+                    name: "pad_y",
+                    ty: WgslTy::ScalarF32,
+                    rust_offset: std::mem::offset_of!(OutputParamsBytes, pad_y),
+                    doc: None,
+                },
+                WgslMember {
+                    name: "pad_z",
+                    ty: WgslTy::ScalarF32,
+                    rust_offset: std::mem::offset_of!(OutputParamsBytes, pad_z),
+                    doc: None,
+                },
+                WgslMember {
+                    name: "pad_w",
+                    ty: WgslTy::ScalarF32,
+                    rust_offset: std::mem::offset_of!(OutputParamsBytes, pad_w),
+                    doc: None,
+                },
+            ],
+        )
+    }
+
+    /// The EXACT text handed to `create_shader_module` for one MAIN-pass
+    /// shader: the generated layout blocks substituted over the file's
+    /// mirrored copies, with the GENERATED ALPHA_KIND header prepended for
+    /// the three alpha-decoding shaders. This is the same construction
+    /// `passes::Pipelines::build` consumes — pub so the layout tests parse
+    /// the REAL consumed text rather than a copy of it.
+    pub fn composed_shader_source(shader: MainShader) -> String {
+        let (label, src, blocks, alpha_header): (
+            &'static str,
+            &str,
+            Vec<GeneratedBlock>,
+            bool,
+        ) = match shader {
+            MainShader::Scene => (
+                "anim_render.shader.scene",
+                SCENE,
+                vec![
+                    GeneratedBlock {
+                        name: "CameraBlock",
+                        is_struct: true,
+                        text: camera_block(),
+                    },
+                    GeneratedBlock {
+                        name: "Instance",
+                        is_struct: true,
+                        text: wgsl_instance_block("Instance"),
+                    },
+                    GeneratedBlock {
+                        name: "CORNERS",
+                        is_struct: false,
+                        text: wgsl_corner_table("CORNERS"),
+                    },
+                ],
+                true,
+            ),
+            MainShader::Ordered2D => (
+                "anim_render.shader.ordered_2d",
+                ORDERED_2D,
+                vec![
+                    GeneratedBlock {
+                        name: "CameraBlock2D",
+                        is_struct: true,
+                        text: camera_block_2d(),
+                    },
+                    GeneratedBlock {
+                        name: "Instance2D",
+                        is_struct: true,
+                        text: wgsl_instance_block("Instance2D"),
+                    },
+                    GeneratedBlock {
+                        name: "CORNERS2D",
+                        is_struct: false,
+                        text: wgsl_corner_table("CORNERS2D"),
+                    },
+                ],
+                true,
+            ),
+            MainShader::Transparent => (
+                "anim_render.shader.transparent",
+                TRANSPARENT,
+                vec![
+                    GeneratedBlock {
+                        name: "CameraBlockT",
+                        is_struct: true,
+                        text: camera_block_t(),
+                    },
+                    GeneratedBlock {
+                        name: "InstanceT",
+                        is_struct: true,
+                        text: wgsl_instance_block("InstanceT"),
+                    },
+                    GeneratedBlock {
+                        name: "CORNERS_T",
+                        is_struct: false,
+                        text: wgsl_corner_table("CORNERS_T"),
+                    },
+                ],
+                true,
+            ),
+            MainShader::Post => (
+                "anim_render.shader.post",
+                POST,
+                vec![
+                    GeneratedBlock {
+                        name: "PostParams",
+                        is_struct: true,
+                        text: post_params(),
+                    },
+                    GeneratedBlock {
+                        name: "FS_CORNERS",
+                        is_struct: false,
+                        text: wgsl_corner_table("FS_CORNERS"),
+                    },
+                ],
+                false,
+            ),
+            MainShader::Output => (
+                "anim_render.shader.output",
+                OUTPUT,
+                vec![
+                    GeneratedBlock {
+                        name: "OutputParams",
+                        is_struct: true,
+                        text: output_params(),
+                    },
+                    GeneratedBlock {
+                        name: "OUT_CORNERS",
+                        is_struct: false,
+                        text: wgsl_corner_table("OUT_CORNERS"),
+                    },
+                ],
+                false,
+            ),
+        };
+        let composed = compose(label, src, &blocks);
+        if alpha_header {
+            format!("{}\n{composed}", alpha_kind::wgsl_consts())
+        } else {
+            composed
+        }
+    }
+}
+
 /// One small constant uniform + its group-0 bind group.
 struct ParamsUniform {
     buffer: wgpu::Buffer,

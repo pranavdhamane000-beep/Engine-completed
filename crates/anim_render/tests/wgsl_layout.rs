@@ -27,11 +27,26 @@ struct WgslStruct {
     members: Vec<(String, u32)>,
 }
 
+/// CRLF/CR -> LF. `core.autocrlf=true` means the SAME shader bytes can reach
+/// `include_str!` with either ending, depending on how the file was last
+/// written. This repo has been bitten by that axis: `git` normalised a Rust
+/// file over the top of a `\n`-pinned pattern here and the control
+/// `control_the_parser_reports_offsets_from_the_source` went red on a synthetic
+/// reorder that no longer matched. That failure was NOT a layout bug; it was a
+/// checker pinned to punctuation. Normalising inside `parse` is the honest fix,
+/// because a layout verdict must not depend on how git chose to serialise a
+/// newline. See `line_endings_cannot_change_a_layout_verdict` for the proof
+/// that it does not, and for the control that says so non-vacuously.
+fn normalize_newlines(src: &str) -> String {
+    src.replace("\r\n", "\n").replace('\r', "\n")
+}
+
 /// Parse a shader exactly as `passes/mod.rs` builds it. The three alpha-decoding
 /// shaders need the generated `ALPHA_KIND` header prepended, or they do not parse
 /// at all - which is itself why a text-only check could never have caught a
 /// layout error in them.
 fn parse(label: &str, src: &str, header: bool) -> wgpu::naga::Module {
+    let src = &normalize_newlines(src);
     let text = if header {
         format!("{}\n{src}", alpha_kind::wgsl_consts())
     } else {
@@ -369,12 +384,13 @@ fn control_a_field_reorder_is_caught_at_the_same_size() {
 /// positions rather than echoing the expected list.
 #[test]
 fn control_the_parser_reports_offsets_from_the_source() {
-    let swapped = SCENE.replace(
+    let scene = normalize_newlines(SCENE);
+    let swapped = scene.replace(
         "struct CameraBlock {\n    current: mat4x4<f32>,\n    previous: mat4x4<f32>,\n};",
         "struct CameraBlock {\n    previous: mat4x4<f32>,\n    current: mat4x4<f32>,\n};",
     );
     assert_ne!(
-        swapped, SCENE,
+        swapped, scene,
         "the synthetic reorder did not apply - this control would pass without \
          testing anything (and it also means scene.wgsl's formatting drifted \
          from the pattern, so update the pattern)"
@@ -397,4 +413,77 @@ fn control_the_parser_reports_offsets_from_the_source() {
 fn control_a_missing_struct_fails_instead_of_passing() {
     let module = parse("post.wgsl", POST, false);
     struct_of("post.wgsl", &module, "CameraBlockThatDoesNotExist");
+}
+
+/// The verdict of this file must not depend on how git serialised a newline.
+///
+/// MEASURED origin, not a hypothetical: after the T3.11 merge, scene.wgsl
+/// reached the worktree with CRLF (`core.autocrlf=true`) and
+/// `control_the_parser_reports_offsets_from_the_source` went red - a checker
+/// pinned to punctuation, not a layout change. The direction that matters is
+/// the silent one though: a text-pinned assertion that stops matching can also
+/// stop ASSERTING anything, and only the paired control here catches that,
+/// because the reorder below is verified to apply on BOTH spellings before any
+/// offset is compared.
+#[test]
+fn line_endings_cannot_change_a_layout_verdict() {
+    let lf = normalize_newlines(SCENE);
+    let crlf = lf.replace('\n', "\r\n");
+    // Non-vacuity: the two inputs must really be different bytes, or "same
+    // verdict" is a tautology about one string.
+    assert_ne!(lf, crlf, "the CRLF variant did not apply - nothing is compared");
+    assert!(crlf.contains("\r\n") && !lf.contains('\r'));
+    for (label, text) in [("lf", &lf), ("crlf", &crlf)] {
+        let module = parse(label, text, true);
+        let camera = struct_of(label, &module, "CameraBlock");
+        let instance = struct_of(label, &module, "Instance");
+        assert_eq!(
+            (camera.span, &camera.members),
+            (128, &vec![("current".to_string(), 0u32), ("previous".to_string(), 64)]),
+            "{label}: CameraBlock layout verdict depends on line endings"
+        );
+        assert_eq!(
+            (instance.span, &instance.members),
+            (
+                160,
+                &vec![
+                    ("current".to_string(), 0u32),
+                    ("previous".to_string(), 64),
+                    ("tint".to_string(), 128),
+                    ("flags".to_string(), 144),
+                ]
+            ),
+            "{label}: Instance layout verdict depends on line endings"
+        );
+    }
+    // And the reorder control must APPLY after normalisation under either
+    // spelling. The middle assertion is the one that makes this measurable:
+    // it pins that the RAW CRLF text does NOT match an LF-pinned pattern, i.e.
+    // normalisation is load-bearing here, not decoration. Without it, a future
+    // edit could delete normalize_newlines and this test would still pass.
+    let pattern =
+        "struct Instance {\n    current: mat4x4<f32>,\n    previous: mat4x4<f32>,";
+    assert!(
+        !crlf.contains(pattern),
+        "an LF-pinned pattern matched CRLF text - then normalisation proves nothing and \
+         the assertion below is vacuous either way"
+    );
+    for text in [&lf, &crlf] {
+        let normalized = normalize_newlines(text);
+        let swapped = normalized.replace(
+            pattern,
+            "struct Instance {\n    previous: mat4x4<f32>,\n    current: mat4x4<f32>,",
+        );
+        assert_ne!(
+            swapped, normalized,
+            "the reorder did not apply after normalisation - a text-pinned check is silently inert"
+        );
+        let module = parse("reordered", &swapped, true);
+        let instance = struct_of("reordered", &module, "Instance");
+        assert_eq!(
+            instance.members[0],
+            ("previous".to_string(), 0u32),
+            "reordering `current`/`previous` must move the measured offsets"
+        );
+    }
 }

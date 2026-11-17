@@ -719,8 +719,48 @@ function Test-DeadSurface {
         $resolved | ForEach-Object { Write-Host "    $_ no longer orphaned" -ForegroundColor Yellow }
         return Write-Fail "$BaselineFile lists $($resolved.Count) item(s) that now have references - prune them so the register stays true"
     }
-    Write-Pass ("orphaned pub items: {0} (baseline {0}); {1} internal-only, {2} of {3} declared items consumed cross-crate" -f `
-            $m.Orphans.Count, $m.InternalOnly.Count, $m.ExternalRef, $m.Declared)
+    # THE HEADER'S FOUR NUMBERS WERE UNENFORCED. The register's own comment
+    # block advertises declared / cross-crate / internal-only / orphan counts,
+    # and until now only the ORPHAN NAMES were compared, so the three other
+    # figures could rot silently while the gate stayed green - a register whose
+    # prose is not checked is the exact defect class ADR-0023 exists to close,
+    # and this pass found it in its own numbers twice (the stale trio below and
+    # the unenforced 72nd weak assertion). The recorded orphan count is compared
+    # too, which also repairs the pass message that printed $m.Orphans.Count
+    # twice and labelled the second copy "baseline": a message that shows one
+    # number under two names proves nothing about agreement.
+    $raw = Get-Content $baselinePath -Raw
+    $recorded = @{}
+    foreach ($pair in @(
+            @('declared', '#\s*declared pub items\s+(\d+)'),
+            @('cross', '#\s*consumed cross-crate\s+(\d+)'),
+            @('internal', '#\s*internal-only\s+(\d+)'),
+            @('orphans', '#\s*orphans \(this file\)\s+(\d+)')
+        )) {
+        if ($raw -match $pair[1]) { $recorded[$pair[0]] = [int]$Matches[1] }
+    }
+    $drift = @()
+    foreach ($k in @('declared', 'cross', 'internal', 'orphans')) {
+        if (-not $recorded.ContainsKey($k)) {
+            $drift += "$k is not recorded in $BaselineFile's header - the register no longer advertises its own measurement"
+            continue
+        }
+        $now = switch ($k) {
+            'declared' { $m.Declared }
+            'cross' { $m.ExternalRef }
+            'internal' { $m.InternalOnly.Count }
+            'orphans' { $m.Orphans.Count }
+        }
+        if ($recorded[$k] -ne $now) {
+            $drift += "${k}: $BaselineFile records $($recorded[$k]), measured $now - regenerate the header with -DeadSurfaceReport"
+        }
+    }
+    if ($drift.Count -gt 0) {
+        $drift | ForEach-Object { Write-Host "    $_" -ForegroundColor Red }
+        return Write-Fail "$BaselineFile header numbers disagree with the scan (ADR-0023: an unenforced register number is a claim, not a measurement)"
+    }
+    Write-Pass ("orphaned pub items: {0} (register records {4}); {1} internal-only, {2} of {3} declared items consumed cross-crate" -f `
+            $m.Orphans.Count, $m.InternalOnly.Count, $m.ExternalRef, $m.Declared, $recorded['orphans'])
     return $true
 }
 
@@ -1232,22 +1272,35 @@ function Invoke-SelfTest {
     # 9. dead-surface registers: each must fire on a planted violation, pass
     #    when the violation is recorded, and fire AGAIN when the record goes
     #    stale. A ratchet that only grows is not a ratchet.
+    #    The temp registers now carry the header BLOCK too, because
+    #    Test-DeadSurface reads those four numbers; without it this control
+    #    would be failing on "the register advertises nothing" and would certify
+    #    nothing about the orphan-name ratchet it means to test.
     $t = New-TempRepo
     New-Item -ItemType Directory -Path (Join-Path $t "crates\lib1\src") -Force | Out-Null
     New-Item -ItemType Directory -Path (Join-Path $t "tools") -Force | Out-Null
     $libPath = Join-Path $t "crates\lib1\src\lib.rs"
+    $deadReg = Join-Path $t "tools\orphan_exports.txt"
     Set-Content -Path $libPath -Value "pub fn zzz_planted_unused() {}`npub fn zzz_second_unused() {}`n"
-    Set-Content -Path (Join-Path $t "tools\orphan_exports.txt") -Value "# baseline`nlib1::zzz_planted_unused"
+    Set-Content -Path $deadReg -Value "# baseline`n#   declared pub items      2`n#   consumed cross-crate    0`n#   internal-only           0`n#   orphans (this file)      2`nlib1::zzz_planted_unused"
     $script:Failures = 0
     $null = Test-DeadSurface -Root $t
     if ($script:Failures -eq 0) { $missed += "a new orphaned pub item passed the dead-surface register" }
     # recorded -> must pass
-    Set-Content -Path (Join-Path $t "tools\orphan_exports.txt") -Value "lib1::zzz_planted_unused`nlib1::zzz_second_unused"
+    Set-Content -Path $deadReg -Value "#   declared pub items      2`n#   consumed cross-crate    0`n#   internal-only           0`n#   orphans (this file)      2`nlib1::zzz_planted_unused`nlib1::zzz_second_unused"
     $script:Failures = 0
     $null = Test-DeadSurface -Root $t
-    if ($script:Failures -ne 0) { $missed += "a fully-recorded orphan set was still rejected" }
+    if ($script:Failures -ne 0) { $missed += "a fully-recorded orphan set with an honest header was still rejected" }
+    # A STALE HEADER NUMBER must fail loudly. This is the defect the register
+    # itself carried up to this commit: three of its four figures were prose
+    # nobody compared, so they could rot while the gate stayed green.
+    Set-Content -Path $deadReg -Value "#   declared pub items      99`n#   consumed cross-crate    0`n#   internal-only           0`n#   orphans (this file)      2`nlib1::zzz_planted_unused`nlib1::zzz_second_unused"
+    $script:Failures = 0
+    $null = Test-DeadSurface -Root $t
+    if ($script:Failures -eq 0) { $missed += "a register advertising declared=99 against a measured 2 was accepted - the header numbers are prose, not a checked figure" }
     # consumed -> the record must go stale loudly
     Set-Content -Path $libPath -Value "pub fn zzz_planted_unused() {}`npub fn zzz_second_unused() {}`nfn caller() { let _ = zzz_second_unused(); }`n"
+    Set-Content -Path $deadReg -Value "#   declared pub items      2`n#   consumed cross-crate    0`n#   internal-only           1`n#   orphans (this file)      1`nlib1::zzz_planted_unused`nlib1::zzz_second_unused"
     $script:Failures = 0
     $null = Test-DeadSurface -Root $t
     if ($script:Failures -eq 0) { $missed += "a resolved orphan stayed accepted in the register (no prune pressure)" }

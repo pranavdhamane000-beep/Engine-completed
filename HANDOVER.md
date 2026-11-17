@@ -2,7 +2,7 @@
 
 **Project root**: `Fight animation/animation_engine/`
 **Branch**: main (all work committed; `Cargo.lock` frozen at 1.99.1)
-**Last verified**: 2026-11-16 — **full workspace gate GREEN** (fmt=0 / clippy=0 errors / test=0, 1206 tests; wp00_gpu pre-gate = DiscreteGpu (RTX 3050 A, Vulkan), compute_readback_verified; G5 goldens 8/8 + smoke 2/2 live). WP22 **Tier 2** engine-semantics repair pass COMPLETE (ADR-0022, 26 commits, zero golden movement, 12 named debts); **Tier 3 (blind-spot closures + ADR-0023) awaits user approval**. Build cache lives at `D:\spare\anim_engine_target` (2026-11-15 migration; the 37 GB C: cache was purged with explicit user approval — `export CARGO_TARGET_DIR=D:/spare/anim_engine_target` before EVERY cargo command; the repo `.cargo/config.toml` still names the old C: path and the env var takes precedence).
+**Last verified**: 2026-11-17 at commit `3d034d8` — **full workspace gate GREEN** (fmt=0 / clippy=0 errors + 47 warnings == the frozen ceiling in `tools/clippy_warning_ceiling.txt` / test=0, **1260 tests**; wp00_gpu pre-gate = DiscreteGpu (RTX 3050 A, Vulkan), compute_readback_verified; G5 goldens 8/8 + smoke 2/2 live — **zero golden movement**). WP22 **Tier 2** engine-semantics repair pass COMPLETE (ADR-0022, 26 commits, zero golden movement, 12 named debts); WP22 **Tier 3** blind-spot closures COMPLETE (ADR-0023, 2026-11-17, verification-only: registers + gates; WGSL layouts single-source BY CONSTRUCTION — T3.11 merged from branch `tier3-wgsl`). Build cache lives at `D:\spare\anim_engine_target` (2026-11-15 migration; the 37 GB C: cache was purged with explicit user approval — `export CARGO_TARGET_DIR=D:/spare/anim_engine_target` before EVERY cargo command; the repo `.cargo/config.toml` still names the old C: path and the env var takes precedence).
 
 ---
 
@@ -48,7 +48,7 @@ cmd /c '"%USERPROFILE%\.cargo\bin\cargo.exe" run --bin wp00_gpu'
 | **§42** | **WP20** | ✅ **Character Action Mechanics Library** (20 mechanics, bake pipeline, commands, sim stage) | `anim_actions` |
 | **§43** | **WP21** | ✅ **Timing, Spacing & Dope-Sheet Tools** (dope sheet, X-sheet, spacing, curves, exposure, onion, ghosts, markers, arcs, silhouette, review, clipboard, export isolation) | `anim_editor/src/timing/`, `anim_project::schema::{timing,annotations}`, `anim_commands::commands::timing`, `anim_export::timing_isolation` |
 
-**Total**: 18 crates, 1206 tests, 0 failures.
+**Total**: 18 crates, 1260 tests, 0 failures (re-measured 2026-11-17 at commit `3d034d8`; was 1206 at the 2026-11-16 Tier 2 close).
 
 ---
 
@@ -118,9 +118,16 @@ dialogs. Highlights with their durable facts:
   never observed), T2.f4 "edge renorm WILL move G5 goldens" (it did
   not — zero golden movement verified per commit on device).
 Full item-by-item table, golden ledger, and the 12 named debts:
-**ADR-0022**. Tier 3 (negative-control disciplines, pipeline-driven
-goldens sweep, crate-reachability guard, ADR-0023) AWAITS USER
-APPROVAL. Not pushed — the repo has no remotes by design.
+**ADR-0022**. Tier 3 (negative-control disciplines, register ratchets,
+line-ending-immune checkers, crate-reachability guard, WGSL layouts
+single-source by construction) is COMPLETE — **ADR-0023** (2026-11-17,
+verification-only; 1260 tests at `3d034d8`, zero golden movement).
+Not pushed by this session — a remote
+(`https://github.com/pranavdhamane000-beep/engine-open-co.git`) **EXISTS**
+and is NOT used by this session; nothing here was pushed by it; local
+`refs/remotes/origin/main` still reads `758369b` (2026-11-10) while local
+main is **54 ahead / 0 behind** (the earlier "the repo has no remotes by
+design" statement was FALSE — corrected in ADR-0023).
 
 ### WP21 — spec §43: Dope Sheet / X-Sheet Tools — ✅ COMPLETE (2026-11-14)
 Delivered: 19 modules + mod.rs in `crates/anim_editor/src/timing/` (`model`, `cache`,
@@ -133,6 +140,30 @@ Delivered: 19 modules + mod.rs in `crates/anim_editor/src/timing/` (`model`, `ca
 every decision, the spec-sketch deviations table and the scope limits.
 Not delivered on purpose (see ADR-0020): face-row editing (D14), per-cel silhouette
 extents (D17), engine-side screen projection for arcs (D16).
+
+### WP22 Tier 3 — blind-spot closures — ✅ COMPLETE (2026-11-17, ADR-0023)
+Verification-only pass (user decision). Every defect class where a green
+suite certified something unmeasured now has a check: prose-stripped count
+scans (`Remove-RustProse`) + registers with two-direction ratchets
+(`orphan_exports.txt` 97 orphans / 2549 declared / 1044 cross-crate /
+1408 internal-only · `allow_suppressions.txt` 14 across 7 files ·
+`weak_assertions.txt` 71 across 12 crates · clippy ceiling 47), paired
+self-test controls (9e/9f rewritten), a line-ending-immune WGSL layout
+oracle (`normalize_newlines` + a non-vacuity control), `schemas/` deleted
+as unenforced and its absence pinned, `MAX_SCENE_Z` exact-derivation guard,
+checkpoint version refusal at the restore boundary, a missing GPU adapter
+is now a test FAILURE (`tests/gpu_adapter_gate.rs`), a crate-linkage guard
+(`anim_camera`/`anim_combat` registered unlinked), and WGSL layouts
+GENERATED at module creation (`device.rs::wgsl_source` composes generated
+blocks over the shader files' inert MIRROR PIN mirrors — the GPU never
+reads the hand-typed text; the oracle `tests/wgsl_layout.rs`
+was EDITED in the review-fix `3d034d8` — `normalize_newlines` inside `parse` plus
+an 11th control, `line_endings_cannot_change_a_layout_verdict`, 11/11 green; the
+merge had made one of its 10 controls CRLF-blind). Named debt deferred: the four VFX shaders' 112-byte
+`CameraBlock` (no Rust producer), `is_err()` typed-variant tightening
+(132 refusal sites), inert-mirror removal (needs a human-approved edit to
+the frozen oracle's parser). Registers re-measured 2026-11-17 at commit
+`3d034d8`; history `611a584` → `c8ef6b1` → `3d034d8`.
 
 ### WP22 — spec §44: Level 3 Production Capability & Hardware Envelope (gated on RTX 3050A)
 - **Goal**: define the minimum engine/artwork/scene conditions to claim Level 3 on the target machine; per-frame GPU/CPU breakdown, memory-pressure timeline, 16 GB RAM + 4 GB adapter envelope. No artistic automation.
@@ -256,6 +287,7 @@ cargo test -p anim_sim --test cross_process
 | **WP20 decisions** | `docs/adr/0019_wp20_character_action_mechanics_library.md` |
 | **WP21-R repair decisions** | `docs/adr/0021_wp21_correctness_repair_pass.md` |
 | **WP22 Tier 2 repair decisions + named-debt ledger** | `docs/adr/0022_wp22_correctness_repair_pass.md` |
+| **WP22 Tier 3 blind-spot closures (registers + gates)** | `docs/adr/0023_wp22_tier3_blind_spot_closures.md` |
 | **WP14 decisions** | `docs/adr/0018_wp14_secondary_motion_cinematic_vfx.md` |
 | **WP19 face integration** | `docs/adr/0017_wp19_face_integration_layer.md` |
 | **Spec extract** | `docs/spec/des_v3.2_extract.txt` |

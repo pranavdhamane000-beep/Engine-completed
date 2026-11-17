@@ -16,11 +16,18 @@
 #   * an entry HERE that no longer orphaned fails the gate, so the register must
 #     be pruned and can only shrink deliberately.
 #
-# Measured 2026-11-17 with: tools/verify_release.ps1 -DeadSurfaceReport
-#   declared pub items      2526
-#   consumed cross-crate    1036
-#   internal-only           1393
+# Measured 2026-11-17 with: tools/verify_release.ps1 -DeadSurfaceReport  (at 3d034d8)
+#   declared pub items      2549
+#   consumed cross-crate    1044
+#   internal-only           1408
 #   orphans (this file)      97
+#
+# ALL FOUR NUMBERS ARE NOW ENFORCED, not merely advertised: Test-DeadSurface
+# parses this header and fails if any of the four disagrees with the scan, so a
+# stale figure cannot rot silently while the gate stays green. The trio was
+# measured 2526/1036/1393 up to the T3.11 merge; the merge's new pub surface and
+# this session's planner_surface tests moved them, and only the orphan count was
+# being checked, so nothing complained until it was re-measured.
 #
 # Known limits of the text scan, recorded rather than hidden: dyn-trait dispatch,
 # `use path::*` globs, derive-generated access and serde field-driven use can

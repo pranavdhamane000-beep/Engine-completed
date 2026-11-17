@@ -328,7 +328,74 @@ cannot fail is worse than none — applied to the people doing the checking, and
 it is recorded here precisely because the tier lost a deliverable to it rather
 than catching it in advance.
 
-**Next**: T3.goldens (re-queued as single-writer work here), then WP22 proper
-(spec §44 — Level 3 capability matrix + RTX 3050A telemetry envelope) and the
-cross-WP integration backlog; D-10 pen probe still owed before any "editor
-done" claim.
+## 7. What the goldens pass found once it looked at the acceptance fixtures
+
+T3.goldens was the last item, and it produced the tier's largest measurement:
+**the five "frozen benchmark scenes" contain no scene.** Three findings, all
+reproduced by `crates/anim_test_support/tests/scene_content_truth.rs`, none of
+them visible to any check that existed before.
+
+1. **Claimed shape vs measured content.** `scenes::bundle()`
+   (`crates/anim_test_support/src/scenes.rs:198-230`) receives the
+   node/track/event numbers as arguments and writes them into the manifest,
+   while the document it returns is `fixed_document(fps)` — empty. Measured
+   claims against measured content, all five scenes: 4/4/2, 6/8/3, 3/3/4,
+   8/8/6, 10/10/8 against **0/0/0**, with `document.scenes` empty so even the
+   scene id the manifest names does not exist. The manifests say this out loud
+   ("Content synthesis deferred to WP12+"; "documents the ACCEPTANCE SHAPE per
+   §20.13"), so the numbers are legitimate *targets* — the defect is that no
+   artifact anywhere separated target from content, which every "on the frozen
+   scene" claim silently inherits.
+   Closed as a **ratchet, not a fix**: `tools/scene_content_waivers.txt` now
+   requires measured == claimed, or a waiver row carrying today's exact
+   measurement, so content appearing PARTIALLY trips the gate instead of riding
+   an old waiver. Plant-verified in both directions (claim 4→3, and a dropped
+   term inside `measure()`, each turned the suite red; both reverted).
+2. **The fixtures exceed the type that writes them.** Both `manifest.json` and
+   the manifest embedded in `scene.frozen` carry `content_note`, a key
+   `SceneManifest` does not model — and with no `deny_unknown_fields` the field
+   is dropped on every load and would be **deleted** by the next regeneration.
+   The shipped acceptance artifacts are not reproducible from the code that
+   claims to emit them. (The inference this test first encoded — that the two
+   fixtures disagreed with each other — was wrong, and the run said so; the
+   assertion now pins the measured truth: they agree, and both exceed the model.)
+3. **The §20.7 determinism runner does not simulate.**
+   `crates/anim_headless/src/cli.rs:261-330` parses the two ids out of
+   `scene.frozen`, discards both, ignores the manifest, and hashes
+   `frame * 0x9E3779B97F4A7C15` / `frame * 0xBF58476D1CE4E5B9` as its
+   `simulation_hash` and `event_hash`, under a comment asserting the document is
+   built "through production APIs". `anim_test_support::determinism::run_one`
+   pre-fills every artifact hash with `[0u8; 32]` and then trusts the child's
+   report, so the two-process agreement compares an arithmetic sequence with
+   itself, and the equivalence variant (cadence/audio-chunk/readback-slots must
+   not alter the hashes) is trivially satisfied because no parameter is read.
+   **This is the step the release gate runs as "10,000-frame determinism (two
+   fresh processes)"**, and ADR-0022's ledger rows quote it as evidence.
+
+Items 2 and 3 are NOT repaired here: both are engine/acceptance work
+(synthesizing §20.13 content; wiring real simulation + audio + readback into the
+runner), which Decision 1 of this ADR placed outside a verification pass — and
+fixing 3 changes every determinism hash, an acceptance-mechanism change
+(ADR-0010-adjacent) and therefore the user's call. Recorded as tasks **#12** and
+**#13**, with #13 blocking #12: there is nothing to simulate over until the
+scenes hold content.
+
+**Also from this slice** (`crates/anim_render/tests/post_wiring.rs`): the
+empty-chain GPU regression control asserted only that `render_scene` returned
+`Ok`, over `items: Vec::new()`. It now renders an `extract_frame` frame and
+requires the wired no-request path to reproduce the unwired path's pass log and
+output bytes exactly, with a malformed-chain refusal as the non-vacuity control
+and a drawn-versus-blank pixel difference proving content reached the output.
+Two assumptions of mine died on the first runs and both are logged in the test's
+own comment: `post_log.is_empty()` for an empty chain is FALSE (the pinned
+profile always runs), and authoring a Transfer does not change `post_log` at all.
+The plant that motivated the pixel assertion (dead instance upload) is caught by
+the existing G5 goldens too — so this was not a hole in the suite; it was a
+control that had stopped making a claim. Note also that the first two attempts at
+that plant matched nothing (`device.rs` is CRLF) while the test passed: **a plant
+not verified to have been applied is not evidence.**
+
+**Next**: user decisions on #12/#13 and on which Tier-3 history is authoritative;
+then WP22 proper (spec §44 — Level 3 capability matrix + RTX 3050A telemetry
+envelope) and the cross-WP integration backlog; D-10 pen probe still owed before
+any "editor done" claim.

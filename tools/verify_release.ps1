@@ -476,7 +476,10 @@ function Remove-RustProse {
         both self-test controls below pin which way it fails: real code always
         counts, prose never does.
     #>
-    param([string]$Text)
+    param(
+        [string]$Text,
+        [switch]$CommentsOnly
+    )
     if ([string]::IsNullOrEmpty($Text)) { return "" }
     $c = $Text.ToCharArray()
     $n = $c.Length
@@ -513,9 +516,9 @@ function Remove-RustProse {
                     $hashes = 0
                     while ($k -lt $n -and $c[$k] -eq '#') { $hashes++; $k++ }
                     if ($k -lt $n -and $c[$k] -eq '"') {
+                        $litStart = $i
                         $i = $k + 1
                         while ($i -lt $n) {
-                            if ($c[$i] -eq "`n") { [void]$sb.Append("`n"); $i++; continue }
                             if ($c[$i] -eq '"') {
                                 $h = 0
                                 while ($h -lt $hashes -and $i + 1 + $h -lt $n -and $c[$i + 1 + $h] -eq '#') { $h++ }
@@ -523,6 +526,7 @@ function Remove-RustProse {
                             }
                             $i++
                         }
+                        Flush-Literal -sb $sb -Text $Text -Start $litStart -End $i -CommentsOnly:$CommentsOnly
                         continue
                     }
                 }
@@ -532,30 +536,58 @@ function Remove-RustProse {
         if ($ch -eq "'") {
             $isChar = ($nx -eq '\') -or ($i + 2 -lt $n -and $c[$i + 2] -eq "'")
             if ($isChar) {
+                $litStart = $i
                 $i++
                 while ($i -lt $n) {
                     if ($c[$i] -eq "'") { $i++; break }
                     if ($c[$i] -eq '\') { $i += 2; continue }
                     $i++
                 }
+                Flush-Literal -sb $sb -Text $Text -Start $litStart -End $i -CommentsOnly:$CommentsOnly
                 continue
             }
         }
         # ---- ordinary string --------------------------------------------------
         if ($ch -eq '"') {
+            $litStart = $i
             $i++
             while ($i -lt $n) {
-                if ($c[$i] -eq "`n") { [void]$sb.Append("`n"); $i++; continue }
                 if ($c[$i] -eq '\') { $i += 2; continue }
                 if ($c[$i] -eq '"') { $i++; break }
                 $i++
             }
+            Flush-Literal -sb $sb -Text $Text -Start $litStart -End $i -CommentsOnly:$CommentsOnly
             continue
         }
         [void]$sb.Append($ch)
         $i++
     }
     return $sb.ToString()
+}
+
+function Flush-Literal {
+    <#
+        Emits one consumed string/char literal. -CommentsOnly keeps the literal
+        VERBATIM, because a path dependency lives IN a literal:
+        `include_str!("../schemas/x.json")` or
+        `let p = "assets/config/audio_settings.toml"` is exactly what the
+        schema-absence and unreferenced-data guards must SEE, and blanking it
+        would make a real code dependency invisible - the opposite failure
+        direction from the suppression/weak-assertion counts, which must NOT see
+        literal contents. One scanner, two modes, because the two questions
+        genuinely differ; default (blank) is the counting behaviour.
+    #>
+    param(
+        [System.Text.StringBuilder]$sb,
+        [string]$Text,
+        [int]$Start,
+        [int]$End,
+        [switch]$CommentsOnly
+    )
+    if ($End -le $Start) { return }
+    $slice = $Text.Substring($Start, $End - $Start)
+    if ($CommentsOnly) { [void]$sb.Append($slice); return }
+    foreach ($ch in $slice.ToCharArray()) { if ($ch -eq "`n") { [void]$sb.Append("`n") } }
 }
 
 function Measure-AllowSuppressions {
@@ -940,8 +972,17 @@ function Test-ReferencedDataFiles {
     # but comments while its pinned version was already wrong).
     $corpus = New-Object System.Text.StringBuilder
     foreach ($f in (Get-WorkspaceSources -Root $Root)) {
-        $t = Get-Content $f.Full -Raw
-        if ($t) { [void]$corpus.AppendLine($t) }
+        $raw = Get-Content $f.Full -Raw
+        if (-not $raw) { continue }
+        # Comments are stripped, LITERALS ARE KEPT. A file named only inside a
+        # comment is not a code path opening it - that is the very fiction this
+        # guard exists to catch, and the raw-text version of this corpus let
+        # `//! schemas/...` prose satisfy it. String literals stay because the
+        # path dependency of `include_str!`/`File::open` lives IN the literal, so
+        # the counting-mode stripper (which blanks literals too) would be wrong
+        # here: -CommentsOnly is the mode that answers THIS question.
+        $code = Remove-RustProse -Text $raw -CommentsOnly
+        if ($code) { [void]$corpus.AppendLine($code) }
     }
     $text = $corpus.ToString()
     $unreferenced = @()
@@ -998,26 +1039,42 @@ function Test-NoSchemaDirectory {
         and `additionalProperties: false` meant no real v2 document validated)
         and NOTHING read them. Deleting the files with no guard leaves the same
         drift one `git checkout` away, so this pins the ABSENCE: the directory
-        must not exist and no source, tool or config file may name `schemas/`.
+        must not exist and no CODE may read a path under it. A COMMENT naming it
+        is allowed and counted, because ADR-0023 has to be explainable next to the
+        code it describes - the first version forbade the string anywhere in a
+        source file, which meant an explanatory comment failed the gate.
     #>
     param([string]$Root = $RepoRoot)
     if (Test-Path (Join-Path $Root "schemas")) {
         return Write-Fail "schemas/ exists again - a JSON Schema copy must not return without a reader (ADR-0023: the Rust types in anim_project/anim_commands ARE the contract)"
     }
     $offenders = @()
+    $documented = 0
     foreach ($f in (Get-WorkspaceSources -Root $Root)) {
         # This gate file documents the rule and must be allowed to name the path
         # it forbids; excluding it is the difference between a guard and a
         # self-inflicted failure.
         if ($f.Path -eq 'tools/verify_release.ps1') { continue }
-        $t = Get-Content $f.Full -Raw
-        if ($t -and $t.Contains('schemas/')) { $offenders += $f.Path }
+        $raw = Get-Content $f.Full -Raw
+        if (-not $raw) { continue }
+        # WHAT ACTUALLY MATTERS: no CODE may depend on the deleted directory.
+        # The first version of this check scanned raw text, so a comment
+        # EXPLAINING the ADR-0023 decision failed the gate - which forced the
+        # ledger to avoid naming the thing it records, and is the same
+        # punctuation-pinning defect this tier has been removing all pass (it
+        # caught me twice: once in the suppression register, once here, in my own
+        # new test's comment). Now: code is scanned after Remove-RustProse, and a
+        # prose mention is counted and DISCLOSED instead of failing, so the pass
+        # line never claims more than it checked.
+        $code = Remove-RustProse -Text $raw -CommentsOnly
+        if ($code.Contains('schemas/')) { $offenders += $f.Path }
+        elseif ($raw.Contains('schemas/')) { $documented++ }
     }
     if ($offenders.Count -gt 0) {
-        $offenders | ForEach-Object { Write-Host "    $_ references schemas/" -ForegroundColor Red }
-        return Write-Fail "dangling schemas/ references - point them at the Rust types instead (ADR-0023)"
+        $offenders | ForEach-Object { Write-Host "    $_ has CODE that reads schemas/" -ForegroundColor Red }
+        return Write-Fail "dangling schemas/ references in code - point them at the Rust types instead (ADR-0023)"
     }
-    Write-Pass "schemas/ is gone and no source, tool or config file names it"
+    Write-Pass "schemas/ is gone; no code path names it ($documented file(s) document the deletion in prose)"
     return $true
 }
 
@@ -1326,7 +1383,10 @@ function Invoke-SelfTest {
     if ($script:Failures -eq 0) { $missed += "a suppression REMOVED without lowering the baseline passed (register can rot upward)" }
     Remove-Item -Recurse -Force $t
 
-    # 9c. schemas/ must stay absent, and no source may name it
+    # 9c. schemas/ must stay absent, and no CODE may depend on it. Prose that
+    #     DOCUMENTS the deletion is allowed and counted (control below asserts
+    #     both halves, because a guard that only ever rejects cannot tell the
+    #     reader whether it is still looking at all).
     $t = New-TempRepo
     $script:Failures = 0
     $null = Test-NoSchemaDirectory -Root $t
@@ -1339,10 +1399,18 @@ function Invoke-SelfTest {
     Remove-Item -Recurse -Force $t
     $t = New-TempRepo
     New-Item -ItemType Directory -Path (Join-Path $t "crates\lib3\src") -Force | Out-Null
-    Set-Content -Path (Join-Path $t "crates\lib3\src\lib.rs") -Value "//! see schemas/thing.json for the contract`n"
+    # (i) CODE that opens the deleted path - the defect the guard exists for.
+    Set-Content -Path (Join-Path $t "crates\lib3\src\lib.rs") -Value 'pub fn contract() -> String { let p = "../../../schemas/thing.json"; p.to_string() }'
     $script:Failures = 0
     $null = Test-NoSchemaDirectory -Root $t
-    if ($script:Failures -eq 0) { $missed += "a source file naming schemas/ passed while the directory is deleted (dangling contract reference)" }
+    if ($script:Failures -eq 0) { $missed += "a source file with CODE naming schemas/ passed while the directory is deleted (dangling contract reference)" }
+    # (ii) the SAME path in a comment only - must pass, and must be counted as
+    #      documentation rather than silently ignored, or ADR-0023 cannot be
+    #      explained anywhere near the code it describes.
+    Set-Content -Path (Join-Path $t "crates\lib3\src\lib.rs") -Value "//! schemas/ was deleted; the Rust types are the contract (ADR-0023)`npub fn ok() {}`n"
+    $script:Failures = 0
+    $null = Test-NoSchemaDirectory -Root $t
+    if ($script:Failures -ne 0) { $missed += "a comment merely EXPLAINING the schemas/ deletion failed the guard - prose cannot be a code dependency" }
     Remove-Item -Recurse -Force $t
 
     # 9d. unreferenced data file must fail; allowlisting it must pass
@@ -1358,6 +1426,23 @@ function Invoke-SelfTest {
     $script:Failures = 0
     $null = Test-ReferencedDataFiles -Root $t
     if ($script:Failures -ne 0) { $missed += "a properly allowlisted data file was still rejected" }
+    # THE REFERENCE MUST BE CODE. Removing the waiver and naming the file ONLY in
+    # a comment has to fail: the raw-text corpus this check used to build counted
+    # a `//! see config/x.toml` sentence as a code path opening the file, which is
+    # the same fiction the guard exists to catch (schemas/project/project_v1.schema.json
+    # sat behind nothing but comments while its pinned version was already wrong).
+    # Naming it in a STRING LITERAL must pass, because that is the real
+    # dependency - so the pair pins both directions of the strip.
+    Set-Content -Path (Join-Path $t "tools\unreferenced_data_allowed.txt") -Value "# none yet"
+    New-Item -ItemType Directory -Path (Join-Path $t "crates\data\src") -Force | Out-Null
+    Set-Content -Path (Join-Path $t "crates\data\src\lib.rs") -Value "//! opened via config/orphan_config.toml when needed`npub fn nothing() {}`n"
+    $script:Failures = 0
+    $null = Test-ReferencedDataFiles -Root $t
+    if ($script:Failures -eq 0) { $missed += "a data file named only in a COMMENT counted as referenced - prose satisfied the guard" }
+    Set-Content -Path (Join-Path $t "crates\data\src\lib.rs") -Value 'pub const CONFIG: &str = "config/orphan_config.toml";'
+    $script:Failures = 0
+    $null = Test-ReferencedDataFiles -Root $t
+    if ($script:Failures -ne 0) { $missed += "a data file named in a STRING LITERAL was reported unreferenced - the strip is eating the literals that ARE the dependency" }
     Remove-Item -Recurse -Force $t
 
     # 9e. weak-assertion ratchet: new one must fail, matched ceiling must pass,

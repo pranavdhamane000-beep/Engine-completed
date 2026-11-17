@@ -72,15 +72,19 @@
 #     and none hides a second reference the scanner mis-attributed. Zero false
 #     orphans found; the register is safe to work from.
 #     What this does NOT settle is the opposite direction (a useless item counted
-#     as used because a COMMENT names it) - disclosed above as deliberate. A
-#     quantification attempt with a crude awk comment-stripper produced 609
-#     candidates and was thrown out: it mis-handled string literals and did not
-#     scope by crate, so it over-counts wildly (it flagged words like `Build` and
-#     `AND` whose declarations come from code samples inside test strings). The
-#     number is only trustworthy from Remove-RustProse, which understands Rust
-#     strings and nested comments, so that measurement belongs in
-#     -DeadSurfaceReport, not in a shell one-liner. Recorded as an open measurement
-#     rather than quoted as a figure.
+#     as used because a COMMENT names it) - now MEASURED instead of merely
+#     disclosed: `Measure-DeadSurface` builds a second census with
+#     `Remove-RustProse -CommentsOnly` (comments blanked, string literals kept) and
+#     reports **12 items** whose only mentions outside their own declaration sit in
+#     prose, i.e. a code-only sweep would call 109 items orphans rather than 97.
+#     Printed by -DeadSurfaceReport ("PROSE-ONLY ...") and in the gate's own pass
+#     line, and NOT ratcheted: many of the 12 are legitimately-documented API
+#     (e.g. a field named only in its own doc comment), so the number is the size
+#     of the blind spot, not a work list. An earlier attempt to measure this with a
+#     crude awk stripper produced 609 candidates and was discarded: it mis-handled
+#     string literals and ignored crate scoping, flagging words like `Build` and
+#     `AND` whose "declarations" are code samples inside test strings. A number from
+#     the wrong stripper is worse than no number.
 #   * -13 after ADR-0023 removed reader-less `*VERSION` constants
 #     (crates/anim_core/tests/version_discipline.rs); 7 of them were listed here.
 #   * -2 (anim_camera::set_override, anim_camera::clear_override) after

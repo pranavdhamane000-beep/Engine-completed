@@ -687,6 +687,22 @@ function Measure-DeadSurface {
             $n = $m.Value
             $bucket[$n] = 1 + [int]$bucket[$n]
         }
+        # SECOND census: the SAME corpus with comments blanked and string literals
+        # kept (Remove-RustProse -CommentsOnly). Comparing the two tells us which
+        # items are kept alive by PROSE rather than by code - the leniency this
+        # register has always disclosed in words ("a doc-comment mention can hide a
+        # real one") and never measured. Measured here because a disclosed
+        # limitation with no number attached is still an unmeasured claim, and
+        # because an ad-hoc shell stripper produced a wild, wrong figure (609) by
+        # mangling string literals - see tools/orphan_exports.txt.
+        $codeKey = "$($f.Crate)|$($f.Role)|code"
+        $cbucket = $seen[$codeKey]
+        if (-not $cbucket) { $cbucket = @{}; $seen[$codeKey] = $cbucket }
+        $codeText = if ($f.Full -match '\.rs$') { Remove-RustProse -Text $text -CommentsOnly } else { $text }
+        foreach ($m in $ident.Matches($codeText)) {
+            $n = $m.Value
+            $cbucket[$n] = 1 + [int]$cbucket[$n]
+        }
         if ($f.Role -eq 'src') {
             foreach ($m in [regex]::Matches($text, $declRegex)) {
                 $name = $m.Groups[1].Value
@@ -697,6 +713,7 @@ function Measure-DeadSurface {
     }
     $orphans = @()
     $internalOnly = @()
+    $commentSupported = @()
     $externalRef = 0
     foreach ($dkey in $decls.Keys) {
         $parts = $dkey -split '\|'
@@ -705,13 +722,34 @@ function Measure-DeadSurface {
         $outside = 0
         $insideSrc = 0
         $insideDev = 0
+        $codeOutside = 0
+        $codeInsideSrc = 0
+        $codeInsideDev = 0
         foreach ($key in $seen.Keys) {
             $kp = $key -split '\|'
+            if ($kp.Count -eq 3) { continue }   # the -CommentsOnly census, below
             $count = [int]$seen[$key][$name]
             if ($count -eq 0) { continue }
             if ($kp[0] -ne $crate) { $outside += $count }
             elseif ($kp[1] -eq 'dev') { $insideDev += $count }
             else { $insideSrc += $count }
+        }
+        foreach ($key in $seen.Keys) {
+            $kp = $key -split '\|'
+            if ($kp.Count -ne 3) { continue }
+            $count = [int]$seen[$key][$name]
+            if ($count -eq 0) { continue }
+            if ($kp[0] -ne $crate) { $codeOutside += $count }
+            elseif ($kp[1] -eq 'dev') { $codeInsideDev += $count }
+            else { $codeInsideSrc += $count }
+        }
+        # An item is "kept alive by prose" when the raw sweep calls it used but the
+        # code-only sweep calls it an orphan: every reference outside its own
+        # declaration line sits in a comment.
+        if (($outside -gt 0) -or ($insideSrc -gt 1) -or ($insideDev -gt 0)) {
+            if (($codeOutside -eq 0) -and ($codeInsideSrc -le 1) -and ($codeInsideDev -eq 0)) {
+                $commentSupported += "$crate::$name"
+            }
         }
         if ($outside -gt 0) { $externalRef++; continue }
         # Inside src: the declaration itself accounts for one occurrence, plus
@@ -721,10 +759,11 @@ function Measure-DeadSurface {
         else { $orphans += "$crate::$name" }
     }
     return @{
-        Orphans      = @($orphans | Sort-Object)
-        InternalOnly = @($internalOnly | Sort-Object)
-        Declared     = $decls.Count
-        ExternalRef  = $externalRef
+        Orphans          = @($orphans | Sort-Object)
+        InternalOnly     = @($internalOnly | Sort-Object)
+        Declared         = $decls.Count
+        ExternalRef      = $externalRef
+        CommentSupported = @($commentSupported | Sort-Object)
     }
 }
 
@@ -791,8 +830,8 @@ function Test-DeadSurface {
         $drift | ForEach-Object { Write-Host "    $_" -ForegroundColor Red }
         return Write-Fail "$BaselineFile header numbers disagree with the scan (ADR-0023: an unenforced register number is a claim, not a measurement)"
     }
-    Write-Pass ("orphaned pub items: {0} (register records {4}); {1} internal-only, {2} of {3} declared items consumed cross-crate" -f `
-            $m.Orphans.Count, $m.InternalOnly.Count, $m.ExternalRef, $m.Declared, $recorded['orphans'])
+    Write-Pass ("orphaned pub items: {0} (register records {4}); {1} internal-only, {2} of {3} declared items consumed cross-crate; {5} of those are referenced ONLY in comments, so a code-only sweep would call them orphans (disclosed leniency, ADR-0023)" -f `
+            $m.Orphans.Count, $m.InternalOnly.Count, $m.ExternalRef, $m.Declared, $recorded['orphans'], @($m.CommentSupported).Count)
     return $true
 }
 
@@ -1614,6 +1653,13 @@ if ($DeadSurfaceReport) {
     $m = Measure-DeadSurface -Root $RepoRoot
     Write-Host "declared=$($m.Declared) consumed_cross_crate=$($m.ExternalRef) internal_only=$($m.InternalOnly.Count) orphans=$($m.Orphans.Count)"
     $m.Orphans | ForEach-Object { Write-Host "ORPHAN $_" }
+    # The leniency, measured: items the raw sweep calls USED whose only
+    # mentions outside the declaration sit in a comment. Printed for review,
+    # never ratcheted - the point is that the register can now say HOW MUCH it
+    # understates instead of only that it might.
+    $proseCount = @($m.CommentSupported).Count
+    Write-Host "comment-only-referenced ($proseCount): would be orphans under a code-only sweep"
+    $m.CommentSupported | ForEach-Object { Write-Host "  PROSE-ONLY $_" }
     exit 0
 }
 
@@ -1721,7 +1767,7 @@ try {
                     if (-not (Test-FieldPresent -Object $r2 -Name $f)) { $null = Write-Fail "report 2 missing field $f"; continue }
                     if ($r1.$f -ne $r2.$f) { $null = Write-Fail "determinism mismatch in ${f}: $($r1.$f) vs $($r2.$f)" }
                 }
-                Write-Pass "10,000-frame determinism: both runs identical"
+                Write-Pass "10,000-frame determinism: both runs identical (SCOPE LIMIT, ADR-0023 §7: the runner's artifacts are BLAKE3 over frame indices, not simulation state - this line proves the runner is reproducible and says nothing about the engine's determinism; see task #12 and characterization_the_determinism_hashes_ignore_scene_content_entirely)"
             }
         }
     } else {

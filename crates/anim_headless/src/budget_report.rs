@@ -84,7 +84,13 @@ fn main() {
     }
 
     // 4. Render loop with periodic budget reporting.
-    let frame = smoke_frame(1.0);
+    let frame = diagnostic_frame(DIAGNOSTIC_NODES, DIAGNOSTIC_PARTICLES);
+    println!(
+        "Frame: {} items extracted from {} scene nodes + {} sim particles",
+        frame.items.len(),
+        DIAGNOSTIC_NODES,
+        DIAGNOSTIC_PARTICLES
+    );
     for i in 0..60 {
         let _scene =
             renderer.render_scene(&device, &queue, &frame).expect("frame render failed");
@@ -128,50 +134,209 @@ fn main() {
     println!("\n=== budget_report completed ===");
 }
 
-/// Minimal smoke frame (same pattern as tests/smoke.rs).
-fn smoke_frame(aspect: f64) -> anim_render::RenderFrame {
-    use anim_render::draw_list::{DrawItem, RenderFrame};
-    use anim_render::graph::{MATERIAL_ORDERED_2D, MATERIAL_TRANSPARENT};
-    use anim_render::{AlphaMode, CameraMatrices, RenderQuality};
-    use glam::Mat4;
+/// How much scene the diagnostic renders. The numbers are arbitrary; the
+/// PROVENANCE is not — see `diagnostic_frame`.
+const DIAGNOSTIC_NODES: usize = 24;
+const DIAGNOSTIC_PARTICLES: usize = 8;
 
-    let camera = CameraMatrices::eval2d(None, aspect).expect("default camera");
-    let jump = Mat4::IDENTITY;
-    let items = vec![
-        DrawItem {
-            entity: anim_core::NodeId::new_v4(),
-            draw_index: 0,
-            layer_order: 0,
-            material_pass: MATERIAL_ORDERED_2D,
-            view_depth: 0.0,
-            current_transform: jump,
-            previous_transform: jump,
-            alpha_mode: AlphaMode::Straight,
-            opacity: 1.0,
-            tint: [1.0, 0.0, 0.0, 1.0],
-            velocity_valid: false,
-        },
-        DrawItem {
-            entity: anim_core::NodeId::new_v4(),
-            draw_index: 0,
-            layer_order: 1,
-            material_pass: MATERIAL_TRANSPARENT,
-            view_depth: 0.0,
-            current_transform: jump,
-            previous_transform: jump,
-            alpha_mode: AlphaMode::Premultiplied,
-            opacity: 1.0,
-            tint: [0.5, 1.0, 0.5, 0.5],
-            velocity_valid: false,
-        },
-    ];
-    RenderFrame {
+/// The scene + sim the diagnostic renders, built deterministically.
+///
+/// Determinism is the point of the id scheme: the previous version of this file
+/// handed the renderer two hand-written `DrawItem`s whose `entity` came from
+/// `NodeId::new_v4()`, so EVERY RUN of the "live diagnostic" registered a
+/// different resource identity set — which is exactly why nobody noticed the
+/// frame had no producer. `WP07 chunk 2 — 9 registered GPU resources` in the
+/// ledger is a claim about a shape that changed per invocation.
+fn diagnostic_inputs(
+    node_count: usize,
+    particle_count: usize,
+) -> (anim_scene::snapshot::SceneSnapshot, anim_sim::state::SimulationFrame) {
+    use anim_scene::snapshot::{EvaluatedNode, SceneSnapshot};
+
+    let nodes: Vec<EvaluatedNode> = (0..node_count)
+        .map(|i| EvaluatedNode {
+            id: anim_core::NodeId::from_u128(
+                0x0b00_0000_0000_0000_0000_0000_0000_0000_u128 + i as u128,
+            ),
+            parent: None,
+            world_transform: anim_scene::hierarchy::IDENTITY,
+            z: i as f64 * 0.5,
+            opacity: 1.0 - (i as f64 / 100.0),
+            visible: true,
+            asset: Some(anim_core::AssetId::from_u128(1 + i as u128)),
+        })
+        .collect();
+    let scene = SceneSnapshot {
+        scene_id: anim_core::SceneId::from_u128(0x5ce0e),
         revision: anim_core::Revision::FIRST,
+        position: anim_core::FramePos::new(0, anim_core::Rational::zero())
+            .expect("integral frame position"),
+        time: anim_core::Rational::zero(),
+        nodes: nodes.into(),
+        cameras: Vec::new().into(),
+        audio_cues: Vec::new().into(),
+        simulation_inputs: Vec::new().into(),
+        events: Vec::new().into(),
+    };
+    let particles = (0..particle_count)
+        .map(|i| anim_sim::state::ParticleDraw {
+            // Kept in a disjoint id range from the nodes: extraction refuses a
+            // particle whose derived entity id collides with a node identity.
+            id: 0x0f00_0000_0000_0000_0000_0000_0000_0000_u128 + i as u128,
+            emitter: anim_core::NodeId::from_u128(
+                0x0b00_0000_0000_0000_0000_0000_0000_0000_u128,
+            ),
+            position: [i as f32 * 0.1, 0.25, 0.0],
+            previous_position: [i as f32 * 0.1, 0.25, 0.0],
+            size: 0.2,
+            rotation: 0.0,
+            age_ticks: 2 + i as u64,
+            age_frac: 0.5,
+        })
+        .collect();
+    let sim = anim_sim::state::SimulationFrame {
         tick: anim_sim::SimTick(0),
-        items,
-        camera,
-        camera_id: None,
-        cut: true,
-        quality: RenderQuality::Preview,
+        particles,
+        bodies: Vec::new(),
+    };
+    (scene, sim)
+}
+
+/// The frame this diagnostic renders, produced by THE PRODUCTION EXTRACTION
+/// PATH (`anim_render::draw_list::extract_frame`) rather than by hand-writing
+/// `DrawItem`s in shipped code.
+///
+/// WHY THIS IS A REPAIR AND NOT A TIDY-UP: a hand-built frame asserts whatever
+/// its author typed. The two items here claimed a transparent, premultiplied
+/// item with tint `[0.5, 1.0, 0.5, 0.5]` and `layer_order: 1` — a shape the
+/// extractor never produces (particles get the particle layer band and an
+/// opaque premultiplied tint, and node items get `tint = [1,1,1,opacity]` with
+/// `AlphaMode::Straight`). So the memory/budget machinery under test was being
+/// fed a fiction: nothing in the diagnostic could catch an extraction change
+/// (a new pass, a new layer rule, a new alpha contract) because the diagnostic
+/// never called extraction. ADR-0023 T3.goldens item: goldens and diagnostics
+/// driven through real entry points.
+fn diagnostic_frame(node_count: usize, particle_count: usize) -> anim_render::RenderFrame {
+    let (scene, sim) = diagnostic_inputs(node_count, particle_count);
+    anim_render::draw_list::extract_frame(
+        &scene,
+        &sim,
+        &anim_render::draw_list::PreviousFrameState::fresh(),
+        anim_render::RenderQuality::Preview,
+    )
+    .expect("the diagnostic inputs must extract cleanly")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The frame must be the extractor's output, item for item: identity,
+    /// pass, alpha contract and tint all come from `draw_list.rs`, not from
+    /// anything this file types.
+    #[test]
+    fn the_diagnostic_frame_is_produced_by_the_production_extractor() {
+        let frame = diagnostic_frame(DIAGNOSTIC_NODES, DIAGNOSTIC_PARTICLES);
+        let (scene, sim) = diagnostic_inputs(DIAGNOSTIC_NODES, DIAGNOSTIC_PARTICLES);
+
+        assert_eq!(
+            frame.items.len(),
+            scene.nodes.len() + sim.particles.len(),
+            "every visible asset-bearing node plus every particle must reach the \
+             frame - a count that is not DERIVED from the inputs is the old \
+             hand-written shape coming back"
+        );
+
+        let base = 0x0b00_0000_0000_0000_0000_0000_0000_0000_u128;
+        for (i, node) in scene.nodes.iter().enumerate() {
+            let item = frame
+                .items
+                .iter()
+                .find(|it| it.entity == node.id)
+                .unwrap_or_else(|| panic!("node {} produced no item", i));
+            assert_eq!(item.entity, anim_core::NodeId::from_u128(base + i as u128));
+            assert_eq!(
+                item.material_pass,
+                anim_render::graph::MATERIAL_ORDERED_2D,
+                "node items belong to the ordered-2D pass"
+            );
+            assert_eq!(
+                item.alpha_mode,
+                anim_render::AlphaMode::Straight,
+                "the MVP material contract decodes straight alpha in this pass"
+            );
+            // The extractor's own rule: tint carries the node opacity, so a
+            // hand-picked tint (the pre-repair `[1,0,0,1]` / `[0.5,1,0.5,0.5]`)
+            // cannot survive this assertion.
+            assert_eq!(
+                item.tint,
+                [1.0, 1.0, 1.0, node.opacity as f32],
+                "item {} tint is not the extractor's node-opacity rule",
+                i
+            );
+            assert_eq!(item.opacity, node.opacity as f32);
+        }
+
+        for p in &sim.particles {
+            let item = frame
+                .items
+                .iter()
+                .find(|it| it.entity == anim_core::NodeId::from_u128(p.id))
+                .unwrap_or_else(|| panic!("particle {} produced no item", p.id));
+            assert_eq!(item.entity, anim_core::NodeId::from_u128(p.id));
+            assert_eq!(item.material_pass, anim_render::graph::MATERIAL_TRANSPARENT);
+            assert_eq!(item.alpha_mode, anim_render::AlphaMode::Premultiplied);
+            assert!(
+                item.layer_order >= anim_render::graph::PARTICLE_LAYER_ORDER,
+                "particles must land in the particle layer band, above every node"
+            );
+        }
+    }
+
+    /// Two runs must agree byte for byte. The pre-repair frame could not: its
+    /// entities were fresh UUIDs, so the "live" diagnostic registered different
+    /// identities on every invocation while its ledger row reported a fixed
+    /// resource count.
+    #[test]
+    fn the_diagnostic_inputs_are_deterministic_across_runs() {
+        let a = diagnostic_frame(DIAGNOSTIC_NODES, DIAGNOSTIC_PARTICLES);
+        let b = diagnostic_frame(DIAGNOSTIC_NODES, DIAGNOSTIC_PARTICLES);
+        assert_eq!(a.items, b.items, "the diagnostic frame changed between runs");
+        assert!(!a.items.is_empty(), "the comparison above would pass on two empty frames");
+    }
+
+    /// NON-VACUITY: hide every node and the node items must disappear while the
+    /// particles remain. Without this, the counts asserted above could be
+    /// constants this file types rather than what extraction decided.
+    #[test]
+    fn control_hiding_the_nodes_leaves_only_the_particle_items() {
+        let (scene, sim) = diagnostic_inputs(DIAGNOSTIC_NODES, DIAGNOSTIC_PARTICLES);
+        // `SceneSnapshot::nodes` is an `Arc<[EvaluatedNode]>` (share-by-design),
+        // so "hide everything" is a rebuilt snapshot rather than a mutation.
+        let hidden: Vec<anim_scene::snapshot::EvaluatedNode> = scene
+            .nodes
+            .iter()
+            .map(|node| {
+                let mut n = node.clone();
+                n.visible = false;
+                n
+            })
+            .collect();
+        let scene =
+            anim_scene::snapshot::SceneSnapshot { nodes: hidden.into(), ..scene.clone() };
+        assert_eq!(scene.nodes.len(), DIAGNOSTIC_NODES);
+        let frame = anim_render::draw_list::extract_frame(
+            &scene,
+            &sim,
+            &anim_render::draw_list::PreviousFrameState::fresh(),
+            anim_render::RenderQuality::Preview,
+        )
+        .expect("an all-hidden scene still extracts");
+        assert_eq!(
+            frame.items.len(),
+            sim.particles.len(),
+            "hiding every node changed nothing - the item set is not coming from \
+             the extractor"
+        );
     }
 }

@@ -325,6 +325,7 @@ dependencies = [
  "anim_export",
  "anim_project",
  "anim_render",
+ "anim_scene",
  "anim_sim",
  "anyhow",
  "blake3",

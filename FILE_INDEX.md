@@ -6,6 +6,11 @@ Root: Fight animation/animation_engine/
 ## TOP-LEVEL
 - `Cargo.toml`
 - `Cargo.lock`
+- `.gitattributes` — pins the frozen acceptance fixtures and
+  `tools/scene_content_waivers.txt` to `eol=lf`; `benchmarks/scenes/*/manifest.json`
+  and `scene.frozen` are compared BYTE-FOR-BYTE against what
+  `anim_test_support::scenes` emits, and this machine's `core.autocrlf=true`
+  would otherwise hand that comparison CRLF files (ADR-0023 §8).
 - `HANDOVER.md`
 - `ROADMAP.md`
 - `STATUS.md`

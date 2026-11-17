@@ -5,9 +5,9 @@
 #         | reason | revisit condition
 #
 # WHY THIS FILE EXISTS. `anim_test_support::scenes::bundle()` (crates/anim_test_support/
-# src/scenes.rs:198-230) takes node/track/event NUMBERS AS ARGUMENTS and writes them
-# straight into the manifest, while the document it returns is
-# `fixed_document(fps)` - a fresh, EMPTY ProjectDocument. Nothing inserts a scene, a
+# src/scenes.rs) used to take node/track/event NUMBERS AS ARGUMENTS and write them
+# straight into the manifest, while the document it returned was
+# `fixed_document(fps)` - a fresh, EMPTY ProjectDocument. Nothing inserted a scene, a
 # node, a property track or an event. Measured, all five scenes:
 #
 #     claimed 4/4/2 (test_a) ... 0/0/0 measured, in every one of the five
@@ -15,7 +15,7 @@
 #     benchmarks/scenes/*/scene.frozen == project id line + scene id line + manifest JSON
 #                                  (no document is serialised into the fixture at all)
 #
-# So the §20.13 "acceptance shape" numbers are TARGETS, not measurements - the manifests
+# So the §20.13 "acceptance shape" numbers were TARGETS, not measurements - the manifests
 # say so themselves ("Content synthesis deferred to WP12+", "documents the ACCEPTANCE
 # SHAPE"), and that is legitimate. What was NOT legitimate was that no artifact anywhere
 # compared the target with the content, so every downstream claim inherits an empty
@@ -25,6 +25,19 @@
 # "simulation" and "event" hashes. Recorded as its own defect in ADR-0023; it is
 # cross-WP integration work, not a verification repair.
 #
+# WHAT CHANGED (WP22 Tier 3, task #13). `bundle()` now takes a `SceneContent` and builds
+# the document FIRST. test_a and test_d are `SceneContent::Bodies`, which emits real
+# parented 4-joint characters (root -> torso -> arm_upper -> arm_lower) with one authored
+# keyframe track per joint and event definitions whose `source` is a root joint of one of
+# those bodies. Measured, they now equal their claims: test_a 4/4/2, test_d 8/8/6. Their
+# waiver rows are therefore DELETED - this file carries gaps, not successes.
+#
+# test_b, test_c and test_e stay `SceneContent::NotSynthesized` on purpose. Their §20.13
+# shape is hands/face rigging, prop sockets and 2.5D cinematic layers: real art-system
+# structures that no verification-only pass can invent, and filler nodes minted to make a
+# counter agree would replace a known gap with a fake acceptance scene - the exact trade
+# this tier has been reversing everywhere else. Their rows below are the honest state.
+#
 # RULE ENFORCED BY tests/scene_content_truth.rs:
 #   * measured == claimed            -> the scene must NOT be listed here (prune it);
 #   * measured != claimed            -> a waiver must exist AND its measured triple must
@@ -33,9 +46,10 @@
 #                                        riding an old waiver;
 #   * a listed scene with no content  -> still needs the waiver, with a reason.
 # This is a ratchet in both directions, same as tools/unlinked_crates_allowed.txt.
+# Counts alone are not accepted as "content": tests/scene_content_truth.rs also asserts
+# the SHAPE (chain parentage, distinct character roots, every track authored, every event
+# source present in the scene), so a row cannot be retired by stuffing anonymous nodes.
 
-test_a | 4/4/2 | 0/0/0 | manifest is an acceptance shape; no scene content is synthesized by scenes::bundle() | the scene builds nodes+property tracks+events, or §20.13 acceptance is explicitly descoped by the user
-test_b | 6/8/3 | 0/0/0 | as test_a (hands/face content deferred with the rig+face systems) | as test_a
-test_c | 3/3/4 | 0/0/0 | as test_a (weapon attachment content deferred) | as test_a
-test_d | 8/8/6 | 0/0/0 | as test_a (two-character coordination content deferred) | as test_a
-test_e | 10/10/8 | 0/0/0 | as test_a (cinematic camera/markers content deferred) | as test_a
+test_b | 6/8/3 | 0/0/0 | manifest is an acceptance shape; hands/face rig+viseme content needs the character/face art systems, which are out of Tier 3 scope | content synthesized through those systems, or §20.13 acceptance explicitly descoped by the user
+test_c | 3/3/4 | 0/0/0 | as test_b (prop socket/attachment content deferred with the asset-attachment system) | as test_b
+test_e | 10/10/8 | 0/0/0 | as test_b (cinematic camera layers/markers content deferred with the 2.5D layer system) | as test_b

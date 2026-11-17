@@ -16,6 +16,5 @@
     "lights": 0
   },
   "image_tolerance": 2,
-  "pcm_tolerance": 0,
-  "content_note": "Finger pose, expression/viseme tracks, close-up drawing override at exact frames. Content synthesis deferred to WP13+ (hand/face/viseme systems). This manifest documents the ACCEPTANCE SHAPE per §20.13; hashes below are for the frozen metadata bundle only."
+  "pcm_tolerance": 0
 }

@@ -359,6 +359,9 @@ them visible to any check that existed before.
    claims to emit them. (The inference this test first encoded — that the two
    fixtures disagreed with each other — was wrong, and the run said so; the
    assertion now pins the measured truth: they agree, and both exceed the model.)
+   **REPAIRED in §8 below: the key is deleted from all ten fixture files and
+   `SceneManifest` now refuses un-modelled fields, so the artifacts are
+   byte-reproducible from the builder.**
 3. **The §20.7 determinism runner does not simulate.**
    `crates/anim_headless/src/cli.rs:261-330` parses the two ids out of
    `scene.frozen`, discards both, ignores the manifest, and hashes
@@ -428,3 +431,146 @@ not verified to have been applied is not evidence.**
 then WP22 proper (spec §44 — Level 3 capability matrix + RTX 3050A telemetry
 envelope) and the cross-WP integration backlog; D-10 pen probe still owed before
 any "editor done" claim.
+
+## 8. Task #13, done in the direction a verification pass can go
+
+#13 had two halves and they came apart differently.
+
+**The content half.** `bundle()` no longer writes a manifest and returns an
+empty document: it takes a `SceneContent` and builds the document from it.
+`Bodies { bodies, events }` emits `bodies` characters as real parent chains
+(`root → torso → arm_upper → arm_lower`, joint *n* a child of joint *n−1*), one
+authored 4-key track per joint on the property that joint animates, and
+`events` definitions whose `source` is a root joint that exists in the scene,
+with strictly increasing occurrence times. Test A = 1 body / 2 events, Test D =
+2 bodies / 6 events — the two scenes whose §20.13 wording ("hierarchical
+character", "two+ rigs") is expressible in raw `SceneData` today. Measured:
+A now agrees with its manifest at 4/4/2, D at 8/8/6, and both pass the engine's
+own `SceneData::validate_event_definitions`. Their waiver rows were DELETED,
+which is what the ratchet is for.
+
+B, C and E stay `SceneContent::NotSynthesized`, and their rows stay. Their
+acceptance shape is finger/viseme rigging, prop sockets and 2.5D camera layers:
+art-system structures that do not exist in raw `SceneData` semantics, and
+minting anonymous nodes to make three counters agree would have bought a fake
+acceptance scene in place of a known gap — the exact trade every other item in
+this tier was about reversing. The distinction is now encoded in the type, not
+in prose: `SceneContent` says which is which, `SceneBundle.content` carries it,
+and the truth test derives its expectations from that declaration rather than
+restating the numbers.
+
+**Counts are not enough, so they are not accepted.** A scene of four unparented
+nodes, one key each, with two events pointing off-scene satisfies 4/4/2 exactly.
+`shape_violations()` therefore checks parentage, one root per body, a
+single-child chain in joint order, one authored track per joint (≥2 keys, ≥2
+distinct values, times increasing, `PropertyTrack::validate()` ok) and in-scene
+event sources with order to test. It is tested against filler built *in the test
+file* — an independently written correct chain must pass, five defects must each
+be caught for the recorded reason: flat (roots), one-key tracks, constant
+tracks, a detached tail, a joint parented one level too high, an off-scene event
+source.
+
+Plant result, and it is the reason the rule exists: making the builder emit the
+right counts with `parent: None` on every joint left
+`every_scene_either_matches_its_manifest_or_is_waived…` **GREEN** and turned the
+shape test RED ("4 character roots for 1 body"). The count rule cannot see a
+hierarchy; the shape rule can.
+
+**The fixture half was a deletion, not a synthesis.** `content_note` was removed
+from all ten files and `SceneManifest` gained `#[serde(deny_unknown_fields)]`,
+so an un-modelled key is now a typed load error instead of a silent drop. The
+prose was not lost — the same information now lives twice where something reads
+it: `SceneContent` in the builder and `tools/scene_content_waivers.txt` in the
+register. `tests/scene_content_truth.rs` then pins **reproducibility byte for
+byte**: `manifest.json` equals `manifest_json()` exactly, the fixture loads into
+`SceneManifest` and round-trips back to the same bytes, and `scene.frozen`
+equals exactly the three-part text `determinism::frozen_scene_path()` writes.
+Two plants, each verified to have applied before its result was believed:
+`image_tolerance: 2 → 3` in the builder was caught by the byte comparison while
+the count rule stayed green (the tolerance is not in the triple), and deleting
+the `deny_unknown_fields` attribute was caught only by control (d) — so (a) and
+(d) cover different failures and neither is redundant.
+
+**The trap this tier keeps hitting, hit again and pinned.** `core.autocrlf=true`
+on this machine means a fresh checkout would hand those LF fixtures back as
+CRLF, and a byte-exact comparison would then fail for a reason that has nothing
+to do with the artifact's content — the same false red that already broke the
+WGSL layout control (§4 above). This time the *artifact* is what is pinned, not
+the assertion weakened: a new `.gitattributes` sets `text eol=lf` on
+`benchmarks/scenes/**/manifest.json`, `…/scene.frozen` and
+`tools/scene_content_waivers.txt`, and the test refuses any `\r` in a fixture
+with the instruction to fix the pin rather than normalize the comparison.
+
+**What #13 does NOT close.** The committed `scene.frozen` still contains no
+document — assertion (c) proves that in bytes — so the §20.7 runner is still
+blind to everything added here (#12 stands, unchanged: `frame * constants`).
+Task #13's remaining debt is B/C/E content, which is WP12+/WP13+ art-system work
+and stays waived. What changed for #12 is that the scene builder now *has* a
+document to put in the fixture, and the fixture is now byte-identical to what
+the code generates, so the day someone serializes one into `scene.frozen` the
+diff is a real change rather than a mystery — and
+`characterization_the_determinism_hashes_ignore_scene_content_entirely`
+(anim_headless) is the test that has to die when it does.
+
+**Two more measurements the content forced, both plant-verified.** Once the
+builder produces a document, this crate's own determinism story had to be
+re-measured rather than re-quoted:
+
+* `built_documents_are_deterministic_across_calls` — the file header promises
+  byte-stable content across fresh processes, and every assertion that existed
+  proved it about IDs and the manifest only. Plant: a `SystemTime` value inside
+  one event parameter left `bundles_are_deterministic_across_calls`, the
+  manifest comparison and `bundle_hash` equality **all green**, and only this
+  test failed ("TestA: the built document is not reproducible"). A
+  non-deterministic node, key or event identity would have shipped as an
+  acceptance scene nobody can reproduce.
+* `bundle_hash_covers_ids_and_manifest_and_not_the_document` — §20.6 keys
+  artifacts by this hash, and the hash never looked at content. The test states
+  the scope, with the ADR-0010 consequence in the failure message: plant
+  `bundle_hash` to include the document and it names the change of meaning
+  rather than letting every recorded frozen-scene digest quietly become a
+  content digest.
+
+`determinism::frozen_scene_path` also left `tools/orphan_exports.txt` — not by
+editing the register, but because assertion (c) now CALLS it. That is the
+ratchet behaving: the row went stale the moment the orphan gained a consumer,
+and the gate said so before anything was believed. Note the intermediate state,
+because it is this tier's whole thesis in miniature: the first version of that
+assertion named the helper only inside an assertion-message STRING, the raw
+census counted the mention, and the row went stale while nothing had actually
+gained a caller. The fix was the call, not the wording.
+
+**A gate run is a measurement of a TREE, and this slice made that true twice.**
+The second full run reported `test suite (debug) FAILED — 27 passed; 1 failed`,
+and the single failure was
+`scenes::tests::built_documents_are_deterministic_across_calls` at the moment a
+`SystemTime` plant was in `scenes.rs`: the run had started before the plant and
+compiled the crate while the plant was applied. Nothing was wrong with the
+engine, and nothing would have been wrong with the plant — the defect was that
+two things read and wrote the same tree at once, which is exactly the failure
+mode §6 recorded for the parallel sessions, reproduced here at a much smaller
+cost. Durable rule for this repository: **no source edit while a gate is
+running; if a run's numbers disagree with the tree you are holding, re-check the
+tree state at the run's start before believing either.** The third run, started
+after every plant was reverted and verified reverted (`grep -c SystemTime` = 0,
+`to_vec(&bundle.document)` = 0, `parent: if joint == 0 …` present,
+`image_tolerance: 2`, `deny_unknown_fields` present), is the one quoted in the
+gate log.
+
+**What that clean run measured, including the part that did not pass.** 1279
+tests debug and 1279 release, 0 failures; G5 goldens 8/8 and smoke 2/2 live with
+zero digest movement; clippy 47 == ceiling; orphan register 95 == the scan
+(was 96 — `frozen_scene_path` pruned by gaining the caller described above); the
+four WP00 probes written and contract-checked by the run itself; 10,000-frame
+determinism identical across two fresh processes, with this ADR's scope limit
+printed inside the pass line. **And it ended `GATE FAILED: 2 check(s)`**, both
+standing user-decision items rather than anything this slice introduced or could
+close: `benchmarks/scenes/long_export/long_export_project.anim.json` does not
+exist, and no packaging tree is staged. The `PASSED WITH 2 SKIPPED CHECKS` rows
+above it reached the same state by passing `-SkipLongExport
+-AllowUnstagedBinaries`, so both forms are recorded here: the flags change what
+was measured, and a "passed" produced by switching a check off is a different
+claim from a "passed" produced by running it.
+
+
+

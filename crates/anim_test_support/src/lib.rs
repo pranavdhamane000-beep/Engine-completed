@@ -15,6 +15,6 @@ pub mod scenes;
 
 pub use determinism::{RunArtifacts, RunConfig, TestError};
 pub use scenes::{
-    build, fixed_id, manifest_json, test_a_full_body, SceneBundle, SceneManifest,
-    TestSceneId,
+    build, fixed_id, manifest_json, test_a_full_body, SceneBundle, SceneContent,
+    SceneManifest, TestSceneId,
 };

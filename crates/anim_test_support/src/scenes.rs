@@ -50,7 +50,13 @@ impl TestSceneId {
 /// Scene manifest per spec §20.13: documents counts, resolution, duration,
 /// expected frames and APPROVED tolerances. Serialized to the frozen scene
 /// directory; performance is recorded FROM manifests, never asserted.
+///
+/// `deny_unknown_fields` is the reason `content_note` no longer exists in the
+/// fixtures: a key the Rust type does not model is read by nothing, survives no
+/// regeneration, and turns every committed manifest into data the code cannot
+/// reproduce. Now such a key is a load error instead of a silent drop.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SceneManifest {
     pub scene_id: TestSceneId,
     pub title: String,
@@ -88,6 +94,11 @@ pub struct SceneBundle {
     pub manifest: SceneManifest,
     /// Fixed scene id used INSIDE the document (stable across processes).
     pub scene_id: anim_core::id::SceneId,
+    /// What this builder was ASKED to synthesize. The truth test derives its
+    /// structural expectations from here instead of restating them, so a
+    /// builder that silently produces a different shape than it declares fails
+    /// rather than being measured against the test's own copy of the numbers.
+    pub content: SceneContent,
 }
 
 /// Parse a FIXED UUID constant into a typed id (deterministic primitive).
@@ -95,6 +106,154 @@ pub struct SceneBundle {
 pub fn fixed_id<T: std::str::FromStr>(constant: &str) -> T {
     T::from_str(constant)
         .unwrap_or_else(|_| panic!("typed-id constant must be a valid UUID: {constant}"))
+}
+
+/// Which acceptance structure a scene actually carries.
+///
+/// This exists because `bundle()` used to take the node/track/event NUMBERS and
+/// write them straight into the manifest while returning an empty document, so all
+/// five scenes claimed a shape and none had one (ADR-0023 §7, task #13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SceneContent {
+    /// Nothing is synthesized. The manifest still documents the §20.13 acceptance
+    /// shape, and `tools/scene_content_waivers.txt` must carry the row. B/C/E are
+    /// here on purpose: hand+face rigging, prop sockets and cinematic camera
+    /// layers are art-system structures, and inventing filler nodes just to make a
+    /// count assertion pass would replace a known gap with a fake acceptance —
+    /// the exact trade this tier has been reversing everywhere else.
+    NotSynthesized,
+    /// `bodies` complete 4-joint characters (root → torso → arm_upper → arm_lower),
+    /// each joint carrying one authored keyframe track, plus `events` event
+    /// definitions distributed across their roots. A = 1 body / 2 events,
+    /// D = 2 bodies / 6 events ("hierarchical character" / "two+ rigs").
+    Bodies { bodies: usize, events: usize },
+}
+
+/// The joints an acceptance body is built from, and the property each one is
+/// animated on (spec §20.13's "hierarchical character" wording).
+const CHAIN: [(&str, &str); 4] = [
+    ("root", "position.x"),
+    ("torso", "rotation"),
+    ("arm_upper", "rotation"),
+    ("arm_lower", "rotation"),
+];
+
+/// Fixed, deterministic node identity — never `new_v4` (this file's header rule:
+/// content hashes must be byte-stable across fresh processes).
+fn chain_id(body: usize, joint: usize) -> anim_core::NodeId {
+    anim_core::NodeId::from_u128(
+        0x5c0e_0000_0000_0000_0000_0000_0000_0000_u128 + (body * 16 + joint) as u128,
+    )
+}
+
+/// Four authored keys spread across the scene duration. The values are a pure
+/// function of (joint, key index) — no wall clock, no randomness, finite by
+/// construction so `PropertyValue::validate` cannot trip on them.
+fn authored_track(joint: usize, duration_frames: u64) -> anim_project::PropertyTrack {
+    use anim_project::{Easing, PropertyKey, PropertyValue};
+    let span = duration_frames.max(4);
+    let mut track = anim_project::PropertyTrack::new(Some(PropertyValue::Float(0.0)));
+    for step in 0..4i64 {
+        let frame = (step * (span as i64 / 4)).max(step);
+        let value = 0.05 * (joint as f64 + 1.0) * (step as f64 - 1.5);
+        track.upsert_key(PropertyKey {
+            time: anim_core::Rational::new(frame as i128, 1).expect("integral key time"),
+            value: PropertyValue::Float(value),
+            easing: Easing::Smooth,
+        });
+    }
+    track
+}
+
+/// One character as a real parent chain: `joint n` is a child of `joint n-1`,
+/// so this is hierarchy, not four unrelated nodes wearing a chain's name.
+fn chain_nodes(
+    body: usize,
+    label: &str,
+    duration_frames: u64,
+) -> Vec<(anim_core::NodeId, anim_project::scene::NodeData)> {
+    let mut out = Vec::with_capacity(CHAIN.len());
+    for (joint, (name, property)) in CHAIN.iter().enumerate() {
+        let mut properties = std::collections::BTreeMap::new();
+        properties.insert((*property).to_string(), authored_track(joint, duration_frames));
+        out.push((
+            chain_id(body, joint),
+            anim_project::scene::NodeData {
+                name: format!("{name}_{label}"),
+                parent: if joint == 0 { None } else { Some(chain_id(body, joint - 1)) },
+                asset: None,
+                properties,
+            },
+        ));
+    }
+    out
+}
+
+/// Event definitions on nodes that actually exist (the validator refuses a source
+/// node missing from the scene, and occurrence times must strictly increase).
+fn event_definitions(
+    bodies: usize,
+    count: usize,
+    duration_frames: u64,
+) -> Vec<(anim_core::EventDefinitionId, anim_project::scene::EventDefinition)> {
+    use anim_project::scene::{EventDefinition, EventKind};
+    let span = duration_frames.max(count as u64 + 2);
+    (0..count)
+        .map(|i| {
+            let body = i % bodies;
+            let kind = match i % 3 {
+                0 => EventKind::Spawn,
+                1 => EventKind::Cue,
+                _ => EventKind::Note,
+            };
+            let base = ((i as u64 + 1) * (span / (count as u64 + 1))) as i128;
+            let times = vec![
+                anim_core::Rational::new(base, 1).expect("integral time"),
+                anim_core::Rational::new(base + 1, 1).expect("integral time"),
+            ];
+            (
+                anim_core::EventDefinitionId::from_u128(
+                    0x5e0e_0000_0000_0000_0000_0000_0000_0000_u128 + i as u128,
+                ),
+                EventDefinition {
+                    name: format!("event_{i}_on_body_{body}"),
+                    kind,
+                    priority: i as i32,
+                    // Fired by the character's root joint, which is in the scene.
+                    source: chain_id(body, 0),
+                    asset: None,
+                    times,
+                    params: std::collections::BTreeMap::new(),
+                },
+            )
+        })
+        .collect()
+}
+
+/// The document the acceptance scenes are supposed to ship with.
+fn acceptance_document(
+    fps: (u32, u32),
+    scene_id: anim_core::SceneId,
+    duration_frames: u64,
+    bodies: usize,
+    events: usize,
+) -> ProjectDocument {
+    use anim_project::scene::SceneData;
+    let mut document = fixed_document(fps);
+    let mut nodes = std::collections::BTreeMap::new();
+    for body in 0..bodies {
+        for (id, data) in chain_nodes(body, &body.to_string(), duration_frames) {
+            nodes.insert(id, data);
+        }
+    }
+    let scene = SceneData {
+        name: format!("scene_{}", scene_id),
+        nodes,
+        events: event_definitions(bodies, events, duration_frames).into_iter().collect(),
+        ..SceneData::default()
+    };
+    document.scenes.insert(scene_id, scene);
+    document
 }
 
 /// Build a fresh document with FIXED project id and rate (deterministic).
@@ -121,6 +280,7 @@ pub fn test_a_full_body() -> SceneBundle {
         4,
         2,
         ResourceCounts { bones: 4, ..ResourceCounts::default() },
+        SceneContent::Bodies { bodies: 1, events: 2 },
     )
 }
 
@@ -138,6 +298,7 @@ pub fn test_b_hands_face() -> SceneBundle {
         8,
         3,
         ResourceCounts::default(),
+        SceneContent::NotSynthesized,
     )
 }
 
@@ -155,6 +316,7 @@ pub fn test_c_weapon() -> SceneBundle {
         3,
         4,
         ResourceCounts::default(),
+        SceneContent::NotSynthesized,
     )
 }
 
@@ -172,6 +334,7 @@ pub fn test_d_coordinated_fight() -> SceneBundle {
         8,
         6,
         ResourceCounts::default(),
+        SceneContent::Bodies { bodies: 2, events: 6 },
     )
 }
 
@@ -189,6 +352,7 @@ pub fn test_e_cinematic() -> SceneBundle {
         10,
         8,
         ResourceCounts::default(),
+        SceneContent::NotSynthesized,
     )
 }
 
@@ -206,7 +370,9 @@ fn bundle(
     tracks: u32,
     events: u32,
     resources: ResourceCounts,
+    content: SceneContent,
 ) -> SceneBundle {
+    let scene_id = fixed_id::<anim_core::id::SceneId>(scene_uuid);
     let manifest = SceneManifest {
         scene_id: id,
         title: title.to_string(),
@@ -222,11 +388,18 @@ fn bundle(
         image_tolerance: 2,
         pcm_tolerance: 0,
     };
-    SceneBundle {
-        document: fixed_document(fps),
-        manifest,
-        scene_id: fixed_id::<anim_core::id::SceneId>(scene_uuid),
-    }
+    // THE POINT OF THE SPLIT: the document is now built first and the manifest
+    // describes it, rather than the manifest being written from arguments and the
+    // document left empty. `SceneContent::NotSynthesized` still returns an empty
+    // document — deliberately, and `tests/scene_content_truth.rs` requires a
+    // waiver row for every scene whose counts do not match.
+    let document = match content {
+        SceneContent::NotSynthesized => fixed_document(fps),
+        SceneContent::Bodies { bodies, events } => {
+            acceptance_document(fps, scene_id, duration_frames, bodies, events)
+        }
+    };
+    SceneBundle { document, manifest, scene_id, content }
 }
 
 /// Build the bundle for a given test scene id.
@@ -298,5 +471,52 @@ mod tests {
         let result =
             std::panic::catch_unwind(|| fixed_id::<anim_core::id::SceneId>("not-a-uuid"));
         assert!(result.is_err(), "invalid UUID must panic");
+    }
+
+    /// Task #13 made the builder produce content, so the determinism claim above
+    /// has to be about the DOCUMENT or it is measuring the manifest twice:
+    /// `bundle_hash` covers project id + scene id + manifest only, so a
+    /// non-deterministic node, track or event identity would leave every existing
+    /// assertion in this file green while making the acceptance scenes unstable
+    /// across processes — which is the property this file's header exists to hold.
+    #[test]
+    fn built_documents_are_deterministic_across_calls() {
+        for t in TestSceneId::ALL {
+            let a = build(t);
+            let b = build(t);
+            assert_eq!(
+                serde_json::to_string(&a.document).expect("serialize document"),
+                serde_json::to_string(&b.document).expect("serialize document"),
+                "{t:?}: the built document is not reproducible - the synthesized content \
+                 must be fixed identities and pure functions of (body, joint, key), never \
+                 new_v4 or a clock"
+            );
+        }
+    }
+
+    /// The scope of the §20.6 artifact hash, pinned rather than assumed: two
+    /// bundles whose ids and manifests match hash identically EVEN THOUGH one
+    /// carries a synthesized scene and the other carries none. If that ever stops
+    /// being true, every committed artifact digest is a content digest, and that
+    /// is an ADR-0010 approval decision — not something to notice when a suite
+    /// goes red.
+    #[test]
+    fn bundle_hash_covers_ids_and_manifest_and_not_the_document() {
+        let a = build(TestSceneId::TestA);
+        let b = build(TestSceneId::TestB);
+        assert!(
+            !a.document.scenes.is_empty() && b.document.scenes.is_empty(),
+            "precondition broken: A synthesizes a scene and B is waived as empty; this \
+             test is the statement that the hash cannot see the difference"
+        );
+        let mut other = b.clone();
+        other.scene_id = a.scene_id;
+        other.manifest = a.manifest.clone();
+        assert_eq!(
+            bundle_hash(&a),
+            bundle_hash(&other),
+            "bundle_hash now reads document content - which means the frozen-scene \
+             artifact hashes recorded under §20.6 change meaning, and ADR-0010 owns that"
+        );
     }
 }

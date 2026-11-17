@@ -1,0 +1,12 @@
+# Frozen acceptance fixtures are compared BYTE FOR BYTE against what
+# `anim_test_support::scenes` emits, and that code emits LF (serde_json writes
+# "\n"). This machine has core.autocrlf=true, so without a pin a fresh checkout
+# hands the test CRLF files and the comparison goes red on line endings alone —
+# the same false red that already broke a text-pinned layout control once
+# (ADR-0023, `normalize_newlines`). The fixture is the artifact under test, so
+# its line endings are pinned instead of the assertion being weakened.
+benchmarks/scenes/**/manifest.json text eol=lf
+benchmarks/scenes/**/scene.frozen text eol=lf
+
+# Registers that a gate script parses line-by-line and pattern-matches on.
+tools/scene_content_waivers.txt text eol=lf

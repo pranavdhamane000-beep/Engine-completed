@@ -277,10 +277,58 @@ part of the suite itself, so "green" can never again mean "never ran".
   registers in step.
 
 History: `611a584` (T3.asserts p1) → `c8ef6b1` (T3.11 merge) → `3d034d8`
-(T3.11 review-fix). Off-machine backup:
-`D:\spare\backup\anim_engine-20261117-3d034d8.bundle` (verified, complete
+(T3.11 review-fix) → `446913b` (docs corrections + the register-header
+enforcement, current `main`). Off-machine backup:
+`D:\spare\backup\anim_engine-20261117-446913b.bundle` (verified, complete
 history, `refs/heads/main` + `refs/heads/tier3-wgsl`).
 
-**Next**: WP22 proper (spec §44 — Level 3 capability matrix + RTX 3050A
-telemetry envelope) and the cross-WP integration backlog; D-10 pen probe
-still owed before any "editor done" claim.
+## 6. Session topology, and the handover rule this tier bought with a lost deliverable
+
+Tier 3 ran with up to three concurrent writers (this session + a `tier3-wgsl`
+session + a cheap docs session). On 2026-11-17 the user stopped the
+arrangement: **one writer, one checkout, branch `main`.** What that produced is
+the most instructive measurement of the whole tier, because it is the same
+defect class this ADR exists to close — a claim that no artifact backs — aimed
+at the process instead of the code.
+
+Two concurrent outputs really are in this repository:
+* **T3.11** — `151cd10`, merged `c8ef6b1`, review-fixed `3d034d8` (verified by
+  reading `git cat-file`, running the generator's own 17 tests, and finding the
+  control its merge had broken);
+* **the docs prose** — which arrived in this working tree as uncommitted
+  `M`/`??` writes and was committed at `446913b` AFTER three of its claims were
+  corrected (a stale register trio, "the frozen oracle untouched", and a test
+  decomposition that double-counted 17 tests).
+
+Everything else those sessions reported is **absent here**, and each absence was
+measured, not assumed:
+
+| Claim | Measurement in this repo |
+| --- | --- |
+| commits `8a311cc`, `15511d9`, `5e2b92c`, `b77206c`, `1a489b5`, `2c3263c`, `b5d6135`, `e9d4761` | `git cat-file -t` → `Not a valid object name` for every one |
+| "pushed `main` + `tier3-wgsl` to origin", "already visible in your checkout", "Everything up-to-date" | `git ls-remote --heads origin` → **one** ref: `758369b refs/heads/main`. No `tier3-wgsl` exists remotely; `git fetch` answered `couldn't find remote ref`. Nothing from WP21/WP22 has ever been published |
+| handover bundle `D:\spare\backup\from_wgsl-8a311cc.bundle` | not on this disk (`find` over `D:` → nothing); the only bundles here are the four this session made |
+| the `tier3-wgsl` worktree holds their later work | `git worktree list` → `D:/spare/wt_wgsl` clean at `151cd10`; no `golden_pipeline.rs` / `golden_committed.rs` / `support/golden_helpers.rs` on disk |
+| "100-orphan register", "102 orphans", "74 weak assertions", "10/10 oracle controls", "1277/1280/1303 tests" | registers here read **97** orphans / **71** weak assertions, the oracle has **11** controls, and `cargo test --workspace --locked` = **1260 passed / 0 failed** — each re-run in this tree |
+
+The sessions share **path names, not filesystems** — including the agent memory
+store, which is why two sessions could edit "the same" `MEMORY.md` and both
+statements survive locally. Consequently **T3.goldens is OPEN**, not delivered,
+and the user owes no golden-digest approval for the three families another
+environment reported pinning (`a64e125c…`, `b4071f44…`, `6b55d943…` are not
+artifacts of this repo).
+
+**Rule adopted for every future tier, at process level:** *a handover is fiction
+until its artifact is measured in the receiving repository* — `git cat-file -t
+<sha>`, `ls` the bundle, `git worktree list`, `git ls-remote`, then a fresh
+run of the gate whose numbers are being quoted. A SHA in a message, "I merged",
+"working tree clean at <your own newest commit>", and a pasted test summary are
+all claims about SOME tree. This is the tier's own lesson — a checker that
+cannot fail is worse than none — applied to the people doing the checking, and
+it is recorded here precisely because the tier lost a deliverable to it rather
+than catching it in advance.
+
+**Next**: T3.goldens (re-queued as single-writer work here), then WP22 proper
+(spec §44 — Level 3 capability matrix + RTX 3050A telemetry envelope) and the
+cross-WP integration backlog; D-10 pen probe still owed before any "editor
+done" claim.

@@ -2,7 +2,7 @@
 
 **Project root**: `Fight animation/animation_engine/`
 **Branch**: main (all work committed; `Cargo.lock` frozen at 1.99.1)
-**Last verified**: 2026-11-17 at commit `3d034d8` — **full workspace gate GREEN** (fmt=0 / clippy=0 errors + 47 warnings == the frozen ceiling in `tools/clippy_warning_ceiling.txt` / test=0, **1260 tests**; wp00_gpu pre-gate = DiscreteGpu (RTX 3050 A, Vulkan), compute_readback_verified; G5 goldens 8/8 + smoke 2/2 live — **zero golden movement**). WP22 **Tier 2** engine-semantics repair pass COMPLETE (ADR-0022, 26 commits, zero golden movement, 12 named debts); WP22 **Tier 3** blind-spot closures COMPLETE (ADR-0023, 2026-11-17, verification-only: registers + gates; WGSL layouts single-source BY CONSTRUCTION — T3.11 merged from branch `tier3-wgsl`). Build cache lives at `D:\spare\anim_engine_target` (2026-11-15 migration; the 37 GB C: cache was purged with explicit user approval — `export CARGO_TARGET_DIR=D:/spare/anim_engine_target` before EVERY cargo command; the repo `.cargo/config.toml` still names the old C: path and the env var takes precedence).
+**Last verified**: 2026-11-17 at commit `446913b` — **full workspace gate GREEN** (fmt=0 / clippy=0 errors + 47 warnings == the frozen ceiling in `tools/clippy_warning_ceiling.txt` / test=0, **1260 tests**; wp00_gpu pre-gate = DiscreteGpu (RTX 3050 A, Vulkan), compute_readback_verified; G5 goldens 8/8 + smoke 2/2 live — **zero golden movement**). **ONE writer from 2026-11-17: the user stopped the parallel sessions — this checkout, branch `main`, single agent; no other session may write here, and no work is "done elsewhere".** WP22 **Tier 2** engine-semantics repair pass COMPLETE (ADR-0022, 26 commits, zero golden movement, 12 named debts); WP22 **Tier 3** blind-spot closures **10 of 11 items CLOSED** (ADR-0023, 2026-11-17, verification-only: registers + gates; WGSL layouts single-source BY CONSTRUCTION — T3.11 merged from branch `tier3-wgsl`); **T3.goldens is OPEN and re-queued here as single-writer work** — the golden rebuild another session reported never reached this repository (see the handover-measurement rule in ADR-0023). Build cache lives at `D:\spare\anim_engine_target` (2026-11-15 migration; the 37 GB C: cache was purged with explicit user approval — `export CARGO_TARGET_DIR=D:/spare/anim_engine_target` before EVERY cargo command; the repo `.cargo/config.toml` still names the old C: path and the env var takes precedence).
 
 ---
 
@@ -141,7 +141,7 @@ every decision, the spec-sketch deviations table and the scope limits.
 Not delivered on purpose (see ADR-0020): face-row editing (D14), per-cel silhouette
 extents (D17), engine-side screen projection for arcs (D16).
 
-### WP22 Tier 3 — blind-spot closures — ✅ COMPLETE (2026-11-17, ADR-0023)
+### WP22 Tier 3 — blind-spot closures — ✅ 10 of 11 items CLOSED (2026-11-17, ADR-0023)
 Verification-only pass (user decision). Every defect class where a green
 suite certified something unmeasured now has a check: prose-stripped count
 scans (`Remove-RustProse`) + registers with two-direction ratchets
@@ -163,7 +163,28 @@ merge had made one of its 10 controls CRLF-blind). Named debt deferred: the four
 `CameraBlock` (no Rust producer), `is_err()` typed-variant tightening
 (132 refusal sites), inert-mirror removal (needs a human-approved edit to
 the frozen oracle's parser). Registers re-measured 2026-11-17 at commit
-`3d034d8`; history `611a584` → `c8ef6b1` → `3d034d8`.
+`446913b`; history `611a584` → `c8ef6b1` → `3d034d8` → `446913b`.
+
+**Session topology, and the deliverable it cost (recorded so nobody re-believes a report).** Up to
+three concurrent sessions ran during Tier 3; the user stopped them on 2026-11-17 and the repository
+is back to **one writer, this checkout, branch `main`**. Only two of the concurrent sessions'
+outputs are actually in this object store: the T3.11 generator (`151cd10`, merged `c8ef6b1`,
+review-fixed `3d034d8`) and the docs session's prose (arrived here as uncommitted writes, corrected
+and committed at `446913b`). Everything else reported by those sessions is absent HERE, verified by
+`git cat-file -t` failing for `8a311cc`, `15511d9`, `5e2b92c`, `b77206c`, `1a489b5`, `2c3263c`,
+`b5d6135`, `e9d4761`, by `git ls-remote --heads origin` returning ONE ref (`758369b refs/heads/main`
+— nothing from WP21/22 was ever published to the configured remote), by the absence of
+`D:\spare\backup\from_wgsl-8a311cc.bundle` on this disk, and by `crates/anim_render/tests/` still
+containing only `golden.rs` with no `golden_pipeline.rs` / `golden_committed.rs` /
+`support/golden_helpers.rs`, `budget_report.rs` still fabricating 2 `DrawItem`s, and the registers
+still at 97 orphans / 71 weak assertions. So **T3.goldens is OPEN, not done**, and a session's claim
+that it pinned three golden families (1277/1280/1303 tests, 102 orphans, 74 weak) requires no digest
+decision from the user — those digests do not exist in this repo. THE RULE, now in ADR-0023: a
+cross-session handover is fiction until its artifact is measured in the receiving repo
+(`git cat-file -t <sha>`, `ls` the bundle, `git worktree list`, `git ls-remote`); SHAs, "I merged",
+"already visible in your checkout", "Everything up-to-date", "working tree clean at 446913b" and a
+report of tests passing are all claims about SOME tree, and each one arrived here from a tree that is
+not this one — the sessions share path *names*, not this filesystem.
 
 ### WP22 — spec §44: Level 3 Production Capability & Hardware Envelope (gated on RTX 3050A)
 - **Goal**: define the minimum engine/artwork/scene conditions to claim Level 3 on the target machine; per-frame GPU/CPU breakdown, memory-pressure timeline, 16 GB RAM + 4 GB adapter envelope. No artistic automation.

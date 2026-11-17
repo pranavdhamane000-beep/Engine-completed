@@ -9,6 +9,23 @@
 #
 # This is a GUARD, not coverage: each reason below names work still owed. The
 # gate fails if an entry gains/loses existence without the list being updated.
+#
+# HAND-VERIFIED 2026-11-18 (this tier deferred it twice; ADR-0023 asked for it).
+# Method: read each reason and test it against the source or a real run, with a
+# bin inventory taken independently of the gate (crates/*/src/bin/*.rs + src/main.rs
+# + [[bin]] sections = 11 targets: 2 run by the gate (anim_headless, wp00_gpu), 2
+# spawned by tests (g3_probe, g4_probe), the 7 rows here).
+#   CONFIRMED  export (src/export.rs IS `mod cli;` + the same main, so it is a
+#            duplicate entry point);  wp00_adapter ("report written but unread" —
+#            grep for wp00_adapter_report/wp00_media_report/wp00_export_report/
+#            wp00_replace_report across crates/, tools/, tests/ returns NOTHING,
+#            while artifacts/probe/ holds all four files on disk);  wp00_media
+#            ("needs assets present" — the source resolves an ffmpeg path from
+#            config/default.toml and returns typed errors for a missing binary or
+#            key);  anim_app (has src/main.rs, needs a windowed session + digitizer
+#            that this machine does not have — D-10).
+#   REFUTED   budget_report's reason. Corrected above, in place, with the
+#            measurement that refuted it.
 
 # Editor application. Requires a windowed session and a pen digitizer to
 # exercise (this machine has neither — D-10 pen probe deferred since Phase 0,
@@ -16,10 +33,13 @@
 # on every gate run; not drivable headlessly yet.
 anim_app | compiled by the release build; no headless driver exists, and D-10 blocks any "editor verified" claim
 
-# Live DXGI budget/pressure report (WP07 G6 anchor). Samples on a wall-clock
-# Duration loop, so a gate step needs a bounded timeout + reap before it can
-# run unattended. Currently invoked manually per ADR-0011.
-budget_report | needs a bounded-timeout driver; run manually today (WP07 chunk 2)
+# Live DXGI budget/pressure report (WP07 G6 anchor). The reason recorded here for
+# three tiers — "needs a bounded-timeout driver", because it samples on a
+# wall-clock loop — was checked and is FALSE: it runs 60 frames with a 33 ms sleep
+# and exits by itself in ~4 s (measured on the RTX 3050 A at 7cc67c2, output
+# reviewed). So the thing owed is not a timeout but a driver that ASSERTS on what
+# it prints; until then it is a human-readable diagnostic, not a gate signal.
+budget_report | self-terminates (60 frames, ~4 s) — verified by running it on the RTX 3050 A at 7cc67c2; what is missing is a driver that ASSERTS on its report and telemetry, not a timeout | add it to the gate once a machine-readable report is emitted (today it prints prose)
 
 # Second clap entry point over the SAME cli::Cli as anim_headless
 # (crates/anim_headless/src/export.rs is `mod cli;` + main). Exercised only in

@@ -64,6 +64,23 @@
 # invent them) - the exposure is an understated count, stated in the line above.
 #
 # HISTORY of deliberate count changes:
+#   * HAND-VERIFIED 2026-11-18, the check ADR-0023 deferred twice. All 97 entries
+#     were recounted with an INDEPENDENT tool (`grep -rwo <name> --include=*.rs
+#     crates/`) rather than the PowerShell scanner that produced them: every one
+#     has exactly ONE occurrence in the workspace, i.e. its own declaration, so no
+#     entry is a text-sweep artefact of the "name collides with another item" kind
+#     and none hides a second reference the scanner mis-attributed. Zero false
+#     orphans found; the register is safe to work from.
+#     What this does NOT settle is the opposite direction (a useless item counted
+#     as used because a COMMENT names it) - disclosed above as deliberate. A
+#     quantification attempt with a crude awk comment-stripper produced 609
+#     candidates and was thrown out: it mis-handled string literals and did not
+#     scope by crate, so it over-counts wildly (it flagged words like `Build` and
+#     `AND` whose declarations come from code samples inside test strings). The
+#     number is only trustworthy from Remove-RustProse, which understands Rust
+#     strings and nested comments, so that measurement belongs in
+#     -DeadSurfaceReport, not in a shell one-liner. Recorded as an open measurement
+#     rather than quoted as a figure.
 #   * -13 after ADR-0023 removed reader-less `*VERSION` constants
 #     (crates/anim_core/tests/version_discipline.rs); 7 of them were listed here.
 #   * -2 (anim_camera::set_override, anim_camera::clear_override) after

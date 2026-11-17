@@ -1,7 +1,7 @@
 # ADR-023: WP22 Tier 3 Correctness Repair Pass — Blind-Spot Closures
 
 **Date**: 2026-11-17
-**Status**: Accepted
+**Status**: Accepted — Tier 3 CLOSED 2026-11-18 at 1708c73; final spec §20.12 gate: PASSED WITH 2 SKIPPED CHECKS (long export; packaging binaries not staged)
 **Supersedes**: — (completes ADR-0022's "Tier 3 awaits approval" handoff; amends the register claims inside its own scope)
 **Related**: ADR-0022 (Tier 2, engine semantics), ADR-0021 (Tier 1, WP21 tools), ADR-0010 (G5 goldens), ADR-0002/0003 (adapter rule), ADR-0009 (sim checkpoints)
 

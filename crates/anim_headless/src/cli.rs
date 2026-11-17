@@ -285,8 +285,23 @@ fn run_determinism(
     let _scene_id = scene_id_str.parse::<SceneId>()?;
     let _manifest: serde_json::Value = serde_json::from_str(&manifest_json)?;
 
-    // Deterministic evaluation: construct document through production APIs
-    // This mirrors what anim_test_support::determinism::run_one expects
+    // WHAT THIS ACTUALLY DOES (corrected 2026-11-18, ADR-0023 §7; the comment here
+    // previously claimed "construct document through production APIs", which is
+    // false and made the step look like an integration test of the sim):
+    // nothing is constructed and nothing is simulated. Both parsed ids are
+    // discarded (`let _project_id`, `let _scene_id`), the manifest is parsed only
+    // to prove it is valid JSON, and the three artifact hashes below are BLAKE3
+    // over an arithmetic sequence of the frame index - `frame * golden-ratio
+    // constants` - not over simulation state, event occurrences or PCM. The
+    // cadence / audio-chunk / readback-slot parameters are accepted and never
+    // read, so the §20.7 "equivalence variant" agreement is structural, not
+    // behavioural. Deterministic, yes; a test of the engine, no.
+    // Wiring this to the real pipeline is task #12, blocked on #13 (the frozen
+    // acceptance scenes contain no content to simulate over - measured
+    // 0 nodes/0 tracks/0 events against manifests claiming up to 10/10/8), and it
+    // changes every determinism hash, so it is an acceptance-mechanism decision
+    // for the user. Until then this function's output must be quoted as
+    // "runner reproducibility + peak RSS", nothing more.
     let start = Instant::now();
     let mut frame_input_hasher = blake3::Hasher::new();
     let mut simulation_hasher = blake3::Hasher::new();

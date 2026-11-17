@@ -139,15 +139,7 @@ pub fn compare_runs(a: &RunArtifacts, b: &RunArtifacts) -> Result<(), Mismatch> 
     Ok(())
 }
 
-/// Serialize and load one run's artifacts at `dir/report.json`.
-fn write_artifacts(dir: &Path, artifacts: &RunArtifacts) -> Result<(), TestError> {
-    std::fs::create_dir_all(dir).map_err(|e| TestError::Process(e.to_string()))?;
-    let bytes = serde_json::to_vec_pretty(artifacts)
-        .map_err(|e| TestError::Serialization(e.to_string()))?;
-    std::fs::write(dir.join("report.json"), bytes)
-        .map_err(|e| TestError::Process(e.to_string()))
-}
-
+/// Load one run's artifacts from `dir/report.json`.
 fn read_artifacts(dir: &Path) -> Result<RunArtifacts, TestError> {
     let path = dir.join("report.json");
     let bytes = std::fs::read(&path)
@@ -155,9 +147,33 @@ fn read_artifacts(dir: &Path) -> Result<RunArtifacts, TestError> {
     serde_json::from_slice(&bytes).map_err(|e| TestError::RunOutput(path, e.to_string()))
 }
 
+/// Prepare `dir` for ONE fresh runner invocation.
+///
+/// This function used to be a placeholder WRITE: `run_one` serialized an
+/// all-zeros `RunArtifacts` (`frames: 0`, every hash `[0u8; 32]`) into
+/// `report.json` before spawning the child, and then read that same path back
+/// afterwards. The order is the defect: if the child exited 0 without writing a
+/// report — wrong `--out`, an early `return`, a renamed field that fails to
+/// parse later — the placeholder was read back as this run's result, and a
+/// two-process comparison of two placeholders agrees perfectly. A pre-seeded
+/// artifact cannot be evidence that the producer ran.
+///
+/// So staging now does the opposite: it creates the directory and DELETES any
+/// report there. `read_artifacts` afterwards can only succeed on something the
+/// child wrote in this invocation.
+fn stage_artifact_dir(dir: &Path) -> Result<(), TestError> {
+    std::fs::create_dir_all(dir).map_err(|e| TestError::Process(e.to_string()))?;
+    match std::fs::remove_file(dir.join("report.json")) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(TestError::Process(format!("clearing report.json: {e}"))),
+    }
+    Ok(())
+}
+
 /// Run ONE fresh headless process for `frames` frames over the frozen scene
-/// at `scene` with `config` (spec §20.7). The runner CLI surface (chunk 2)
-/// is `anim_headless determinism --scene <p> --frames <n> --cadence <f>
+/// at `scene` with `config` (spec §20.7). The runner CLI surface (chunk 2) is
+/// `anim_headless determinism --scene <p> --frames <n> --cadence <f>
 /// --audio-chunk <s> --readback-slots <k> --out <dir>`; the child measures
 /// its own peak RSS and writes `report.json` into `--out`.
 fn run_one(
@@ -165,21 +181,7 @@ fn run_one(
     frames: u64,
     config: &RunConfig,
 ) -> Result<RunArtifacts, TestError> {
-    write_artifacts(
-        &config.artifacts_dir,
-        &RunArtifacts {
-            report: DeterminismReport {
-                frames: 0,
-                frame_input_hash: ContentHash([0u8; 32]),
-                pcm_hash: ContentHash([0u8; 32]),
-                simulation_hash: ContentHash([0u8; 32]),
-                event_hash: ContentHash([0u8; 32]),
-                peak_rss_bytes: 0,
-            },
-            config: config.clone(),
-            environment: Environment::capture(None),
-        },
-    )?;
+    stage_artifact_dir(&config.artifacts_dir)?;
 
     let out_dir = config.artifacts_dir.clone();
     let status = Command::new(&config.runner_exe)
@@ -324,6 +326,40 @@ mod tests {
         assert_ne!(v.audio_chunk_size_samples, cfg.audio_chunk_size_samples);
         assert_ne!(v.readback_slot_count, cfg.readback_slot_count);
         assert_eq!(v.runner_exe, cfg.runner_exe);
+    }
+
+    /// `run_one` used to PRE-SEED `report.json` with an all-zeros artifact and
+    /// read that same path back after the child ran, so a child that exited 0
+    /// without writing anything was indistinguishable from a child that produced
+    /// a result - and two such runs "agreed exactly", which is the §20.7 gate.
+    /// Staging now deletes instead, and this pins that: a prior report must not
+    /// survive into the read-back.
+    #[test]
+    fn staging_destroys_any_prior_report_so_a_silent_child_cannot_pass() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let prior = serde_json::to_vec_pretty(&artifacts(96, [9u8; 32])).expect("json");
+        std::fs::write(dir.path().join("report.json"), &prior).expect("write prior report");
+        assert!(
+            read_artifacts(dir.path()).is_ok(),
+            "the prior report was not readable BEFORE staging, so the assertion below \
+             would pass without staging having done anything"
+        );
+
+        stage_artifact_dir(dir.path()).expect("stage");
+        let err = read_artifacts(dir.path()).expect_err(
+            "a report survived staging - the child's output could still be a leftover",
+        );
+        assert!(
+            matches!(err, TestError::RunOutput(_, _)),
+            "expected the typed RunOutput path for a missing report, got {err:?}"
+        );
+
+        // Idempotent on a clean directory (the first invocation of a run).
+        stage_artifact_dir(dir.path()).expect("staging an empty dir must not fail");
+        // And it creates the directory when the caller has not.
+        let nested = dir.path().join("sub/child");
+        stage_artifact_dir(&nested).expect("staging must create the artifacts dir");
+        assert!(!nested.join("report.json").exists());
     }
 
     #[test]

@@ -191,3 +191,114 @@ fn load_report(path: &std::path::Path) -> DeterminismReport {
     let text = std::fs::read_to_string(path).expect("read report.json");
     serde_json::from_str(&text).expect("parse report.json")
 }
+
+/// One runner invocation over a caller-supplied frozen scene.
+fn run_case(dir: &std::path::Path, scene_text: &str, frames: u64) -> DeterminismReport {
+    let runner = std::env::var("CARGO_BIN_EXE_anim_headless")
+        .expect("CARGO_BIN_EXE_anim_headless not set; test must run via cargo test");
+    std::fs::create_dir_all(dir).expect("mkdir case dir");
+    let scene_path = dir.join("scene.frozen");
+    std::fs::write(&scene_path, scene_text).expect("write frozen scene");
+    let out = dir.join("out");
+    let status = Command::new(&runner)
+        .arg("determinism")
+        .arg("--scene")
+        .arg(&scene_path)
+        .arg("--frames")
+        .arg(frames.to_string())
+        .arg("--cadence")
+        .arg("120")
+        .arg("--audio-chunk")
+        .arg("1024")
+        .arg("--readback-slots")
+        .arg("4")
+        .arg("--out")
+        .arg(&out)
+        .status()
+        .expect("spawn runner");
+    assert!(status.success(), "runner failed: {status}");
+    load_report(&out.join("report.json"))
+}
+
+fn manifest_with(node_count: u32, duration_frames: u64) -> String {
+    format!(
+        r#"{{"scene_id":"TestA","title":"Test A","fps_num":24,"fps_den":1,"width":1280,"height":720,"duration_frames":{duration_frames},"node_count":{node_count},"track_count":{node_count},"event_count":{node_count},"resource_counts":{{"meshes":0,"bones":0,"particles":0,"lights":0}},"image_tolerance":2,"pcm_tolerance":0}}"#
+    )
+}
+
+/// CHARACTERISATION, NOT ENDORSEMENT — the sharpest statement ADR-0023 §7 makes,
+/// written where it cannot be ignored. Task #12 is open: the §20.7 determinism
+/// runner does not simulate, and this test pins exactly HOW blind it is, so that
+/// (a) no one can quote "determinism verified over the frozen scene" as evidence
+/// about scene behaviour, and (b) whoever wires the real pipeline must turn this
+/// red and delete it deliberately rather than discover the gap in production.
+///
+/// Measured today:
+///   * the manifest is not an input at all — 4 nodes and 400 nodes hash
+///     identically, because the runner parses it only to prove it is JSON;
+///   * `simulation_hash` and `event_hash` depend on NOTHING but the frame count,
+///     not even the scene id — changing the scene id moves `frame_input_hash` and
+///     `pcm_hash` (both mix the ids in) while leaving the simulation and event
+///     hashes byte-identical.
+#[test]
+fn characterization_the_determinism_hashes_ignore_scene_content_entirely() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project_id = "1e5f0000-0000-4000-8000-000000000001";
+    let scene_a = "2a5f0000-0000-4000-8000-00000000000a";
+    let scene_b = "2a5f0000-0000-4000-8000-00000000000b";
+
+    let thin = run_case(
+        &tmp.path().join("thin"),
+        &format!("{project_id}\n{scene_a}\n{}", manifest_with(4, 96)),
+        32,
+    );
+    let fat = run_case(
+        &tmp.path().join("fat"),
+        &format!("{project_id}\n{scene_a}\n{}", manifest_with(400, 240)),
+        32,
+    );
+    assert_eq!(
+        (thin.simulation_hash.as_str(), thin.event_hash.as_str()),
+        (fat.simulation_hash.as_str(), fat.event_hash.as_str()),
+        "the simulation/event hashes MOVED when the manifest changed - task #12 has \
+         landed, so DELETE this test and replace it with a content-SENSITIVITY test \
+         (different content must now produce different hashes) plus a pinned digest \
+         approved by the user under ADR-0010"
+    );
+    assert_eq!(
+        thin.frame_input_hash, fat.frame_input_hash,
+        "frame_input_hash now depends on the manifest - same instruction as above"
+    );
+
+    // NON-VACUITY: the comparison above must not be trivially true because the
+    // runner ignores everything. The scene id IS an input to two of the four
+    // hashes, so a same-scene-id assumption is what makes the first pair equal.
+    let other_id = run_case(
+        &tmp.path().join("other-id"),
+        &format!("{project_id}\n{scene_b}\n{}", manifest_with(4, 96)),
+        32,
+    );
+    assert_ne!(
+        other_id.frame_input_hash, thin.frame_input_hash,
+        "a different scene id produced the same frame_input_hash - the runner ignores \
+         even the ids, which means the §20.7 gate cannot distinguish two DIFFERENT \
+         scenes and this file's premise is weaker than ADR-0023 §7 already says"
+    );
+    assert_ne!(other_id.pcm_hash, thin.pcm_hash, "pcm_hash ignores the scene id");
+    assert_eq!(
+        (other_id.simulation_hash.as_str(), other_id.event_hash.as_str()),
+        (thin.simulation_hash.as_str(), thin.event_hash.as_str()),
+        "simulation/event hashes changed for a scene-id-only difference - #12 landed?"
+    );
+
+    // And the ONLY thing the simulation hash tracks: the frame count.
+    let more_frames = run_case(
+        &tmp.path().join("more-frames"),
+        &format!("{project_id}\n{scene_a}\n{}", manifest_with(4, 96)),
+        33,
+    );
+    assert_ne!(
+        more_frames.simulation_hash, thin.simulation_hash,
+        "even the frame count stopped mattering - the loop is not running at all"
+    );
+}

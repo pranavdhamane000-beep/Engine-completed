@@ -380,6 +380,35 @@ fixing 3 changes every determinism hash, an acceptance-mechanism change
 **#13**, with #13 blocking #12: there is nothing to simulate over until the
 scenes hold content.
 
+**Three verification-only repairs did land around #12** (slice 4), because they
+were defects in their own right and none of them changes a hash:
+* `determinism::run_one` **pre-seeded** `report.json` with an all-zeros
+  `RunArtifacts` before spawning the child, then read that same path back — so a
+  child that exited 0 without writing anything was indistinguishable from one
+  that produced a result, and two such runs "agreed exactly", which is the §20.7
+  gate. Staging now deletes instead (`stage_artifact_dir`), the pre-seed function
+  is gone, and `staging_destroys_any_prior_report_so_a_silent_child_cannot_pass`
+  pins it — plant-verified by making staging a no-op, which failed with "a report
+  survived staging" and the surviving artifact dumped.
+* The comment at `cli.rs` that asserted the runner "construct[s] document through
+  production APIs" is replaced with a statement of what the code actually does
+  (ids parsed and discarded, manifest validated as JSON only, hashes over an
+  arithmetic sequence), plus the instruction that its output may only be quoted
+  as "runner reproducibility + peak RSS".
+* `characterization_the_determinism_hashes_ignore_scene_content_entirely`
+  (anim_headless) pins the blindness measurably: 4 nodes vs 400 nodes produce
+  identical `frame_input_hash`/`simulation_hash`/`event_hash`, and changing only
+  the **scene id** moves `frame_input_hash` and `pcm_hash` while leaving the
+  simulation and event hashes byte-identical — so those two depend on nothing but
+  the frame count. Non-vacuity is asserted in the other direction (different ids
+  DO move the id-derived hashes, more frames DO move the simulation hash), and
+  every message says what to do when it fails: delete the test, write the
+  sensitivity test, and get the pinned digest approved under ADR-0010.
+Clippy caught two lints in that new code (`empty line after doc comment`,
+`== false`), and its suspiciously low warning count was the symptom of the crate
+failing to compile under clippy at all — a ratchet reading 7 warnings when the
+ceiling is 47 is not a tree getting cleaner.
+
 **Also from this slice** (`crates/anim_render/tests/post_wiring.rs`): the
 empty-chain GPU regression control asserted only that `render_scene` returned
 `Ok`, over `items: Vec::new()`. It now renders an `extract_frame` frame and

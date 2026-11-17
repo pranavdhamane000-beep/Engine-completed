@@ -1253,9 +1253,32 @@ function Test-ProbeReportContent {
             $probed = @($Report.probed)
             $decoded = @($Report.decoded)
             if ($probed.Count -eq 0 -or $decoded.Count -eq 0) { $bad += "probed=$($probed.Count) decoded=$($decoded.Count) - nothing was actually decoded" }
-            $inexact = @($decoded | Where-Object { -not [bool]$_.exact -or [int64]$_.decoded_samples -ne [int64]$_.expected_samples })
-            if ($inexact.Count -gt 0) { $bad += "$($inexact.Count) decode(s) not sample-exact (spec 20.6 forbids tolerance on PCM)" }
+            if (@($decoded | Where-Object { $_.file -notin $probed.file }).Count -gt 0) {
+                $bad += "a file was decoded that ffprobe never reported - the two halves of the check are not the same inputs"
+            }
+            # `exact` in the report means "within THIS file's declared tolerance",
+            # and the tolerance is legitimately non-zero for lossy containers
+            # (vorbis carries codec delay/padding: 88640 decoded vs 88200 expected
+            # with declared_tolerance 4096). My first version of this rule demanded
+            # decoded == expected for every entry and FAILED THE GATE ON CORRECT
+            # EVIDENCE - a false red is the same family of defect as a false green,
+            # so the rule is now what the report actually models:
+            #   exact must be true, AND a declared tolerance of 0 must be honoured
+            #   with an exact sample count (the spec 20.6 PCM case).
+            foreach ($d in $decoded) {
+                if (-not [bool]$d.exact) { $bad += "$($d.file): exact=false"; continue }
+                if (([int64]$d.declared_tolerance) -eq 0 -and
+                    ([int64]$d.decoded_samples -ne [int64]$d.expected_samples)) {
+                    $bad += "$($d.file): declared_tolerance=0 but decoded $($d.decoded_samples) != expected $($d.expected_samples) - spec 20.6 forbids tolerance on PCM"
+                }
+                if (([int64]$d.declared_tolerance) -lt 0) { $bad += "$($d.file): negative declared_tolerance" }
+            }
             if ([int64]$Report.resampler.output_samples -le 0) { $bad += "resampler produced $($Report.resampler.output_samples) samples" }
+            if (-not [bool]$Report.resampler.exact) { $bad += "resampler exact=false against expected_output" }
+            if (([int64]$Report.resampler.declared_tolerance) -eq 0 -and
+                ([int64]$Report.resampler.output_samples -ne [int64]$Report.resampler.expected_output)) {
+                $bad += "resampler declares zero tolerance but output $($Report.resampler.output_samples) != expected $($Report.resampler.expected_output)"
+            }
             if (-not (@($Report.diagnostics) -contains 'all media checks verified')) { $bad += "diagnostics does not carry 'all media checks verified'" }
         }
         'export_rawvideo_wav_mux_verify' {
@@ -1790,11 +1813,18 @@ function Invoke-SelfTest {
     & $expectContractFail ($adapterGood -replace '"success":true', '"success":false') 'adapter_luid_correlation' 'success=false'
     & $expectContractFail ($adapterGood -replace '"luid":123,"dedicated_video_memory"', '"luid":999,"dedicated_video_memory"') 'adapter_luid_correlation' 'a DXGI adapter whose LUID disagrees with the Vulkan device'
 
-    $mediaGood = '{"schema_version":1,"capability":"media_decode_resample","success":true,"ffmpeg_version":"ffmpeg 9","probed":[{"file":"src.wav","codec":"pcm_s16le","sample_rate":44100,"duration_secs":2.0,"streams_declared":1}],"decoded":[{"file":"src.wav","decoded_samples":88200,"expected_samples":88200,"declared_tolerance":0,"exact":true}],"resampler":{"config":"rubato","input_samples":88576,"output_samples":96260},"diagnostics":["all media checks verified"]}'
-    & $expectContractPass $mediaGood 'media_decode_resample' 'the shape the real probe emits'
-    & $expectContractFail ($mediaGood -replace '"exact":true', '"exact":false') 'media_decode_resample' 'a decode that is not sample-exact (spec 20.6 allows no PCM tolerance)'
-    & $expectContractFail ($mediaGood -replace '"decoded_samples":88200', '"decoded_samples":88199') 'media_decode_resample' 'a sample count that disagrees with expected'
-    & $expectContractFail ($mediaGood -replace '"output_samples":96260', '"output_samples":0') 'media_decode_resample' 'a resampler that produced nothing'
+    # The compliant shape is the REAL one, lossy entry included: v.ogg carries a
+    # declared tolerance and a non-matching sample count, and that is correct. The
+    # first version of the media rule demanded equality everywhere and failed the
+    # gate on valid evidence, so this pair is the regression guard for BOTH
+    # directions - accept tolerance when declared, reject it when not.
+    $mediaGood = '{"schema_version":1,"capability":"media_decode_resample","success":true,"ffmpeg_version":"ffmpeg 9","probed":[{"file":"src.wav","codec":"pcm_s16le","sample_rate":44100,"duration_secs":2.0,"streams_declared":1},{"file":"v.ogg","codec":"vorbis","sample_rate":44100,"duration_secs":2.0,"streams_declared":1}],"decoded":[{"file":"src.wav","decoded_samples":88200,"expected_samples":88200,"declared_tolerance":0,"exact":true},{"file":"v.ogg","decoded_samples":88640,"expected_samples":88200,"declared_tolerance":4096,"exact":true}],"resampler":{"config":"rubato","input_samples":88576,"output_samples":96268,"expected_output":96000,"declared_tolerance":768,"exact":true},"diagnostics":["all media checks verified"]}'
+    & $expectContractPass $mediaGood 'media_decode_resample' 'the shape the real probe emits, lossy vorbis entry included'
+    & $expectContractFail ($mediaGood -replace '"exact":true},{"file":"v.ogg"', '"exact":false},{"file":"v.ogg"') 'media_decode_resample' 'a lossless decode marked not exact'
+    & $expectContractFail ($mediaGood -replace '"declared_tolerance":4096', '"declared_tolerance":0') 'media_decode_resample' 'a tolerance-free claim on a decode whose samples do NOT match (the spec 20.6 PCM case)'
+    & $expectContractFail ($mediaGood -replace '"file":"v.ogg","decoded_samples"', '"file":"v.unprobed.ogg","decoded_samples"') 'media_decode_resample' 'a decoded file ffprobe never reported'
+    & $expectContractFail ($mediaGood -replace '"output_samples":96268,"expected_output":96000,"declared_tolerance":768', '"output_samples":96268,"expected_output":96000,"declared_tolerance":0') 'media_decode_resample' 'a resampler declaring zero tolerance while overshooting by 268 samples'
+    & $expectContractFail ($mediaGood -replace '"output_samples":96268', '"output_samples":0') 'media_decode_resample' 'a resampler that produced nothing'
     & $expectContractFail ($mediaGood -replace '"diagnostics":\["all media checks verified"\]', '"diagnostics":[]') 'media_decode_resample' 'the verification line missing from diagnostics'
 
     $exportGood = '{"schema_version":1,"capability":"export_rawvideo_wav_mux_verify","success":true,"streams_found":[1,1],"video_frames_declared":16,"video_bytes_equal":true,"audio_samples_decoded":44100,"diagnostics":[]}'

@@ -1,0 +1,41 @@
+# Frozen benchmark scenes: manifest claims vs MEASURED document content
+# (WP22 Tier 3, ADR-0023 - T3.goldens).
+#
+# Format: scene-dir | claimed nodes/tracks/events | measured nodes/tracks/events
+#         | reason | revisit condition
+#
+# WHY THIS FILE EXISTS. `anim_test_support::scenes::bundle()` (crates/anim_test_support/
+# src/scenes.rs:198-230) takes node/track/event NUMBERS AS ARGUMENTS and writes them
+# straight into the manifest, while the document it returns is
+# `fixed_document(fps)` - a fresh, EMPTY ProjectDocument. Nothing inserts a scene, a
+# node, a property track or an event. Measured, all five scenes:
+#
+#     claimed 4/4/2 (test_a) ... 0/0/0 measured, in every one of the five
+#     document.scenes.len() == 0  (the scene id the manifest names is never added)
+#     benchmarks/scenes/*/scene.frozen == project id line + scene id line + manifest JSON
+#                                  (no document is serialised into the fixture at all)
+#
+# So the §20.13 "acceptance shape" numbers are TARGETS, not measurements - the manifests
+# say so themselves ("Content synthesis deferred to WP12+", "documents the ACCEPTANCE
+# SHAPE"), and that is legitimate. What was NOT legitimate was that no artifact anywhere
+# compared the target with the content, so every downstream claim inherits an empty
+# scene: the spec §20.7 determinism gate runs `anim_headless determinism --scene
+# benchmarks/scenes/test_a/scene.frozen`, and the reader (crates/anim_headless/src/cli.rs)
+# parses the two ids, ignores both, and hashes `frame * golden-ratio constants` as its
+# "simulation" and "event" hashes. Recorded as its own defect in ADR-0023; it is
+# cross-WP integration work, not a verification repair.
+#
+# RULE ENFORCED BY tests/scene_content_truth.rs:
+#   * measured == claimed            -> the scene must NOT be listed here (prune it);
+#   * measured != claimed            -> a waiver must exist AND its measured triple must
+#                                        equal the current measurement, so content that
+#                                        appears PARTIALLY trips the gate instead of
+#                                        riding an old waiver;
+#   * a listed scene with no content  -> still needs the waiver, with a reason.
+# This is a ratchet in both directions, same as tools/unlinked_crates_allowed.txt.
+
+test_a | 4/4/2 | 0/0/0 | manifest is an acceptance shape; no scene content is synthesized by scenes::bundle() | the scene builds nodes+property tracks+events, or §20.13 acceptance is explicitly descoped by the user
+test_b | 6/8/3 | 0/0/0 | as test_a (hands/face content deferred with the rig+face systems) | as test_a
+test_c | 3/3/4 | 0/0/0 | as test_a (weapon attachment content deferred) | as test_a
+test_d | 8/8/6 | 0/0/0 | as test_a (two-character coordination content deferred) | as test_a
+test_e | 10/10/8 | 0/0/0 | as test_a (cinematic camera/markers content deferred) | as test_a

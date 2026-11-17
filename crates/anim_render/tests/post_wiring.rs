@@ -185,19 +185,158 @@ fn render_scene_refuses_a_malformed_chain_on_the_render_path() {
     );
 }
 
+/// A frame with CONTENT, produced by the production extractor rather than typed
+/// by hand. `minimal_frame`'s `items: Vec::new()` was fine for the refusal test
+/// (the chain validator runs before any draw), but the success test below used it
+/// too — so the "empty chain renders as before" assertion checked only that a GPU
+/// call returned `Ok`, over a frame with nothing in it.
+fn content_frame(
+    quality: RenderQuality,
+    node_count: usize,
+) -> anim_render::draw_list::RenderFrame {
+    use anim_render::draw_list::{extract_frame, PreviousFrameState};
+    use anim_scene::snapshot::{EvaluatedNode, SceneSnapshot};
+
+    let nodes: Vec<EvaluatedNode> = (0..node_count)
+        .map(|i| EvaluatedNode {
+            id: anim_core::NodeId::from_u128(
+                0xfeed_0000_0000_0000_0000_0000_0000_0000_u128 + i as u128,
+            ),
+            parent: None,
+            world_transform: anim_scene::hierarchy::IDENTITY,
+            z: i as f64,
+            opacity: 1.0,
+            visible: true,
+            asset: Some(anim_core::AssetId::from_u128(1 + i as u128)),
+        })
+        .collect();
+    let scene = SceneSnapshot {
+        scene_id: anim_core::SceneId::from_u128(0x5ce0e),
+        revision: anim_core::Revision::FIRST,
+        position: anim_core::FramePos::new(0, anim_core::Rational::zero()).expect("frame"),
+        time: anim_core::Rational::zero(),
+        nodes: nodes.into(),
+        cameras: Vec::new().into(),
+        audio_cues: Vec::new().into(),
+        simulation_inputs: Vec::new().into(),
+        events: Vec::new().into(),
+    };
+    let sim = anim_sim::state::SimulationFrame {
+        tick: anim_sim::SimTick(0),
+        particles: Vec::new(),
+        bodies: Vec::new(),
+    };
+    extract_frame(&scene, &sim, &PreviousFrameState::fresh(), quality)
+        .expect("the content inputs must extract cleanly")
+}
+
 #[test]
 fn render_scene_empty_chain_still_succeeds_after_wiring() {
-    // Regression control: the wired reader must not disturb the
-    // no-request path the goldens run through.
+    // Regression control: the wired reader must not disturb the no-request path
+    // the goldens run through. STRENGTHENED (ADR-0023 T3.goldens): it used to
+    // render `items: Vec::new()` and assert only that the call returned `Ok` -
+    // which a renderer that skipped every pass would also have satisfied.
+    //
+    // The strengthened form compares the WIRED no-request path against the
+    // UNWIRED one - which is literally the claim under regression test - over a
+    // frame produced by `extract_frame`, so pass logs and pixels are evidence
+    // rather than an empty buffer. Note what this file's first draft got wrong:
+    // it asserted `post_log.is_empty()` for an empty authored chain, and that is
+    // FALSE - no requests still runs the pinned default post profile
+    // (motion_blur, base_copy, bloom_bright/v/combine, tone_map, grade). A guess
+    // about behaviour written as an assertion is how a check becomes a lie, and
+    // the run, not the reasoning, is what caught it.
     let (device, queue) = gpu_device::require_gpu("post_wiring");
     let config = anim_render::RenderConfig {
         extent: wgpu::Extent3d { width: 64, height: 48, depth_or_array_layers: 1 },
         quality: RenderQuality::Preview,
         output_format: wgpu::TextureFormat::Rgba8Unorm,
     };
-    let mut renderer =
+    let drawn = content_frame(RenderQuality::Preview, 4);
+    assert_eq!(
+        drawn.items.len(),
+        4,
+        "the extractor produced nothing to draw - every comparison below would be \
+         between two identical empty renders"
+    );
+
+    // (a) the unwired baseline: never touch set_post_requests at all.
+    let mut baseline_renderer =
         anim_render::device::Renderer::create(&device, &queue, &config).expect("renderer");
-    renderer.set_post_requests(&[]);
-    let frame = minimal_frame(RenderQuality::Preview);
-    renderer.render_scene(&device, &queue, &frame).expect("empty chain renders as before");
+    let baseline = baseline_renderer
+        .render_scene(&device, &queue, &drawn)
+        .expect("the unwired renderer renders the extracted frame");
+    let baseline_pixels = baseline
+        .readback_output_unpadded(&device, &queue)
+        .expect("readback of the unwired render");
+
+    // (b) the wired no-request path must be IDENTICAL to it.
+    let mut wired =
+        anim_render::device::Renderer::create(&device, &queue, &config).expect("renderer");
+    wired.set_post_requests(&[]);
+    let scene =
+        wired.render_scene(&device, &queue, &drawn).expect("empty chain renders content");
+    assert_eq!(
+        scene.main_pass_log,
+        anim_render::graph::MAIN_PASS_SEQUENCE.to_vec(),
+        "the wired reader changed the executed main pass sequence"
+    );
+    assert_eq!(
+        scene.post_log, baseline.post_log,
+        "authoring NOTHING changed the post chain: unwired {:?} vs wired {:?}",
+        baseline.post_log, scene.post_log
+    );
+    let pixels = scene
+        .readback_output_unpadded(&device, &queue)
+        .expect("readback of the drawn frame");
+    assert_eq!(
+        pixels, baseline_pixels,
+        "the empty authored chain altered output pixels against the unwired path"
+    );
+    assert_eq!(pixels.len(), 64 * 48 * 4, "readback did not return the full output extent");
+
+    // (c) NON-VACUITY for (b): the chain must actually be READ on this path, or
+    //     "identical to the unwired renderer" would be vacuously true — which is
+    //     precisely the pre-T3 defect this file was written to catch (render_scene
+    //     ignored the chain entirely).
+    //
+    //     What this control used to be, and why it is not: the first draft asserted
+    //     that authorising one Transfer changes `post_log`. Measured: it does not.
+    //     `post_log` enumerates the PINNED profile's sub-passes
+    //     (motion_blur, base_copy, bloom_bright/v/combine, tone_map, grade) and no
+    //     authorable request adds or removes one, so the log is settings-invisible
+    //     and my "obvious" control was another guess about behaviour. The refusal
+    //     below is evidence instead: it can only happen if the reader consulted the
+    //     authored chain during render_scene.
+    let mut probe =
+        anim_render::device::Renderer::create(&device, &queue, &config).expect("renderer");
+    probe.set_post_requests(&[
+        request(1, 0, PostEffectKind::Transfer),
+        request(2, 1, PostEffectKind::Transfer),
+    ]);
+    let err = probe.render_scene(&device, &queue, &drawn).err().expect(
+        "a two-Transfer chain must be refused by THIS render path - if the \
+                 chain were ignored, the no-request equality in (b) would prove \
+                 nothing about the reader being consulted",
+    );
+    assert!(
+        matches!(err, anim_render::RenderError::InvalidGraph(_)),
+        "refusal must come from the chain validator, got {err}"
+    );
+
+    // (d) and the content really reached the output: the same renderer drawing
+    //     nothing must not reproduce it.
+    let empty = minimal_frame(RenderQuality::Preview);
+    assert!(empty.items.is_empty(), "the baseline frame must be content-free");
+    let blank = wired
+        .render_scene(&device, &queue, &empty)
+        .expect("empty chain renders an empty frame");
+    let background = blank
+        .readback_output_unpadded(&device, &queue)
+        .expect("readback of the empty frame");
+    assert_ne!(
+        pixels, background,
+        "four extracted items rendered byte-identically to zero items - either the \
+         draw path is dead or this assertion is not looking at the output"
+    );
 }

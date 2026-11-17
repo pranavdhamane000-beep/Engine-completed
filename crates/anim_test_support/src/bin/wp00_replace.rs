@@ -31,8 +31,10 @@ struct ReplaceProbeReport {
 
 /// Print the full detailed report and exit with the prescribed status.
 fn report_exit(report: &ReplaceProbeReport) -> ! {
-    println!("{}", serde_json::to_string_pretty(report).unwrap_or_default());
-    std::process::exit(if report.success { 0 } else { 1 });
+    anim_test_support::probe::finish_json(
+        &serde_json::to_string_pretty(report).unwrap_or_default(),
+        report.success,
+    );
 }
 
 const OLD_TAG: u64 = 0xAAAA_1111_2222_3333;
@@ -206,6 +208,8 @@ fn main() {
     if report.success {
         report.diagnostics.push("atomic replacement verified end to end".into());
     }
-    println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
-    std::process::exit(if report.success { 0 } else { 1 });
+    anim_test_support::probe::finish_json(
+        &serde_json::to_string_pretty(&report).unwrap_or_default(),
+        report.success,
+    );
 }

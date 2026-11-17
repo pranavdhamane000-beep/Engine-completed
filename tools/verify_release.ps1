@@ -382,8 +382,25 @@ function Test-BinTargetCoverage {
         "anim_headless",   # determinism + long export steps below
         "g3_probe",        # crates/anim_scene/tests/evaluation.rs
         "g4_probe",        # crates/anim_sim/tests/cross_process.rs
-        "wp00_gpu"         # adapter pre-gate
+        "wp00_gpu",        # adapter pre-gate
+        "wp00_adapter",    # Test-ProbeReports (2026-11-18; see its header for why)
+        "wp00_media",      # Test-ProbeReports
+        "wp00_export",     # Test-ProbeReports
+        "wp00_replace"     # Test-ProbeReports
     )
+    # A claim about what the gate RUNS must not live only in a comment: if the step
+    # below is ever deleted, this list would still assert it happens, and the file
+    # would be back to certifying evidence it throws away. So each probe named above
+    # is checked against this script's own text before the list is trusted.
+    $scriptText = Get-Content $PSCommandPath -Raw
+    foreach ($bin in @("wp00_adapter", "wp00_media", "wp00_export", "wp00_replace")) {
+        if ($scriptText -notmatch 'Test-ProbeReports -Root') {
+            return Write-Fail "$invoked claims $bin is invoked, but this script contains no Test-ProbeReports step"
+        }
+    }
+    if ($scriptText -notmatch "Invoke-Probe -Root \`$Root -Bin 'wp00_gpu'") {
+        return Write-Fail "wp00_gpu is claimed as invoked but the pre-gate no longer calls Invoke-Probe for it"
+    }
     if (-not (Test-Path $AllowListFile)) { return Write-Fail "bin target allowlist missing: $AllowListFile" }
     $allowed = @{}
     foreach ($l in (Get-Content $AllowListFile)) {
@@ -1128,16 +1145,172 @@ function Invoke-AdapterPreGate {
     # evidence ("G5 goldens 8/8 live").
     Push-Location $Root
     try {
-        $probe = Invoke-Logged -FilePath "cargo" -Arguments @("run", "--bin", "wp00_gpu")
-        if ($probe.Exit -ne 0) { return , @($false, "wp00_gpu exited $($probe.Exit)") }
-        $reportPath = Join-Path $Root "artifacts\probe\wp00_gpu_report.json"
-        if (-not (Test-Path $reportPath)) { return , @($false, "wp00_gpu report not written: $reportPath") }
-        $report = Get-Content $reportPath -Raw | ConvertFrom-Json
+        # Invoke-Probe deletes any prior report, requires the run to exit 0, and
+        # rejects a report whose mtime predates the run. Before this, this line was
+        # `Test-Path` on a file NOTHING WROTE - so it has been certifying the
+        # 2026-11-04 hand-redirect on every gate run since it was introduced.
+        $res = Invoke-Probe -Root $Root -Bin 'wp00_gpu'
+        if (-not $res[0]) { return , @($false, "wp00_gpu: $($res[1])") }
+        $report = $res[1]
         $discrete = @($report.adapters | Where-Object { $_.device_type -eq "DiscreteGpu" -and $_.driver -like "*NVIDIA*" })
         if ($discrete.Count -eq 0) { return , @($false, "no DiscreteGpu/NVIDIA adapter found - D-11 forbids silent Intel fallback") }
-        Write-Pass "adapter present: $($discrete[0].name) (driver $($discrete[0].driver))"
+        # The two capabilities STATUS/ADR rows quote as fact. They were never
+        # asserted here - the gate read the adapter NAME and stopped, while the
+        # ledger claimed "compute_readback_verified / rgba16f_attachment" as
+        # gate-verified. A field the report carries and the gate ignores is a
+        # claim waiting to be false.
+        if (-not [bool]$report.compute_readback_verified) { return , @($false, "wp00_gpu reports compute_readback_verified=false - the spec 9.7 readback path did not verify") }
+        if (-not [bool]$report.rgba16f_attachment) { return , @($false, "wp00_gpu reports rgba16f_attachment=false - spec 15.6 requires the RGBA16F attachment format") }
+        if ($report.success -ne $true) { return , @($false, "wp00_gpu report success is not true") }
+        Write-Pass "adapter present: $($discrete[0].name) (driver $($discrete[0].driver)); compute_readback_verified + rgba16f_attachment asserted from this run's report"
         return , @($true, $discrete[0].name)
     } finally { Pop-Location }
+}
+
+function Invoke-Probe {
+    <#
+        Run one wp00_* probe and hand back its FRESH report.
+
+        THE DEFECT THIS EXISTS FOR (measured 2026-11-18, found by running the
+        probes and then looking at the directory): no probe ever wrote a report.
+        `probe::emit_and_exit` printed JSON to stdout and exited, and the five
+        files in artifacts/probe/ were hand-made shell redirects dated
+        2026-11-04. `Invoke-AdapterPreGate` read one of them, so the release gate's
+        "adapter present" evidence — quoted in STATUS and ADR rows — was a
+        two-week-old file the run had not touched. I ran all four probes on
+        2026-11-18: every one exited 0 and every mtime stayed at 2026-11-04.
+
+        Hence three checks that a naive "parse the JSON" step would skip:
+          1. the file is DELETED before the run, so a leftover can never satisfy
+             the step (same lesson as the determinism runner's pre-seeded
+             report.json, repaired earlier this tier);
+          2. the file must exist AFTER the run, and the probe must have exited 0;
+          3. its mtime must be newer than the moment the run started — an
+             existing file is not evidence, a freshly written one is.
+    #>
+    param(
+        [string]$Root = $RepoRoot,
+        [Parameter(Mandatory = $true)][string]$Bin
+    )
+    $reportPath = Join-Path $Root "artifacts\probe\$($Bin)_report.json"
+    if (Test-Path $reportPath) { Remove-Item $reportPath -Force }
+    $started = Get-Date
+    $run = Invoke-Logged -FilePath "cargo" -Arguments @("run", "--bin", $Bin)
+    if ($run.Exit -ne 0) {
+        return , @($false, "$Bin exited $($run.Exit) (stdout retained in the gate log)")
+    }
+    if (-not (Test-Path $reportPath)) {
+        return , @($false, "$Bin exited 0 but wrote no report at $reportPath - a probe that leaves no receipt did not run usefully")
+    }
+    if ((Get-Item $reportPath).LastWriteTime -lt $started) {
+        return , @($false, "$($Bin)_report.json is STALE (written $((Get-Item $reportPath).LastWriteTime), run started $started) - the gate refuses to certify an old artifact as this run's evidence")
+    }
+    $parsed = $null
+    try { $parsed = Get-Content $reportPath -Raw | ConvertFrom-Json }
+    catch { return , @($false, "$($Bin)_report.json did not parse: $_") }
+    if ($null -eq $parsed) { return , @($false, "$($Bin)_report.json parsed to nothing") }
+    return , @($true, $parsed)
+}
+
+function Test-ProbeReportContent {
+    <#
+        The contract each probe's report must satisfy. Split out from Invoke-Probe
+        so -SelfTest can plant violations in synthetic reports and watch each rule
+        fire, without running the binaries: a contract nobody can feed a bad case to
+        is a claim, not a check.
+    #>
+    param(
+        [Parameter(Mandatory = $true)]$Report,
+        [Parameter(Mandatory = $true)][string]$Capability
+    )
+    $bad = @()
+    if ([int]$Report.schema_version -ne 1) { $bad += "schema_version is $($Report.schema_version), expected 1" }
+    if ($Report.capability -ne $Capability) { $bad += "capability is '$($Report.capability)', expected '$Capability'" }
+    if (-not [bool]$Report.success) { $bad += "success is false - the probe itself reported an unmet requirement" }
+    switch ($Capability) {
+        'adapter_luid_correlation' {
+            $corrs = @($Report.correlations)
+            if ($corrs.Count -eq 0) { $bad += "no correlations recorded - an empty list satisfies every per-item rule below" }
+            $mismatched = @($corrs | Where-Object { $_.result -ne 'Matched' })
+            if ($mismatched.Count -gt 0) {
+                $bad += "$($mismatched.Count) Vulkan device(s) did not correlate to a DXGI adapter (D-11: no substitution) - $(($mismatched | ForEach-Object { $_.vulkan_device }) -join ', ')"
+            }
+            if ($Report.negative_rule_check -notlike 'ok*') {
+                $bad += "the negative rule check is '$($Report.negative_rule_check)' - a mismatched LUID must match NO adapter"
+            }
+            if ([uint64]$Report.budget.budget -eq 0) { $bad += "budget.budget is 0 - the DXGI budget query did not return a real figure" }
+            $discrete = @($Report.vulkan_devices | Where-Object { $_.device_type -eq 'DISCRETE_GPU' })
+            if ($discrete.Count -eq 0) { $bad += "no DISCRETE_GPU in the Vulkan device list" }
+            foreach ($d in $discrete) {
+                $pair = @($Report.dxgi_adapters | Where-Object { $_.luid -eq $d.luid -and $_.vendor_id -eq $d.vendor_id -and $_.device_id -eq $d.device_id })
+                if ($pair.Count -eq 0) { $bad += "discrete device '$($d.device_name)' has no DXGI adapter agreeing on LUID + vendor/device ids" }
+                elseif (@($pair | Where-Object { [uint64]$_.dedicated_video_memory -gt 0 }).Count -eq 0) {
+                    $bad += "the adapter matched to '$($d.device_name)' reports 0 dedicated video memory"
+                }
+            }
+        }
+        'media_decode_resample' {
+            $probed = @($Report.probed)
+            $decoded = @($Report.decoded)
+            if ($probed.Count -eq 0 -or $decoded.Count -eq 0) { $bad += "probed=$($probed.Count) decoded=$($decoded.Count) - nothing was actually decoded" }
+            $inexact = @($decoded | Where-Object { -not [bool]$_.exact -or [int64]$_.decoded_samples -ne [int64]$_.expected_samples })
+            if ($inexact.Count -gt 0) { $bad += "$($inexact.Count) decode(s) not sample-exact (spec 20.6 forbids tolerance on PCM)" }
+            if ([int64]$Report.resampler.output_samples -le 0) { $bad += "resampler produced $($Report.resampler.output_samples) samples" }
+            if (-not (@($Report.diagnostics) -contains 'all media checks verified')) { $bad += "diagnostics does not carry 'all media checks verified'" }
+        }
+        'export_rawvideo_wav_mux_verify' {
+            if (@($Report.streams_found).Count -ne 2) { $bad += "expected 2 muxed streams (video+audio), found $(@($Report.streams_found).Count): $($Report.streams_found -join ',')" }
+            if (-not [bool]$Report.video_bytes_equal) { $bad += "video_bytes_equal is false - the muxed video did not round-trip byte for byte" }
+            if ([int64]$Report.video_frames_declared -le 0) { $bad += "video_frames_declared is $($Report.video_frames_declared)" }
+            if ([int64]$Report.audio_samples_decoded -le 0) { $bad += "audio_samples_decoded is $($Report.audio_samples_decoded)" }
+        }
+        'atomic_replacement' {
+            if ($Report.old_bytes -eq $Report.new_bytes) { $bad += "old_bytes == new_bytes - the replacement replaced nothing, so every hash equality below is vacuous" }
+            if ($Report.fault_before_dest_hash -ne $Report.old_bytes) { $bad += "a fault injected before the rename left the destination at $($Report.fault_before_dest_hash) - atomicity broken" }
+            if ($Report.after_commit_dest_hash -ne $Report.new_bytes) { $bad += "after commit the destination is not the new content" }
+            if ($Report.backup_hash -ne $Report.old_bytes) { $bad += "the backup does not hold the previous content" }
+            $diag = @($Report.diagnostics) -join ' | '
+            if ($diag -notlike '*fault-before rejected as expected*') { $bad += "diagnostics does not record the rejected fault injection: '$diag'" }
+        }
+        default { $bad += "no contract is defined for capability '$Capability' - add one instead of waving it through" }
+    }
+    foreach ($b in $bad) { $null = Write-Fail "${Capability}: $b" }
+    return ($bad.Count -eq 0)
+}
+
+function Test-ProbeReports {
+    <#
+        Runs the four WP00 capability probes as gate steps and asserts their
+        reports. Until now the gate only invoked wp00_gpu; the other four wrote
+        (well, printed) evidence nothing read, which is why
+        tools/bin_target_allowlist.txt could carry them as "manual" for two
+        tiers without anyone noticing the evidence was being thrown away.
+    #>
+    param(
+        [string]$Root = $RepoRoot,
+        [hashtable]$Contracts = $null
+    )
+    if (-not $Contracts) {
+        $Contracts = @{
+            'wp00_adapter' = 'adapter_luid_correlation'
+            'wp00_media'   = 'media_decode_resample'
+            'wp00_export'  = 'export_rawvideo_wav_mux_verify'
+            'wp00_replace' = 'atomic_replacement'
+        }
+    }
+    if ($Contracts.Count -eq 0) { return Write-Fail "Test-ProbeReports was given no probes - a loop over an empty list passes by construction" }
+    $ok = $true
+    foreach ($bin in ($Contracts.Keys | Sort-Object)) {
+        $res = Invoke-Probe -Root $Root -Bin $bin
+        if (-not $res[0]) {
+            $null = Write-Fail "probe $bin : $($res[1])"
+            $ok = $false
+            continue
+        }
+        if (-not (Test-ProbeReportContent -Report $res[1] -Capability $Contracts[$bin])) { $ok = $false; continue }
+        Write-Pass "$bin verified ($($Contracts[$bin])): report written by this run and its contract holds"
+    }
+    return $ok
 }
 
 function Get-GpuSuiteEvidence {
@@ -1588,6 +1761,60 @@ function Invoke-SelfTest {
     if ($script:Failures -eq 0) { $missed += "a file whose only remaining `#[allow(dead_code)]` is a comment passed a baseline of 1 - prose satisfied the register" }
     Remove-Item -Recurse -Force $t
 
+    # 9g. PROBE REPORT CONTRACTS. The four WP00 probes used to produce evidence
+    #     nothing read, so the contracts are new; a contract that has never been
+    #     shown to reject a bad report is a wish. Each capability gets its real
+    #     shape (must pass) plus planted violations (must fail), and the vacuous
+    #     cases are planted too - an empty correlations list, old_bytes == new_bytes,
+    #     a probe whose "success" is the only content — because those are the shapes
+    #     that let a green suite certify nothing.
+    $expectContractPass = {
+        param($json, $cap, $what)
+        $script:Failures = 0
+        $null = Test-ProbeReportContent -Report ($json | ConvertFrom-Json) -Capability $cap
+        if ($script:Failures -ne 0) { $missed += "probe contract '$cap' rejected a compliant report ($what)" }
+    }
+    $expectContractFail = {
+        param($json, $cap, $what)
+        $script:Failures = 0
+        $null = Test-ProbeReportContent -Report ($json | ConvertFrom-Json) -Capability $cap
+        if ($script:Failures -eq 0) { $missed += "probe contract '$cap' accepted a violating report: $what" }
+    }
+
+    $adapterGood = '{"schema_version":1,"capability":"adapter_luid_correlation","success":true,"vulkan_devices":[{"device_name":"NVIDIA RTX 3050 A","device_type":"DISCRETE_GPU","vendor_id":4318,"device_id":10403,"luid_valid":true,"luid":123}],"dxgi_adapters":[{"description":"NVIDIA RTX 3050 A","vendor_id":4318,"device_id":10403,"luid":123,"dedicated_video_memory":4081057792}],"correlations":[{"vulkan_device":"NVIDIA RTX 3050 A","result":"Matched","reason":"luid+ids","matched_adapter":{"luid":123}}],"negative_rule_check":"ok: mismatched LUID matches no adapter","budget":{"budget":3468899124},"diagnostics":[]}'
+    & $expectContractPass $adapterGood 'adapter_luid_correlation' 'the shape the real probe emits'
+    & $expectContractFail ($adapterGood -replace '"result":"Matched"', '"result":"MismatchedByVendorDevice"') 'adapter_luid_correlation' 'a Vulkan device that did not correlate'
+    & $expectContractFail ($adapterGood -replace '"correlations":\[\{"vulkan_device":"NVIDIA RTX 3050 A","result":"Matched","reason":"luid\+ids","matched_adapter":\{"luid":123\}\}\]', '"correlations":[]') 'adapter_luid_correlation' 'an EMPTY correlations list (everything else would pass vacuously)'
+    & $expectContractFail ($adapterGood -replace '"budget":3468899124', '"budget":0') 'adapter_luid_correlation' 'a zero budget figure'
+    & $expectContractFail ($adapterGood -replace '"dedicated_video_memory":4081057792', '"dedicated_video_memory":0') 'adapter_luid_correlation' 'an adapter matched to a discrete device but reporting no VRAM'
+    & $expectContractFail ($adapterGood -replace '"success":true', '"success":false') 'adapter_luid_correlation' 'success=false'
+    & $expectContractFail ($adapterGood -replace '"luid":123,"dedicated_video_memory"', '"luid":999,"dedicated_video_memory"') 'adapter_luid_correlation' 'a DXGI adapter whose LUID disagrees with the Vulkan device'
+
+    $mediaGood = '{"schema_version":1,"capability":"media_decode_resample","success":true,"ffmpeg_version":"ffmpeg 9","probed":[{"file":"src.wav","codec":"pcm_s16le","sample_rate":44100,"duration_secs":2.0,"streams_declared":1}],"decoded":[{"file":"src.wav","decoded_samples":88200,"expected_samples":88200,"declared_tolerance":0,"exact":true}],"resampler":{"config":"rubato","input_samples":88576,"output_samples":96260},"diagnostics":["all media checks verified"]}'
+    & $expectContractPass $mediaGood 'media_decode_resample' 'the shape the real probe emits'
+    & $expectContractFail ($mediaGood -replace '"exact":true', '"exact":false') 'media_decode_resample' 'a decode that is not sample-exact (spec 20.6 allows no PCM tolerance)'
+    & $expectContractFail ($mediaGood -replace '"decoded_samples":88200', '"decoded_samples":88199') 'media_decode_resample' 'a sample count that disagrees with expected'
+    & $expectContractFail ($mediaGood -replace '"output_samples":96260', '"output_samples":0') 'media_decode_resample' 'a resampler that produced nothing'
+    & $expectContractFail ($mediaGood -replace '"diagnostics":\["all media checks verified"\]', '"diagnostics":[]') 'media_decode_resample' 'the verification line missing from diagnostics'
+
+    $exportGood = '{"schema_version":1,"capability":"export_rawvideo_wav_mux_verify","success":true,"streams_found":[1,1],"video_frames_declared":16,"video_bytes_equal":true,"audio_samples_decoded":44100,"diagnostics":[]}'
+    & $expectContractPass $exportGood 'export_rawvideo_wav_mux_verify' 'the shape the real probe emits'
+    & $expectContractFail ($exportGood -replace '"streams_found":\[1,1\]', '"streams_found":[1]') 'export_rawvideo_wav_mux_verify' 'a mux with no audio stream'
+    & $expectContractFail ($exportGood -replace '"video_bytes_equal":true', '"video_bytes_equal":false') 'export_rawvideo_wav_mux_verify' 'video that did not round-trip byte for byte'
+
+    $replaceGood = '{"schema_version":1,"capability":"atomic_replacement","success":true,"old_bytes":"aaa","new_bytes":"bbb","fault_before_dest_hash":"aaa","after_commit_dest_hash":"bbb","backup_hash":"aaa","diagnostics":["fault-before rejected as expected","atomic replacement verified end to end"]}'
+    & $expectContractPass $replaceGood 'atomic_replacement' 'the shape the real probe emits'
+    & $expectContractFail ($replaceGood -replace '"new_bytes":"bbb"', '"new_bytes":"aaa"') 'atomic_replacement' 'old_bytes == new_bytes, which makes every hash equality below vacuous'
+    & $expectContractFail ($replaceGood -replace '"fault_before_dest_hash":"aaa"', '"fault_before_dest_hash":"ccc"') 'atomic_replacement' 'a fault injection that corrupted the destination'
+    & $expectContractFail ($replaceGood -replace '"diagnostics":\["fault-before rejected as expected","atomic replacement verified end to end"\]', '"diagnostics":[]') 'atomic_replacement' 'the rejected-fault evidence missing from diagnostics'
+
+    # An unknown capability must not be waved through, and an empty probe list must
+    # not "pass" the step.
+    & $expectContractFail '{"schema_version":1,"capability":"brand_new_capability","success":true}' 'brand_new_capability' 'a capability with no contract defined'
+    $script:Failures = 0
+    $null = Test-ProbeReports -Root $t -Contracts @{}
+    if ($script:Failures -eq 0) { $missed += "Test-ProbeReports passed with ZERO probes configured - a loop over an empty list is not a gate step" }
+
     # 10. the checks must PASS on the real tree, or the self-test is a lie too
     $script:Failures = 0
     $null = Test-SceneManifests -Root $RepoRoot
@@ -1717,6 +1944,13 @@ try {
 
     $adapter = Invoke-AdapterPreGate -Root $RepoRoot
     if (-not $adapter[0]) { $null = Write-Fail "adapter pre-gate: $($adapter[1])" }
+
+    # The other four WP00 capability probes, as gate steps rather than manual
+    # rituals. Their reports used to be printed and never read; now each one is
+    # written by THIS run and its content is asserted (see Invoke-Probe's header for
+    # what was measured before this line existed).
+    Write-Status "WP00 capability probes (adapter correlation, media decode+resample, export mux verify, atomic replacement)..."
+    $null = Test-ProbeReports -Root $RepoRoot
 
     $debugLog = Join-Path $TargetDir "verify_tests_debug.log"
     $null = Invoke-TestSuite -Label "test suite (debug)" -CargoArgs @("test", "--workspace", "--locked", "--no-fail-fast") -LogPath $debugLog

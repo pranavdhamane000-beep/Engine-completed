@@ -7,3 +7,15 @@
 *.tmp
 *.log
 recovery/
+
+# WP00 probe reports are MACHINE-LOCAL EVIDENCE OF THE CURRENT RUN, not repo
+# content (added 2026-11-18, ADR-0023 §7 follow-up). They were committed until
+# then, and that is how the release gate came to certify an adapter from a file
+# dated 2026-11-04: nothing wrote reports (the probes only printed), so the
+# tracked JSON was the only thing the step could read — and `git checkout`
+# refreshes mtimes, so a stale-by-content file can even satisfy a freshness check
+# after a clean. The gate now deletes the file, runs the probe, and requires a
+# report written by that run; a repo-tracked copy would only reintroduce the
+# ambiguity. Contents also churn every boot (LUIDs, driver version, RSS), which
+# is noise in a diff and not evidence in a ledger.
+artifacts/probe/

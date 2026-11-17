@@ -80,8 +80,10 @@ fn adapter_json(info: &wgpu::AdapterInfo) -> AdapterInfoJson {
 
 /// Distinct failure reporting (spec 9.7): all early-exit leaves are explicit.
 fn fail(report: &GpuProbeReport) -> ! {
-    println!("{}", serde_json::to_string_pretty(report).unwrap_or_default());
-    std::process::exit(1);
+    anim_test_support::probe::finish_json(
+        &serde_json::to_string_pretty(report).unwrap_or_default(),
+        false,
+    );
 }
 
 fn main() {
@@ -264,6 +266,8 @@ fn main() {
         fmt_feats.allowed_usages.contains(TextureUsages::RENDER_ATTACHMENT);
 
     report.success = report.compute_readback_verified && report.rgba16f_attachment;
-    println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
-    std::process::exit(if report.success { 0 } else { 1 });
+    anim_test_support::probe::finish_json(
+        &serde_json::to_string_pretty(&report).unwrap_or_default(),
+        report.success,
+    );
 }

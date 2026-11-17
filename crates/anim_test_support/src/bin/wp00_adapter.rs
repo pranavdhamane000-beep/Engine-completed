@@ -212,8 +212,10 @@ fn query_budget(
 /// Print the FULL detailed report (it contains the prescribed ProbeReport
 /// fields as a subset) and exit with the prescribed status (spec 9.6).
 fn emit_and_exit_detailed(report: &AdapterProbeReport) -> ! {
-    println!("{}", serde_json::to_string_pretty(report).unwrap_or_default());
-    std::process::exit(if report.success { 0 } else { 1 });
+    anim_test_support::probe::finish_json(
+        &serde_json::to_string_pretty(report).unwrap_or_default(),
+        report.success,
+    );
 }
 
 fn correlate(report: &mut AdapterProbeReport, matched_luid: &mut Option<i64>) {

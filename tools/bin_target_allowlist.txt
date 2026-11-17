@@ -6,6 +6,10 @@
 # here. Before this file existed the gate claimed "benchmark records" and
 # "reproducible packaging" while seven of eleven buildable binaries were never
 # executed by anything automated — a target compiling is not a target working.
+# CURRENT COUNT, measured rather than remembered: **3 of 11** (anim_app,
+# budget_report, export). The other eight are gate-invoked — anim_headless and
+# wp00_gpu (pre-gate), g3_probe + g4_probe (spawned by their own tests), and the
+# four WP00 capability probes retired below on 2026-11-18.
 #
 # This is a GUARD, not coverage: each reason below names work still owed. The
 # gate fails if an entry gains/loses existence without the list being updated.
@@ -47,11 +51,14 @@ budget_report | self-terminates (60 frames, ~4 s) — verified by running it on 
 # orphan-surface item rather than deleted inside a verification tier.
 export | duplicate entry point over cli::Cli; anim_headless is the covered name
 
-# Phase-0 environment probes (ADR-0002/0003/0004). Zero-arg, run manually to
-# produce artifacts/probe/wp00_*_report.json. Two owed follow-ups, both named
-# in ADR-0023: nothing reads those reports except wp00_gpu's, and none of them
-# is asserted by an automated gate.
-wp00_adapter | Phase-0 adapter/LUID probe, manual per ADR-0003; report written but unread
-wp00_media | Phase-0 FFmpeg/symphonia probe, manual per ADR-0004; needs assets present
-wp00_export | Phase-0 export probe, manual per ADR-0004
-wp00_replace | Phase-0 asset-replace probe, manual per ADR-0004
+# Phase-0 environment probes: RETIRED from this list on 2026-11-18. Four of them
+# (wp00_adapter, wp00_media, wp00_export, wp00_replace) are now gate-invoked by
+# Test-ProbeReports, which deletes any prior report, runs the bin, requires a
+# report whose mtime postdates the run, and asserts the per-capability contract
+# (correlation LUID + VRAM agreement, sample-exact PCM + resampler output, muxed
+# stream count + byte-equal video, atomic-replacement fault evidence). They were
+# "manual" because their evidence was printed and thrown away: no probe wrote a
+# file at all, so the artifacts/probe/*.json the gate read were hand-made redirects
+# dated 2026-11-04 (ADR-0023 §7). wp00_gpu was already invoked and now also has its
+# compute_readback_verified + rgba16f_attachment fields asserted rather than quoted
+# from the ledger.

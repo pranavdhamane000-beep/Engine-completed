@@ -16,11 +16,11 @@
 #   * an entry HERE that no longer orphaned fails the gate, so the register must
 #     be pruned and can only shrink deliberately.
 #
-# Measured 2026-11-17 with: tools/verify_release.ps1 -DeadSurfaceReport  (at d34d2bf+)
-#   declared pub items      2549
-#   consumed cross-crate    1043
-#   internal-only           1409
-#   orphans (this file)      97
+# Measured 2026-11-18 with: tools/verify_release.ps1 -DeadSurfaceReport  (at probe persistence slice)
+#   declared pub items      2550
+#   consumed cross-crate    1044
+#   internal-only           1410
+#   orphans (this file)      96
 # The ORPHAN SET is unchanged name-for-name; one item moved out of the
 # cross-crate count and into internal-only between the 1044/1408 measurement
 # (recorded at 3d034d8) and this one. The header enforcement caught it, which is
@@ -87,6 +87,10 @@
 #     the wrong stripper is worse than no number.
 #   * -13 after ADR-0023 removed reader-less `*VERSION` constants
 #     (crates/anim_core/tests/version_discipline.rs); 7 of them were listed here.
+#   * -1 (`anim_test_support::emit_and_exit`) when the probe-persistence slice made
+#     every wp00 bin route through it — the function had been pub-with-no-consumer
+#     precisely BECAUSE no probe wrote a report (ADR-0023 §7 follow-up). Pruned the
+#     same commit, as the ratchet requires.
 #   * -2 (anim_camera::set_override, anim_camera::clear_override) after
 #     crates/anim_camera/tests/planner_surface.rs started exercising them - the
 #     first real consumers those two planner APIs ever had.
@@ -180,7 +184,6 @@ anim_sim::set_instances
 anim_sim::truncate_after
 anim_sim::with_builtin_library
 anim_test_support::assert_released
-anim_test_support::emit_and_exit
 anim_test_support::frozen_scene_path
 anim_test_support::image_frame
 anim_test_support::last_registered_id

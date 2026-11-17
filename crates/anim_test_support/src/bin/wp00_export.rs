@@ -41,8 +41,10 @@ struct ExportProbeReport {
 
 /// Print the full detailed report and exit with the prescribed status.
 fn report_exit(report: &ExportProbeReport) -> ! {
-    println!("{}", serde_json::to_string_pretty(report).unwrap_or_default());
-    std::process::exit(if report.success { 0 } else { 1 });
+    anim_test_support::probe::finish_json(
+        &serde_json::to_string_pretty(report).unwrap_or_default(),
+        report.success,
+    );
 }
 
 fn load_tool_path(key: &str) -> Result<PathBuf, String> {

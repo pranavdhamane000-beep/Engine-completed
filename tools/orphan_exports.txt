@@ -27,11 +27,25 @@
 # an outside-crate reference file are `anim_scene::{AudioCue, SceneSnapshot}`,
 # `anim_assets::{import, AssetStore, AssetResolver, AssetManifest, AssetKind}` and
 # `anim_core::{Revision, FramePos, Rational}` - all of them newly named by that one test file.
-# WHICH SINGLE ONE crossed from internal-only into consumed-cross-crate is NOT isolated, and
-# saying so is the point: -DeadSurfaceReport prints the orphan list and four totals, not the
-# internal-only list, so a one-item category move is verifiable in its size and not in its
-# identity. A number that cannot be attributed is still a measurement; a cause that cannot be
-# named must not be named anyway.
+# MEASURED parent-vs-HEAD by counting .rs files outside the declaring crate, those ten went
+# 2->3, 14->15, 22->23, 2->3, 4->5, 4->5, 5->6, 26->27, 147->148, 140->141 - i.e. they ALREADY
+# had outside consumers, so each only added a reference FILE and none of them changed category.
+# THE ONE ITEM THAT DID CROSS from internal-only into consumed-cross-crate is now isolated:
+# `anim_assets::ensure_layout`, 0 -> 1, the new consumer being crates/anim_audio/tests/offline.rs
+# (its `mix_plan_deterministic_order` test builds a real asset store, so it calls the production
+# layout function from another crate). Isolation method, because stock -DeadSurfaceReport prints
+# the orphan list and four totals but NOT the internal-only list: the parent tree was materialised
+# with `git archive 94e4aad^`, the report run on both trees (parent 1067/1393, HEAD 1068/1392),
+# and a scratch copy of the script outside the repository was given one extra line printing
+# $m.InternalOnly; the flipped name is then the single item in that 1393-name list whose whole-word
+# grep count outside its own crate went 0 -> 1, checked against the six names from this commit's
+# changed .rs files that appear in the list at all. That last restriction is what makes the
+# answer complete rather than plausible: a category flip must already have been internal-only at
+# the parent, so it must be in that list AND named by a changed file.
+# This paragraph previously said the move was "verifiable in its size and not in its identity".
+# The rule it was following is still right - a cause that cannot be named must not be named - but
+# here it could be named, and leaving it unnamed was a refusal to spend the five minutes that
+# isolated it.
 # THE ORPHAN NAME SET DID NOT MOVE AT ALL this slice - the scan's 95 names and this
 # file's 95 rows were diffed with `comm` in both directions and came back empty on
 # both sides. Only the three category counters moved, and the cause IS isolated

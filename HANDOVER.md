@@ -307,7 +307,7 @@ not this one — the sessions share path *names*, not this filesystem.
 | **Overlay isolation** | `anim_export/src/timing_isolation.rs` |
 | **Level 3 checklist** | `assets/timing/checklists/level3_action.json` (pinned to `ReviewRules::default()` by test) |
 | **Sim stages** | `anim_sim/src/stages/{mod.rs, action_phase.rs}` |
-| **Render passes** | `anim_render/src/passes/{particles.rs, secondary.rs, stylized.rs, post_chain.rs, gpu_arena.rs}` |
+| **Render passes** | `anim_render/src/passes/{particles.rs, secondary.rs, stylized.rs, post_chain.rs}` + `anim_render/src/gpu_arena.rs` (the arena is at crate top level — `ls crates/anim_render/src/passes` has 10 files and no arena, so the grouped path this row used until 2026-11-18 resolves to nothing) |
 | **Editor** | `anim_editor/src/{session.rs, panels/, overlays/}` |
 | **Tests** | `anim_actions/tests/*.rs`, `anim_vfx/tests/determinism.rs`, `anim_render/tests/*.rs` |
 
@@ -380,6 +380,7 @@ cargo test -p anim_sim --test cross_process
 | **WP14 decisions** | `docs/adr/0018_wp14_secondary_motion_cinematic_vfx.md` |
 | **WP19 face integration** | `docs/adr/0017_wp19_face_integration_layer.md` |
 | **Spec extract** | `docs/spec/des_v3.2_extract.txt` |
+| **Agent handover for the export spine** | `HANDOVER_ASTRA.md` — written 2026-11-18 at HEAD `fa039fb` for a session picking up Task 1 (make `export` real) and the four open Tier-3 items. Contains the measured stub inventory (`cli.rs:130`, `pipeline.rs:55`, `ffmpeg.rs:32`, `OfflineRenderer`), the certified baseline an agent must not silently move, the stop-and-ask list, and the re-measured corrections to two path claims in THIS file (`gpu_arena.rs` is crate-top-level, and `anim_export/src/write_wav.rs` does not exist). Read it before trusting any ✅ row in the tables above. |
 
 ---
 

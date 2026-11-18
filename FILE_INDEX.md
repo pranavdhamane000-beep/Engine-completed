@@ -379,7 +379,12 @@ Directories:
 - `src/settings.rs`
 - `src/timing_isolation.rs`
 - `src/verify.rs`
-- `src/write_wav.rs`
+- CORRECTED 2026-11-18: this index listed `src/write_wav.rs`, and `ls
+  crates/anim_export/src` says it does not exist (11 files, none of them that one).
+  The WAV writer lives in `anim_audio/src/wav.rs`; `anim_export` declares a
+  dependency on `anim_audio` and does not call it (0 `anim_audio::` sites in
+  `crates/anim_export/src`). Same defect class as the `anim_headless/src/lib.rs`
+  entry corrected above: an index line asserting a file nobody checked.
 
 ### anim_headless
 - `Cargo.toml`

@@ -80,18 +80,28 @@ fn eight_frame_export_publishes_video_and_exact_pcm() {
     assert_eq!(decoded.stdout.len(), reference.len());
     // ProRes 4444 is lossy. This bound is chosen before the comparison runs.
     // RGB is compared independently of codec alpha quantization.
-    let errors: Vec<u8> = decoded
-        .stdout
-        .chunks_exact(4)
-        .zip(reference.chunks_exact(4))
-        .flat_map(|(a, b)| (0..3).map(move |i| a[i].abs_diff(b[i])))
+    // `as_chunks` rather than `chunks_exact` because the lint prefers it - and the
+    // tail is then ASSERTED empty instead of silently dropped, so the comparison
+    // cannot quietly cover fewer pixels than the length assertion claims.
+    let (decoded_pixels, decoded_tail) = decoded.stdout.as_chunks::<4>();
+    let (reference_pixels, reference_tail) = reference.as_chunks::<4>();
+    assert!(
+        decoded_tail.is_empty() && reference_tail.is_empty(),
+        "RGBA comparison lost {} + {} trailing bytes",
+        decoded_tail.len(),
+        reference_tail.len()
+    );
+    let errors: Vec<u8> = decoded_pixels
+        .iter()
+        .zip(reference_pixels)
+        .flat_map(|(a, b)| [a[0].abs_diff(b[0]), a[1].abs_diff(b[1]), a[2].abs_diff(b[2])])
         .collect();
     let max = *errors.iter().max().expect("pixels");
     let mean =
         errors.iter().map(|&e| u64::from(e)).sum::<u64>() as f64 / errors.len() as f64;
     assert!(max <= 12 && mean <= 1.0, "ProRes error max={max}, mean={mean}");
     assert!(
-        reference.chunks_exact(4).any(|p| p[0] > 100),
+        reference_pixels.iter().any(|p| p[0] > 100),
         "fixture must draw visible content"
     );
     assert!(reference[..64 * 48 * 4] != reference[7 * 64 * 48 * 4..], "fixture must move");
@@ -499,6 +509,76 @@ fn silent_export_publishes_one_stream_and_verifies_its_absence() {
     assert!(
         compressed.is_err(),
         "claiming a compressed track against an audio-less container must refuse"
+    );
+}
+
+/// §20.7's determinism claim has always stopped at the PCM and the hashes the
+/// runner folds; nothing proved the EXPORT is reproducible. Measured before this
+/// test was written: two runs of the same document, flags and machine produced
+/// `.mov` files with the same sha256 (`449da85a469b6c92…`), so the claim is
+/// assertable rather than aspirational. It also retires the excuse behind the
+/// pixel tolerance: if the container is bit-stable, `max <= 12 / mean <= 1.0`
+/// only has to cover the reference render, not encoder drift.
+#[test]
+fn export_is_reproducible_across_two_fresh_processes() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let directory = tempfile::tempdir().expect("directory");
+    let project = animated_fixture(directory.path());
+    let mut hashes = Vec::new();
+    let mut file_bytes = Vec::new();
+    for run in 0..2 {
+        let destination = directory.path().join(format!("reproducible_{run}.mov"));
+        let output = Command::new(env!("CARGO_BIN_EXE_anim_headless"))
+            .current_dir(&root)
+            .args(["export", "--project"])
+            .arg(&project)
+            .arg("--output")
+            .arg(&destination)
+            .args([
+                "--frames",
+                "0..4",
+                "--width",
+                "64",
+                "--height",
+                "48",
+                "--codec",
+                "prores-mov",
+                "--alpha",
+                "keep",
+                "--audio",
+                "pcm",
+                "--timeout",
+                "120",
+                "--overwrite",
+            ])
+            .output()
+            .expect("run production binary");
+        assert!(
+            output.status.success(),
+            "run {run}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let published = std::fs::read(&destination).expect("published artifact");
+        assert!(
+            published.len() > 1024,
+            "run {run} published {} bytes - implausibly small",
+            published.len()
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let line = stdout
+            .lines()
+            .rev()
+            .find(|l| l.trim_start().starts_with('{'))
+            .expect("the CLI prints exactly one JSON ExportReport line on stdout");
+        let report: serde_json::Value = serde_json::from_str(line).expect("report JSON");
+        hashes.push(report["output_hash"].as_str().expect("output_hash").to_string());
+        file_bytes.push(published);
+    }
+    assert_eq!(hashes[0], hashes[1], "the two runs reported different output hashes");
+    assert_eq!(
+        file_bytes[0], file_bytes[1],
+        "byte-identical hashes but the containers differ - the hash is not covering \
+         the published bytes"
     );
 }
 

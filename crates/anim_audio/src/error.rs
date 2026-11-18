@@ -47,6 +47,14 @@ pub enum AudioError {
     WavWriteFailure(String),
     #[error("buffer capacity exceeded: requested {requested}, capacity {capacity}")]
     BufferCapacityExceeded { requested: usize, capacity: usize },
+    /// An asset's canonical PCM came back shorter than the mixer asked for. Kept
+    /// separate from `BufferCapacityExceeded`, which is about the OUTPUT buffer:
+    /// this one names the asset, so the reader knows whether to fix the source or
+    /// the caller.
+    #[error(
+        "asset {asset} returned {actual} interleaved samples where {expected} were needed"
+    )]
+    ShortAssetRead { asset: String, expected: usize, actual: usize },
 }
 
 #[derive(Debug, Error)]

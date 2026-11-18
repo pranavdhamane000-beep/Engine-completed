@@ -57,7 +57,12 @@ pub fn write_wav<W: Write + Seek>(
             plan,
             assets,
             crate::time::SampleRange::new(
-                crate::time::SampleOffset(written_frames),
+                // ABSOLUTE position. The loop used to hand `SampleOffset(written_frames)`,
+                // i.e. 0, 1024, 2048... regardless of where the requested range begins, so
+                // writing [N, N+K) silently produced [0, K) instead - task #21. The
+                // `range_offset_is_absolute` property in tests/offline.rs pins the same
+                // mistake at the mixer level; this is where it reached a file.
+                crate::time::SampleOffset(range.start.0 + written_frames),
                 chunk_size,
             ),
             &mut buffer,

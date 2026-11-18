@@ -582,6 +582,232 @@ fn export_is_reproducible_across_two_fresh_processes() {
     );
 }
 
+/// Task #22 was "the mixer cannot mix a non-empty plan", and the export path
+/// refused any scene whose cues carry a resolvable asset rather than pretend.
+/// This is the scene that used to be refused: a Cue event bound to a real 48 kHz
+/// stereo WAV. It asserts the export now (a) runs, (b) puts NON-ZERO samples in
+/// the container, and (c) is still byte-reproducible - "it did not panic" was
+/// never the claim.
+#[test]
+fn a_cue_with_a_real_asset_mixes_into_the_container() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let directory = tempfile::tempdir().expect("directory");
+    let project = audio_bearing_fixture(directory.path());
+    let destination = directory.path().join("with_audio.mov");
+    let output = Command::new(env!("CARGO_BIN_EXE_anim_headless"))
+        .current_dir(&root)
+        .args(["export", "--project"])
+        .arg(&project)
+        .arg("--output")
+        .arg(&destination)
+        .args([
+            "--frames",
+            "0..4",
+            "--width",
+            "64",
+            "--height",
+            "48",
+            "--codec",
+            "prores-mov",
+            "--alpha",
+            "keep",
+            "--audio",
+            "pcm",
+            "--timeout",
+            "120",
+            "--overwrite",
+        ])
+        .output()
+        .expect("run production binary");
+    assert!(
+        output.status.success(),
+        "export refused a real audio cue: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let decoded = Command::new(ffmpeg_path())
+        .args(["-v", "error", "-i"])
+        .arg(&destination)
+        .args(["-map", "0:a:0", "-f", "s16le", "pipe:1"])
+        .output()
+        .expect("decode PCM");
+    assert!(decoded.status.success(), "{}", String::from_utf8_lossy(&decoded.stderr));
+    assert_eq!(
+        decoded.stdout.len(),
+        4 * 2000 * 4,
+        "four frames at 48 kHz stereo must be 32000 bytes of PCM"
+    );
+    // Read the track back as i16 pairs. Three claims, each of which the OLD mixer
+    // failed and none of which "it did not panic" would have caught:
+    //   * NOT SATURATED: spec 17.7 clamps the SUM to [-1,1], which is meaningless
+    //     unless samples arrive normalised; feeding raw i16 magnitudes in pinned
+    //     the very first non-zero frame to +-32767.
+    //   * STEREO PRESERVED: the old loop wrote ONE sample to both channels, so a
+    //     source with a distinct right channel came out up-mono.
+    //   * LINEAR IN THE SOURCE: the value tracks the frame index — a clamp cannot
+    //     show that, a ramp can.
+    let (sample_bytes, pcm_tail) = decoded.stdout.as_chunks::<2>();
+    assert!(
+        pcm_tail.is_empty(),
+        "a stereo i16 track cannot end in {} trailing byte",
+        pcm_tail.len()
+    );
+    let samples: Vec<i16> =
+        sample_bytes.iter().map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+    assert_eq!(samples.len(), 4 * 2000 * 2, "one i16 per channel per sample frame");
+    let frame = |k: usize| (samples[k * 2], samples[k * 2 + 1]);
+    let (left_100, right_100) = frame(100);
+    // The source carries left = 4k, right = -3k at frame k. Tolerance is +-2 and
+    // that number is MEASURED, not chosen: the first cut of this assertion used
+    // +-96 for safety, then was re-run at +-2 and passed, because the round trip
+    // is near-exact - 48 kHz in, 48 kHz through the locked rubato configuration,
+    // i16 -> f64/32768 -> i16 with the symmetric rule, and one clip at unity gain.
+    // Two units covers it while saturation (which pins to +-32767) and up-mono
+    // (which makes R == L) are still miles outside.
+    assert!(
+        (left_100 - 400).abs() <= 2,
+        "frame 100 of channel L should track the source ramp 100*4=400, got {left_100} \
+         - a full-scale value here means the mix is still un-normalised"
+    );
+    assert!(
+        (right_100 + 300).abs() <= 2,
+        "frame 100 of channel R should track -100*3=-300, got {right_100}; if this \
+         equals L the mixer is still up-mono'ing a stereo source"
+    );
+    assert_ne!(left_100, right_100, "the two channels are identical");
+    let (left_4000, _) = frame(4000);
+    assert!(
+        (left_4000 - 16_000).abs() <= 2 && left_4000 > left_100,
+        "the ramp is not rising linearly through the middle of the track: {left_4000} \
+         (expected near 4000*4=16000)"
+    );
+    assert!(
+        samples[..8_000].iter().all(|s| *s != i16::MAX),
+        "a full-scale sample is what an un-normalised i16 mix looks like after the \
+         [-1,1] clamp"
+    );
+
+    // And reproducibility holds for the NON-SILENT case, which is the one no
+    // digest has ever covered: the acceptance scenes plan zero clips, so their
+    // pcm_hash was a digest of silence and said nothing about the mixer.
+    let second = directory.path().join("with_audio_2.mov");
+    let repeat = Command::new(env!("CARGO_BIN_EXE_anim_headless"))
+        .current_dir(&root)
+        .args(["export", "--project"])
+        .arg(&project)
+        .arg("--output")
+        .arg(&second)
+        .args([
+            "--frames",
+            "0..4",
+            "--width",
+            "64",
+            "--height",
+            "48",
+            "--codec",
+            "prores-mov",
+            "--alpha",
+            "keep",
+            "--audio",
+            "pcm",
+            "--timeout",
+            "120",
+            "--overwrite",
+        ])
+        .output()
+        .expect("re-run production binary");
+    assert!(repeat.status.success(), "{}", String::from_utf8_lossy(&repeat.stderr));
+    assert_eq!(
+        std::fs::read(&destination).expect("first"),
+        std::fs::read(second).expect("second"),
+        "two exports of the same cue-bearing scene differ - the real-audio path is \
+         not deterministic, which is precisely what pcm_hash could not see before"
+    );
+}
+
+/// The same 1x1 PNG trick as `animated_fixture`, but this object is a real
+/// 48 kHz stereo PCM WAV whose samples ramp, and the scene gains a Cue-kind event
+/// bound to it at frame 0.
+fn audio_bearing_fixture(root: &Path) -> std::path::PathBuf {
+    let path = animated_fixture(root);
+    let mut document = anim_project::load_document(&path).expect("load fixture");
+
+    // 48 kHz stereo, 8000 sample frames = exactly the four frames this test
+    // exports (4 x 2000). The first version carried 240 frames and the original
+    // assertion "most bytes are non-zero" failed for the RIGHT reason: spec 17.7
+    // says an exhausted non-looping source contributes silence, so 7760 of the
+    // 8000 frames were correctly empty. Covering the range removes that confound,
+    // and the ramp below is what makes saturation and up-mono detectable.
+    let mut wav: Vec<u8> = Vec::new();
+    let frames = 8_000usize;
+    let data_len = frames * 4;
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&((36 + data_len) as u32).to_le_bytes());
+    wav.extend_from_slice(b"WAVE");
+    wav.extend_from_slice(b"fmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&48_000u32.to_le_bytes());
+    wav.extend_from_slice(&192_000u32.to_le_bytes());
+    wav.extend_from_slice(&4u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&(data_len as u32).to_le_bytes());
+    for i in 0..frames {
+        // Chosen so the ramp stays inside i16 across the WHOLE 8000 frames: the
+        // first draft multiplied by 120, which overflows at frame 273 and panicked
+        // in the fixture builder, not in the code under test. Left rises to 32000,
+        // right falls to -24000, and the two channels are independent, so an
+        // up-mono mix cannot pass the assertions downstream.
+        let left = (i as i32 * 4) as i16;
+        let right = (i as i32 * -3) as i16;
+        wav.extend_from_slice(&left.to_le_bytes());
+        wav.extend_from_slice(&right.to_le_bytes());
+    }
+
+    let hash = anim_assets::ContentHash(*blake3::hash(&wav).as_bytes());
+    let audio_id = anim_core::AssetId::from_u128(7);
+    let entry = anim_assets::AssetManifestEntry::new(
+        audio_id,
+        hash,
+        wav.len() as u64,
+        anim_assets::AssetKind::Audio,
+        1,
+        vec![],
+        "footstep.wav".into(),
+    )
+    .expect("audio asset");
+    document.assets.insert(entry).expect("audio manifest");
+    let store = anim_assets::AssetStore::new(root);
+    let object = store.object_path(&hash);
+    std::fs::create_dir_all(object.parent().expect("object parent")).expect("store");
+    std::fs::write(&object, &wav).expect("wav bytes");
+
+    let scene = document.scenes.values_mut().next().expect("scene");
+    let source_node = *scene.nodes.keys().next().expect("a node");
+    scene.events.insert(
+        anim_core::EventDefinitionId::from_u128(900),
+        anim_project::EventDefinition {
+            name: "footstep".into(),
+            kind: anim_project::EventKind::Cue,
+            priority: 0,
+            source: source_node,
+            asset: Some(audio_id),
+            times: vec![anim_core::Rational::zero()],
+            params: Default::default(),
+        },
+    );
+
+    let bytes = anim_project::canonical_json(&document).expect("canonical bytes");
+    std::fs::write(&path, bytes).expect("write fixture");
+    path
+}
+
+fn ffmpeg_path() -> std::path::PathBuf {
+    std::path::PathBuf::from("D:/ffmp/ffmpeg-9.0.2-essentials_build/bin/ffmpeg.exe")
+}
+
 fn ffprobe_path() -> std::path::PathBuf {
     // The same binary anim_export resolves through config/default.toml; the test
     // names it directly rather than re-implementing that lookup.

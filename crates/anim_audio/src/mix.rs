@@ -31,6 +31,40 @@ fn fade_gain(pos: u64, len: u64, curve: FadeCurve) -> f64 {
     }
 }
 
+/// Gain at `frame` (counted from the clip's own timeline start) for the clip's
+/// fade-in / fade-out windows.
+///
+/// Both ramps are the spec's EqualPower curve, `sin(t * pi/2)`, evaluated so the
+/// two ends are explicit and testable over a window of F frames:
+///   fade-in  frame 0      -> sin(0)          = 0 (silence)
+///   fade-in  frame F-1    -> sin(pi/2*(F-1)/F) ~ 1
+///   fade-out frame 0 of window -> sin(pi/2*(F-1)/F) ~ 1
+///   fade-out last frame        -> sin(0)       = 0 (silence)
+///
+/// The fade-out half is where the previous code was wrong twice over: it
+/// computed `source_len - abs_pos` as an UNSIGNED subtraction that panicked when
+/// `abs_pos` passed `source_len` (measured at mix.rs:103 during this slice's red
+/// run), and it fed the result through `fade_gain(fade_out_len - fade_pos, ...)`,
+/// which ramps UP toward the end of the clip - the opposite of a fade-out.
+fn fade_gain_at(clip: &crate::time::PlannedClip, frame: u64) -> f64 {
+    let mut gain = 1.0;
+
+    if clip.fade_in_samples > 0 && frame < clip.fade_in_samples {
+        gain *= fade_gain(frame, clip.fade_in_samples, FadeCurve::EqualPower);
+    }
+
+    if clip.fade_out_samples > 0 && clip.timeline.len >= clip.fade_out_samples {
+        let window_start = clip.timeline.len - clip.fade_out_samples;
+        if frame >= window_start {
+            let position = frame - window_start;
+            let remaining = clip.fade_out_samples - 1 - position;
+            gain *= fade_gain(remaining, clip.fade_out_samples, FadeCurve::EqualPower);
+        }
+    }
+
+    gain
+}
+
 /// Mix a range of the plan into an output buffer (spec Section17.7, Section17.9).
 ///
 /// Input:
@@ -74,45 +108,68 @@ pub fn mix_range(
             continue;
         }
 
-        let offset_in_output = (start - range_start) as usize * 2;
-        let offset_in_clip = start - clip_start;
+        // spec 17.7: "Source position for an output sample is
+        // source_start+(output_sample-clip_timeline_start)".
+        let base_source = clip.source_start.0 + (start - clip_start);
+        let frames_here = end - start;
 
-        // Get resampled asset data.
-        let asset_data = assets.get_pcm(
-            clip.asset_id,
-            clip.source_start.0 + offset_in_clip,
-            end - start,
-        )?;
+        // The canonical length is asked of the ASSET, not read from the plan:
+        // `PlannedClip::source_len` is the planner's estimate, which ADR-0023
+        // already records as fabricated (every cue plans one second regardless of
+        // the asset's real length), so deciding exhaustion or a loop wrap from it
+        // could land inside a range with no data behind it.
+        let source_frames = assets.frame_len(clip.asset_id)?;
+        if clip.looped && source_frames == 0 {
+            return Err(AudioError::ZeroLengthLoopedClip(clip.clip_id));
+        }
 
-        // Apply gain and fades per sample.
-        let gain = clip.gain;
-        let fade_in_len = clip.fade_in_samples;
-        let fade_out_len = clip.fade_out_samples;
-        let source_len = clip.source_len;
-
-        for (i, &sample) in asset_data.iter().enumerate() {
-            let abs_pos = offset_in_clip + i as u64;
-            let mut sample_gain = gain;
-
-            // Fade in
-            if abs_pos < fade_in_len {
-                sample_gain *= fade_gain(abs_pos, fade_in_len, FadeCurve::EqualPower);
+        let mut contributed: u64 = 0;
+        while contributed < frames_here {
+            let requested = base_source + contributed;
+            // "looping uses checked modulo by canonical source length".
+            let position = if clip.looped { requested % source_frames } else { requested };
+            if position >= source_frames {
+                // spec 17.7: "Exhausted nonlooping sources contribute silence."
+                // The accumulator is already zero-filled, and stopping here is
+                // what makes that silence identical at every chunk size.
+                break;
             }
-            // Fade out
-            if abs_pos + fade_out_len >= source_len && source_len > fade_out_len {
-                let fade_pos = source_len - abs_pos;
-                if fade_pos < fade_out_len {
-                    sample_gain *= fade_gain(
-                        fade_out_len - fade_pos,
-                        fade_out_len,
-                        FadeCurve::EqualPower,
-                    );
-                }
+            let take = (source_frames - position).min(frames_here - contributed);
+
+            let data = assets.get_pcm(clip.asset_id, position, take)?;
+            if data.len() != (take as usize) * 2 {
+                return Err(AudioError::ShortAssetRead {
+                    asset: clip.asset_id.to_string(),
+                    expected: (take as usize) * 2,
+                    actual: data.len(),
+                });
             }
 
-            let out_idx = offset_in_output + i * 2;
-            accum[out_idx] += sample as f64 * sample_gain;
-            accum[out_idx + 1] += sample as f64 * sample_gain;
+            let out_base = ((start - range_start + contributed) as usize) * 2;
+            for (i, &sample) in data.iter().enumerate() {
+                // `i` walks INTERLEAVED samples - two per output frame. The
+                // defect this replaces multiplied `i` by 2 as if it counted
+                // frames, so a 1024-frame clip wrote past a 2048-sample
+                // accumulator (measured: "index out of bounds: the len is 2048
+                // but the index is 2048"), and it also wrote ONE sample to both
+                // channels, up-mono'ing a source that `get_pcm` documents as
+                // already stereo. Canonical asset PCM is 48 kHz stereo
+                // interleaved, so channel c of frame k is simply 2k + c.
+                //
+                // Fades are indexed by position WITHIN THE PLANNED CLIP, not by
+                // position in the asset: a cue that starts mid-asset still fades
+                // in over its own first frames, and an export range that begins
+                // after the fade has elapsed must not replay it.
+                let fade_frame = start - clip_start + contributed + (i as u64 / 2);
+                let gain = clip.gain * fade_gain_at(clip, fade_frame);
+                // i16 -> normalised f64. spec 17.7 says "Accumulate in f64 ...
+                // clamp to [-1,1], and round once to signed 16-bit", which only
+                // means anything once the samples live in [-1,1]; the previous
+                // code added raw i16 magnitudes (up to 32767.0) into that clamp,
+                // so ANY non-zero source saturated to full scale.
+                accum[out_base + i] += f64::from(sample) / 32768.0 * gain;
+            }
+            contributed += take;
         }
     }
 
@@ -142,6 +199,15 @@ pub trait PcmAssetSource {
         source_offset: u64,
         frame_count: u64,
     ) -> AudioResult<Vec<i16>>;
+
+    /// How many canonical STEREO FRAMES this asset actually holds.
+    ///
+    /// `mix_range` needs it to decide, per spec 17.7, whether a source is
+    /// exhausted (contributes silence) or must wrap (checked modulo). It cannot
+    /// learn that from `PlannedClip::source_len`, which the planner fabricates as
+    /// one second for every cue (ADR-0023's named debt), and it must not discover
+    /// it by reading past the end and mapping a panic.
+    fn frame_len(&self, asset_id: anim_core::id::AssetId) -> AudioResult<u64>;
 }
 
 /// Simple in-memory asset source for offline rendering.
@@ -180,5 +246,23 @@ impl PcmAssetSource for MemoryAssetSource {
             });
         }
         Ok(pcm[start..end].to_vec())
+    }
+
+    fn frame_len(&self, asset_id: anim_core::id::AssetId) -> AudioResult<u64> {
+        let pcm = self
+            .assets
+            .get(&asset_id)
+            .ok_or_else(|| AudioError::MissingAsset(asset_id.to_string()))?;
+        // Interleaved stereo: two i16 per frame. A stored odd length cannot
+        // describe a whole frame, so it is refused rather than silently rounded
+        // down (the same reason mix_range refuses a partial asset read).
+        if pcm.len() % 2 != 0 {
+            return Err(AudioError::ShortAssetRead {
+                asset: asset_id.to_string(),
+                expected: pcm.len() + 1,
+                actual: pcm.len(),
+            });
+        }
+        Ok((pcm.len() / 2) as u64)
     }
 }

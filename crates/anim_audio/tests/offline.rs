@@ -333,52 +333,6 @@ fn mix_plan_deterministic_order() {
     assert_eq!(plan_a.clips.len(), 3, "all three asset-bearing cues should plan a clip");
 }
 
-/// THE DEFECT, PINNED. `mix_range` indexes its accumulator as if `i` counted
-/// frames while it actually walks interleaved samples, so the first non-empty
-/// clip overruns the buffer and panics. Measured message quoted below.
-///
-/// This test exists so nobody can mark task #22 done by writing a mixer test that
-/// quietly avoids non-empty plans. When the indexing is fixed, the panic stops,
-/// this goes red, and its message says what to do next.
-#[test]
-fn mix_range_cannot_mix_a_non_empty_plan_yet() {
-    let plan = plan_with(vec![clip(1, 0, 1_024, 1_024, 1.0, 0, 0)]);
-    let src = source(4_000, 1_024);
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut buf = vec![0i16; 2_048];
-        mix_range(&plan, &src, SampleRange::new(SampleOffset(0), 1_024), &mut buf)
-    }));
-    let err = match result {
-        Ok(Ok(samples)) => {
-            unreachable!(
-                "mix_range survived a non-empty plan ({samples} frames) - task #22 is \
-                 fixed, so DELETE this characterization test, un-ignore \
-                 chunk_size_invariance / chunked_output_matches_one_shot / \
-                 exact_fades_and_loops / range_offset_is_absolute, and re-pin the §20.7 \
-                 pcm_hash with the user's approval (ADR-0010)"
-            );
-        }
-        Ok(Err(e)) => panic!(
-            "mix_range returned a typed error instead of the indexed \
-             overrun: {e} - that is a DIFFERENT defect; record it as its own task"
-        ),
-        Err(p) => p,
-    };
-    let msg = err
-        .downcast_ref::<String>()
-        .cloned()
-        .or_else(|| err.downcast_ref::<&str>().map(|s| (*s).to_string()))
-        .unwrap_or_default();
-    assert!(
-        msg.contains("index out of bounds"),
-        "expected the accumulator overrun described in this file's header, got: {msg}"
-    );
-    assert!(
-        msg.contains("2048"),
-        "expected the 1024-frame window to overrun a 2048-sample accumulator, got: {msg}"
-    );
-}
-
 /// A minimal valid 48 kHz stereo PCM WAV, written by hand so `import` and
 /// `resolve_verified` have real bytes to check without another dependency.
 fn hand_wav(frames: u64) -> Vec<u8> {
@@ -417,7 +371,6 @@ fn hand_wav(frames: u64) -> Vec<u8> {
 /// §17.5 step 6: identical bytes whatever `chunk_samples` is, including a chunk
 /// that does not divide the range (the 10,000-frame gate step hits 19,531.25).
 #[test]
-#[ignore = "blocked by task #22 (mix_range indexes samples as frames): any non-empty plan panics, so chunk invariance of real audio cannot be asserted yet"]
 fn chunk_size_invariance() {
     let clips = vec![clip(1, 500, 3_000, 3_000, 1.0, 0, 0)];
     let plan = plan_with(clips);
@@ -455,7 +408,6 @@ fn chunk_size_invariance() {
 /// The chunked loop and one `mix_range` over the whole range must agree, and an
 /// overlap region must show BOTH clips contributing.
 #[test]
-#[ignore = "blocked by task #22 (mix_range indexes samples as frames) - see chunk_size_invariance"]
 fn chunked_output_matches_one_shot() {
     let clips =
         vec![clip(1, 0, 2_000, 2_000, 1.0, 0, 0), clip(2, 1_500, 2_500, 2_500, 1.0, 0, 0)];
@@ -479,23 +431,44 @@ fn chunked_output_matches_one_shot() {
 
 /// §17.7 fade math, and the absence of loop support stated rather than implied.
 #[test]
-#[ignore = "blocked by task #22 (mix_range indexes samples as frames) - see chunk_size_invariance"]
 fn exact_fades_and_loops() {
-    // NOTE when un-ignored: the mixer also clamps raw i16 magnitudes to [-1, 1]
-    // before scaling, so a fade on an i16 source saturates after its first
-    // sample. Re-measure what the expected values must be then; do not copy the
-    // numbers below as if they were the spec's.
+    // The NOTE that lived here said: when the mixer is fixed, RE-MEASURE these
+    // numbers, do not copy them. It was right - the old `expected_second` of 6269
+    // came from feeding a raw i16 magnitude through a truncating cast, and the
+    // first run after the fix produced 6270. So the values below are DERIVED from
+    // the three rules spec 17.7 states, each written out once, and nothing more:
+    //
+    //   unit = level / 32768                  (i16 into [-1,1]; 16384 -> 0.5)
+    //   gain = EqualPower fade-in  sin(pi/2 * frame / F)        for frame < F
+    //          EqualPower fade-out sin(pi/2 * (F-1-position)/F) over the LAST F frames
+    //   out  = unit * gain * 32767 + 0.5, truncated            (symmetric rounding, >= 0)
+    //
+    // For level 16384, fade_in 4, fade_out 2, clip length 8:
+    //   f0  sin(0)=0                              ->        0.5 ->    0
+    //   f1  sin(pi/8)=0.3826834  x0.5 = 0.1913417 -> 6269.69+0.5 -> 6270
+    //   f2  sin(pi/4)=0.7071068  x0.5 = 0.3535534 -> 11584.9+0.5 -> 11585
+    //   f3  sin(3pi/8)=0.9238795 x0.5 = 0.4619398 -> 15136.4+0.5 -> 15136
+    //   f4,f5 no fade            x0.5 = 0.5        -> 16383.5+0.5 -> 16384
+    //   f6  fade-out position 0 of 2: sin(pi/4)     -> 11585
+    //   f7  fade-out position 1 of 2: sin(0)=0      ->     0
     let clips = vec![clip(1, 0, 8, 8, 1.0, 4, 2)];
     let plan = plan_with(clips);
     let src = source(16_384, 8);
     let out = mix_oneshot(&plan, &src, 8);
-    let left: Vec<i16> = [0usize, 2, 4, 6].iter().map(|&i| out[i]).collect();
-    assert_eq!(left[0], 0, "the first EqualPower fade-in sample is sin(0) = silence");
-    let expected_second =
-        (16_384f64 * (0.25f64 * std::f64::consts::FRAC_PI_2).sin()) as i16;
-    assert_eq!(
-        left[1], expected_second,
-        "sample 1 of a 4-sample EqualPower fade-in must be sin(pi/8) of the source level"
+    let left: Vec<i16> = (0..8).map(|f| out[f * 2]).collect();
+    let right: Vec<i16> = (0..8).map(|f| out[f * 2 + 1]).collect();
+    let expected: [i16; 8] = [0, 6270, 11585, 15136, 16384, 16384, 11585, 0];
+    assert_eq!(left, expected, "fade math disagreed with the arithmetic in this comment");
+    assert_eq!(right, expected, "the two channels of a fade ramp differently");
+    assert!(
+        left[1] < left[2] && left[2] < left[3] && left[3] < left[4],
+        "the fade-in is not monotonically rising, so it is not a fade-in: {left:?}"
+    );
+    assert!(
+        left[5] > left[6] && left[6] > left[7],
+        "the fade-out is not monotonically FALLING - the pre-fix mixer ramped it UP \
+         toward the clip end and panicked on the unsigned subtraction on the way: \
+         {left:?}"
     );
 
     let mut looping = clip(1, 0, 8, 8, 1.0, 0, 0);
@@ -513,7 +486,6 @@ fn exact_fades_and_loops() {
 /// `mix_range` must honour an absolute start: [N, N+K) is not [0, K). The same
 /// property `write_wav` violates today (task #21).
 #[test]
-#[ignore = "blocked by task #22 (mix_range indexes samples as frames) - see chunk_size_invariance"]
 fn range_offset_is_absolute() {
     let clips = vec![clip(1, 0, 4_000, 4_000, 1.0, 0, 0)];
     let plan = plan_with(clips);

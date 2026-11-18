@@ -41,15 +41,14 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
     resolver
         .verify_all(&job.project.assets.records.keys().copied().collect::<Vec<_>>())
         .map_err(|e| ExportError::MissingAsset(e.to_string()))?;
-    if settings.audio != AudioMode::None
-        && scene.events.values().any(|event| {
-            event.kind == anim_project::EventKind::Cue && event.asset.is_some()
-        })
-    {
-        return Err(ExportError::InvalidSettings(
-            "audio clips require mixer repair #22 before export".into(),
-        ));
-    }
+    // THE #22 REFUSAL WAS REMOVED HERE on 2026-11-19. This used to return
+    // "audio clips require mixer repair #22 before export" whenever a cue carried
+    // a resolvable asset, which was the honest thing to do while `mix_range`
+    // panicked on any non-empty plan. Task #22 is fixed (see
+    // anim_audio::mix::mix_range and the ten now-un-ignored properties in
+    // crates/anim_audio/tests/offline.rs), and the refusal is replaced by a test
+    // that exports a cue-bearing scene and asserts NON-ZERO, reproducible PCM in
+    // the container: a_cue_with_a_real_asset_mixes_into_the_container.
     let post_requests: Vec<_> = scene.post_effects.values().cloned().collect();
     let tools = FFmpegTools {
         ffmpeg_path: job.resolved.ffmpeg_path.clone(),

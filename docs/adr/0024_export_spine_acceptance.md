@@ -210,13 +210,19 @@ Measured in this slice, in this tree (`fa039fb` + the incoming work + this slice
    `--timeout`, while the same command in DEBUG aborted at exactly 300 s having reached
    ~1.5 fps. So the default is now a measured value with a documented failure mode, and
    `-SkipLongExport` has not been passed on a certified run since.
-2. **`--audio` with real content is still refused** — task #22 (`mix_range` indexes
-   interleaved samples as frames). This slice made the refusal *typed and visible in the
-   export path* rather than fixing the mixer; #22 is next and moves `pcm_hash`.
+2. ~~**`--audio` with real content is still refused**~~ — **CLOSED by ADR-0025**
+   (task #22 fixed the same day): the mixer now normalises, preserves stereo, wraps on a
+   checked modulo and contributes silence when a source is exhausted, and the export
+   refusal was deleted rather than relaxed. `a_cue_with_a_real_asset_mixes_into_the_-
+   container` exports a cue-bearing scene and reads the PCM back from the published
+   file, asserting frame 100 is `L=400, R=-300` within ±2 — a value saturation would pin
+   to ±32767 and up-mono would make identical.
 3. **`--readback-slots` is still not consumed** (task #20). The export path now has a
    real `ReadbackRing` with a hard-coded capacity of 3, which is a better place to hang
    that flag than the determinism runner was, but plumbing it is Slice D.
-4. **`write_wav` still ignores `range.start`** (task #21), latent behind #22.
+4. ~~**`write_wav` still ignores `range.start`**~~ — **CLOSED by ADR-0025 D5** (task #21):
+   the chunk loop now mixes at `range.start + written_frames`, so writing `[N, N+K)`
+   produces the bytes it names instead of `[0, K)`.
 5. **The editor cannot export.** `Session::request_export` validates and returns a
    random `JobId`; no job is launched. WP10's export integration is a separate slice, and
    this ADR must not be quoted as if it were done.

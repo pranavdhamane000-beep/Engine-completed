@@ -29,9 +29,10 @@ pub enum Command {
         #[arg(short, long, default_value = "0..100")]
         frames: String,
 
-        /// Frame rate (e.g., "24000/1001")
-        #[arg(short, long, default_value = "24000/1001")]
-        fps: String,
+        /// Frame rate (e.g. "24000/1001"). Must equal the document's own frame
+        /// rate; omit it to take the rate from the document.
+        #[arg(long)]
+        fps: Option<String>,
 
         /// Output width
         #[arg(long, default_value = "1920")]
@@ -52,6 +53,10 @@ pub enum Command {
         /// Alpha mode
         #[arg(long, default_value = "reject")]
         alpha: String,
+
+        /// Opaque RGB background, six hexadecimal digits (requires --alpha composite)
+        #[arg(long)]
+        background: Option<String>,
 
         /// Audio mode
         #[arg(long, default_value = "none")]
@@ -107,12 +112,13 @@ impl Cli {
                 codec,
                 quality,
                 alpha,
+                background,
                 audio,
                 overwrite,
                 timeout,
             } => run_export(
-                project, output, frames, fps, width, height, codec, quality, alpha, audio,
-                overwrite, timeout,
+                project, output, frames, fps, width, height, codec, quality, alpha,
+                background, audio, overwrite, timeout,
             ),
             Command::Determinism {
                 scene,
@@ -128,24 +134,33 @@ impl Cli {
 
 #[allow(clippy::too_many_arguments)]
 fn run_export(
-    _project: PathBuf,
+    project: PathBuf,
     output: PathBuf,
     frames: String,
-    fps: String,
+    fps: Option<String>,
     width: u32,
     height: u32,
     codec: String,
     quality: String,
     alpha: String,
+    background: Option<String>,
     audio: String,
     overwrite: bool,
-    _timeout: u64,
+    timeout: u64,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Parse frame range
     let frames = parse_frame_range(&frames)?;
 
+    // The document is read BEFORE the rate is chosen, because the rate is the
+    // document's property: an omitted --fps takes it from there, and an explicit
+    // one is an assertion `validate` refuses when it disagrees.
+    let document = anim_project::load_document(&project)?;
+
     // Parse frame rate
-    let fps = parse_frame_rate(&fps)?;
+    let fps = match fps {
+        Some(text) => parse_frame_rate(&text)?,
+        None => document.frame_rate,
+    };
 
     // Parse codec
     let codec = parse_codec(&codec)?;
@@ -172,15 +187,56 @@ fn run_export(
         audio,
         destination: output,
         overwrite,
-        background_color: None,
+        background_color: background
+            .map(|value| -> Result<[u8; 4], Box<dyn std::error::Error>> {
+                if value.len() != 6 || !value.is_ascii() {
+                    return Err("background must contain six RGB hexadecimal digits".into());
+                }
+                Ok([
+                    u8::from_str_radix(&value[0..2], 16)?,
+                    u8::from_str_radix(&value[2..4], 16)?,
+                    u8::from_str_radix(&value[4..6], 16)?,
+                    255,
+                ])
+            })
+            .transpose()?,
         chunk_samples: 1024,
     };
 
-    println!("Export settings validated successfully");
-    println!("Output: {}", settings.destination.display());
-    println!("Frames: {}..{}", settings.frames.start, settings.frames.end);
-    println!("Codec: {:?}", settings.codec);
-    println!("Quality: {:?}", settings.quality);
+    if timeout == 0 {
+        return Err("timeout must be nonzero".into());
+    }
+    let resolved = settings.validate(&document)?;
+    let working_dir = anim_export::create_job_temp_dir(&settings.destination)?;
+    let manifest_hash = anim_assets::manifest_digest(&document.assets)?;
+    let manifest = anim_export::ExportManifest::new(
+        &document,
+        &manifest_hash.full_hex(),
+        &resolved,
+        working_dir,
+    )?;
+    let job = anim_export::ExportJob {
+        manifest,
+        resolved,
+        project: document,
+        asset_store: anim_assets::AssetStore::new(
+            project.parent().unwrap_or(std::path::Path::new(".")),
+        ),
+        current_frame: 0,
+        total_frames: u64::try_from(settings.frames.end - settings.frames.start)?,
+        stage: anim_export::PipelineStage::Validating,
+        cancellation_token: anim_export::CancellationToken::default(),
+        progress_sink: Box::new(anim_export::ConsoleProgressSink::new()),
+    };
+    let runtime = tokio::runtime::Runtime::new()?;
+    let report = runtime.block_on(async {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(timeout),
+            anim_export::ExportPipeline::new(job).execute(),
+        )
+        .await
+    })??;
+    println!("{}", serde_json::to_string(&report)?);
 
     Ok(())
 }

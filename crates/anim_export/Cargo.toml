@@ -23,6 +23,7 @@ pollster.workspace = true
 tokio.workspace = true
 which.workspace = true
 uuid.workspace = true
+windows.workspace = true
 
 [features]
 default = []

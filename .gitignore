@@ -19,3 +19,10 @@ recovery/
 # ambiguity. Contents also churn every boot (LUIDs, driver version, RSS), which
 # is noise in a diff and not evidence in a ledger.
 artifacts/probe/
+
+# Export job working directories (anim_export::create_job_temp_dir). A run whose
+# destination is inside the repo creates these beside the output; the job deletes
+# them on success and on failure (measured: none survived a deadline abort), but a
+# killed process must not leave untracked noise that makes the gate's cleanliness
+# check report a dirty tree for a reason that is not a defect.
+.anim_export_tmp_*/

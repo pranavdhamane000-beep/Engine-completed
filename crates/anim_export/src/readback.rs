@@ -44,6 +44,70 @@ pub struct ReadbackRing {
 }
 
 impl ReadbackRing {
+    /// Copy one production frame through a reusable slot. The caller awaits
+    /// encoder consumption before requesting another frame, providing backpressure.
+    pub(crate) fn read_texture(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        texture: &wgpu::Texture,
+        frame_index: i64,
+    ) -> ExportResult<Vec<u8>> {
+        let index = frame_index.rem_euclid(self.capacity as i64) as usize;
+        let mut slot = self.slots[index]
+            .lock()
+            .map_err(|_| ExportError::ReadbackFailed("poisoned readback slot".into()))?;
+        if slot.state != SlotState::Free {
+            return Err(ExportError::ReadbackFailed("slot is occupied".into()));
+        }
+        slot.frame_index = frame_index;
+        slot.state = SlotState::Submitted;
+        let mut encoder =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &slot.buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(slot.padded_bytes_per_row),
+                    rows_per_image: None,
+                },
+            },
+            texture.size(),
+        );
+        queue.submit(Some(encoder.finish()));
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        slot.buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| {
+            let _ = sender.send(result);
+        });
+        let result = (|| {
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .map_err(|e| ExportError::ReadbackFailed(e.to_string()))?;
+            receiver
+                .recv()
+                .map_err(|e| ExportError::ReadbackFailed(e.to_string()))?
+                .map_err(|e| ExportError::ReadbackFailed(e.to_string()))?;
+            slot.state = SlotState::Mapped;
+            let mapped = slot.buffer.slice(..).get_mapped_range();
+            let packed = anim_render::readback::unpad_rows(
+                &mapped,
+                4,
+                texture.width(),
+                texture.height(),
+            )
+            .map_err(|e| ExportError::ReadbackFailed(e.to_string()))?;
+            drop(mapped);
+            slot.state = SlotState::Ready;
+            Ok(packed)
+        })();
+        slot.buffer.unmap();
+        slot.state = SlotState::Free;
+        slot.frame_index = -1;
+        result
+    }
+
     /// Create a new readback ring (spec §18.8: starts with 3 slots unless profile says otherwise).
     pub fn new(
         device: &wgpu::Device,
@@ -52,6 +116,11 @@ impl ReadbackRing {
         format: wgpu::TextureFormat,
         capacity: usize,
     ) -> ExportResult<Self> {
+        if capacity == 0 || width == 0 || height == 0 {
+            return Err(ExportError::InvalidSettings(
+                "zero readback capacity or extent".into(),
+            ));
+        }
         let bytes_per_pixel = format
             .block_copy_size(None)
             .ok_or(ExportError::InvalidSettings("unsupported texture format".into()))?;

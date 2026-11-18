@@ -93,11 +93,32 @@ impl ExportManifest {
     }
 }
 
-/// Expected output counts for verification (spec §18.9).
+/// What the finished container must hold (spec §18.9).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExpectedCounts {
     pub video_frames: u64,
-    pub audio_samples: u64,
+    /// The frame rate the container must be tagged with. Verification compares
+    /// it, which the `yuv`/`nb_read_frames` pass did not: it parsed
+    /// `r_frame_rate` into locals named `_fps_num`/`_fps_den` and refused only a
+    /// zero denominator, so any wrong rate passed.
+    pub fps: anim_core::time::FrameRate,
+    /// Typed, not a count. Encoding "no audio" as `samples: 0` let `verify` turn
+    /// its own audio check off with the very number it was supposed to police —
+    /// measured: expected 0 against a container holding 16,000 PCM frames exited
+    /// 0. `None` now asserts the container carries NO audio stream at all.
+    pub audio: AudioExpectation,
+}
+
+/// The audio side of [`ExpectedCounts`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AudioExpectation {
+    /// `--audio none`: the container must have no audio stream.
+    None,
+    /// Uncompressed 16-bit PCM carrying exactly this many STEREO sample frames.
+    Pcm { sample_frames: u64 },
+    /// A compressed track (AAC): presence is verifiable, exactness is not, so the
+    /// claim stops there rather than pretending to count samples.
+    Compressed,
 }
 
 /// Export report with hashes and metadata (spec §18.8).
@@ -110,4 +131,9 @@ pub struct ExportReport {
     pub settings_hash: String,
     pub output_hash: String,
     pub ffmpeg_version: String,
+    /// Which device drew the frames, as `"<DeviceType>: <name>"`. The report used
+    /// to be silent about it, which meant an export produced on the integrated
+    /// GPU was indistinguishable from one produced on the discrete card. The
+    /// release gate asserts this names the adapter its own pre-gate recorded.
+    pub adapter: String,
 }

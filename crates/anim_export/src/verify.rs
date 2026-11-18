@@ -8,7 +8,7 @@
 //! format, dimensions, stream order and rational frame rate.
 
 use crate::error::ExportError;
-use crate::manifest::ExpectedCounts;
+use crate::manifest::{AudioExpectation, ExpectedCounts};
 use std::process::Command;
 
 /// FFprobe tools for verification (spec §18.9).
@@ -28,10 +28,11 @@ pub fn verify_output(
         .args([
             "-v",
             "error",
+            "-count_frames",
             "-select_streams",
             "v",
             "-show_entries",
-            "stream=codec_name,width,height,r_frame_rate,pix_fmt,nb_frames",
+            "stream=codec_name,width,height,r_frame_rate,pix_fmt,nb_read_frames",
             "-of",
             "json",
         ])
@@ -56,6 +57,19 @@ pub fn verify_output(
     }
 
     let video_stream = &streams[0];
+    let actual = video_stream
+        .get("nb_read_frames")
+        .and_then(|v| v.as_str())
+        .and_then(|v| v.parse::<u64>().ok())
+        .ok_or_else(|| {
+            ExportError::VerificationFailed("missing decoded frame count".into())
+        })?;
+    if actual != expected.video_frames {
+        return Err(ExportError::FrameCountMismatch {
+            expected: expected.video_frames,
+            actual,
+        });
+    }
 
     // Verify codec
     let codec = video_stream
@@ -90,44 +104,134 @@ pub fn verify_output(
         .and_then(|p| p.as_str())
         .ok_or_else(|| ExportError::VerificationFailed("missing pix_fmt".into()))?;
 
-    if !matches!(pix_fmt, "yuv420p" | "yuva444p10le") {
+    if !matches!(pix_fmt, "yuv420p" | "yuva444p10le" | "yuva444p12le") {
         return Err(ExportError::VerificationFailed(format!(
             "unexpected pixel format: {}",
             pix_fmt
         )));
     }
 
-    // Verify frame rate
+    // Verify frame rate AGAINST WHAT WAS REQUESTED. The block this replaces
+    // parsed `r_frame_rate` into locals named `_fps_num`/`_fps_den` and refused
+    // only a zero denominator, so a container tagged with any other rate passed.
+    // Comparison is exact-rational, so the probe's "24/1" and a requested "48/2"
+    // agree while "30000/1001" against a 24/1 export does not.
     let frame_rate = video_stream
         .get("r_frame_rate")
         .and_then(|r| r.as_str())
-        .ok_or_else(|| ExportError::VerificationFailed("missing frame rate".into()))?;
-
-    // Parse rational frame rate (e.g., "24000/1001")
-    let parts: Vec<&str> = frame_rate.split('/').collect();
-    if parts.len() != 2 {
-        return Err(ExportError::VerificationFailed(format!(
-            "invalid frame rate format: {}",
-            frame_rate
-        )));
-    }
-    let _fps_num: u32 = parts[0].parse().unwrap_or(0);
-    let _fps_den: u32 = parts[1].parse().unwrap_or(0);
-    if _fps_num == 0 || _fps_den == 0 {
-        return Err(ExportError::VerificationFailed("zero frame rate".into()));
+        .ok_or_else(|| ExportError::VerificationFailed("missing r_frame_rate".into()))?;
+    let probed = parse_probe_rate(frame_rate)?;
+    let requested = anim_core::Rational::new(
+        i128::from(expected.fps.num),
+        i128::from(expected.fps.den),
+    )
+    .map_err(|e| ExportError::VerificationFailed(e.to_string()))?;
+    if probed != requested {
+        return Err(ExportError::FrameRateMismatch {
+            expected: format!("{}/{}", expected.fps.num, expected.fps.den),
+            actual: frame_rate.to_string(),
+        });
     }
 
-    // Verify audio if expected
-    if expected.audio_samples > 0 {
-        verify_audio(path, expected, &tools.ffprobe_path)?;
+    // Verify the audio side against its own typed expectation. `expected.audio`
+    // used to be a bare `u64` and the check was `if samples > 0`, so the number
+    // that should have been policed was also the switch that turned policing off.
+    match expected.audio {
+        AudioExpectation::None => {
+            verify_no_audio_stream(path, &tools.ffprobe_path)?;
+        }
+        AudioExpectation::Pcm { sample_frames } => {
+            verify_audio(path, sample_frames, &tools.ffprobe_path)?
+        }
+        AudioExpectation::Compressed => {
+            verify_audio_stream_present(path, &tools.ffprobe_path)?
+        }
     }
 
     Ok(())
 }
 
+/// Parses ffprobe's `"num/den"` rate text into an exact rational.
+fn parse_probe_rate(text: &str) -> crate::error::ExportResult<anim_core::Rational> {
+    let mut parts = text.split('/');
+    let num: i128 = parts
+        .next()
+        .and_then(|v| v.trim().parse().ok())
+        .ok_or_else(|| ExportError::MalformedOutput(format!("bad r_frame_rate {text}")))?;
+    let den: i128 = parts
+        .next()
+        .filter(|_| parts.next().is_none())
+        .and_then(|v| v.trim().parse().ok())
+        .ok_or_else(|| ExportError::MalformedOutput(format!("bad r_frame_rate {text}")))?;
+    anim_core::Rational::new(num, den)
+        .map_err(|e| ExportError::MalformedOutput(format!("{text}: {e}")))
+}
+
+/// Probes the audio streams only, for the cases where the CLAIM is about
+/// presence or absence rather than sample arithmetic.
+fn probe_audio_streams(
+    path: &std::path::Path,
+    ffprobe_path: &std::path::Path,
+) -> crate::error::ExportResult<Vec<serde_json::Value>> {
+    let output = Command::new(ffprobe_path)
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "a",
+            "-show_entries",
+            "stream=codec_name",
+            "-of",
+            "json",
+        ])
+        .arg(path)
+        .output()
+        .map_err(|e| ExportError::FfmpegProcessFailed(e.to_string()))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(ExportError::VerificationFailed(format!(
+            "FFprobe audio presence failed: {}",
+            stderr.trim()
+        )));
+    }
+    let probe: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .map_err(|e| ExportError::MalformedOutput(e.to_string()))?;
+    Ok(probe.get("streams").and_then(|s| s.as_array()).cloned().unwrap_or_default())
+}
+
+fn verify_no_audio_stream(
+    path: &std::path::Path,
+    ffprobe_path: &std::path::Path,
+) -> crate::error::ExportResult<()> {
+    let streams = probe_audio_streams(path, ffprobe_path)?;
+    if let Some(first) = streams.first() {
+        return Err(ExportError::UnexpectedAudioStream(
+            first
+                .get("codec_name")
+                .and_then(|c| c.as_str())
+                .unwrap_or("unknown")
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn verify_audio_stream_present(
+    path: &std::path::Path,
+    ffprobe_path: &std::path::Path,
+) -> crate::error::ExportResult<()> {
+    let streams = probe_audio_streams(path, ffprobe_path)?;
+    if streams.is_empty() {
+        return Err(ExportError::VerificationFailed(
+            "a compressed audio track was expected and the container has none".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn verify_audio(
     path: &std::path::Path,
-    _expected: &ExpectedCounts,
+    expected_sample_frames: u64,
     ffprobe_path: &std::path::Path,
 ) -> crate::error::ExportResult<()> {
     let output = Command::new(ffprobe_path)
@@ -137,7 +241,7 @@ fn verify_audio(
             "-select_streams",
             "a",
             "-show_entries",
-            "stream=codec_name,channels,sample_rate,nb_frames",
+            "stream=codec_name,channels,sample_rate,duration_ts,time_base",
             "-of",
             "json",
         ])
@@ -166,6 +270,21 @@ fn verify_audio(
     }
 
     let audio_stream = &streams[0];
+    if audio_stream.get("codec_name").and_then(|v| v.as_str()) == Some("pcm_s16le") {
+        let duration =
+            audio_stream.get("duration_ts").and_then(|v| v.as_u64()).ok_or_else(|| {
+                ExportError::VerificationFailed("missing PCM sample count".into())
+            })?;
+        if audio_stream.get("time_base").and_then(|v| v.as_str()) != Some("1/48000") {
+            return Err(ExportError::VerificationFailed("unexpected PCM time base".into()));
+        }
+        if duration != expected_sample_frames {
+            return Err(ExportError::AudioSampleCountMismatch {
+                expected: expected_sample_frames,
+                actual: duration,
+            });
+        }
+    }
 
     // Verify codec
     let _codec = audio_stream

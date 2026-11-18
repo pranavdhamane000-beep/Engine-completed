@@ -53,7 +53,10 @@ impl FfmpegProcess {
                     match stderr.read(&mut buf).await {
                         Ok(0) => break,
                         Ok(n) => {
-                            stderr_capture_clone.lock().await.extend_from_slice(&buf[..n]);
+                            let mut tail = stderr_capture_clone.lock().await;
+                            tail.extend_from_slice(&buf[..n]);
+                            let excess = tail.len().saturating_sub(64 * 1024);
+                            tail.drain(..excess);
                         }
                         Err(_) => break,
                     }
@@ -77,10 +80,17 @@ impl FfmpegProcess {
 
     /// Wait for process completion with timeout
     pub async fn wait(mut self) -> ExportResult<std::process::ExitStatus> {
-        let status = tokio::time::timeout(self.timeout, self.child.wait())
-            .await
-            .map_err(|_| ExportError::Timeout("FFmpeg process timed out".into()))?
-            .map_err(|e| ExportError::FfmpegProcessFailed(e.to_string()))?;
+        // EOF is required before FFmpeg can finish consuming raw video.
+        self.stdin.take();
+        let status = match tokio::time::timeout(self.timeout, self.child.wait()).await {
+            Ok(result) => {
+                result.map_err(|e| ExportError::FfmpegProcessFailed(e.to_string()))?
+            }
+            Err(_) => {
+                self.kill().await;
+                return Err(ExportError::Timeout("FFmpeg process timed out".into()));
+            }
+        };
 
         if !status.success() {
             let stderr = self.get_stderr().await;
@@ -101,7 +111,9 @@ impl FfmpegProcess {
 
     /// Kill the process
     pub async fn kill(&mut self) {
+        self.stdin.take();
         let _ = self.child.kill().await;
+        let _ = self.child.wait().await;
     }
 
     /// Check if process has timed out

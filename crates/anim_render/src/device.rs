@@ -1315,3 +1315,32 @@ fn register_renderer_resources(
     })?;
     Ok(())
 }
+
+/// Adapter preference for any caller that must not "silently assume the first
+/// adapter" (spec 9.6): discrete, then integrated, then virtual, then CPU/other.
+///
+/// This is a helper FOR callers and does not change D-11 — `create_renderer`
+/// still receives a caller-provided `Device` + `Queue` and selects nothing. It
+/// exists because two callers needed the same rule: the WP00 GPU probe (which
+/// already ranked inline) and `anim_export`, whose first version called
+/// `request_adapter` with default options and printed "Ensure the discrete GPU is
+/// active" to stderr. On this machine that is an Optimus pair, so an export could
+/// have drawn on the iGPU while the goldens drew on the RTX 3050 A and nobody
+/// would have known from the artifacts which device made which pixels.
+#[must_use]
+pub fn adapter_rank(device_type: wgpu::DeviceType) -> u8 {
+    match device_type {
+        wgpu::DeviceType::DiscreteGpu => 0,
+        wgpu::DeviceType::IntegratedGpu => 1,
+        wgpu::DeviceType::VirtualGpu => 2,
+        wgpu::DeviceType::Cpu | wgpu::DeviceType::Other => 3,
+    }
+}
+
+/// The adapter [`adapter_rank`] prefers, or `None` when nothing enumerated.
+/// `min_by_key` returns the FIRST minimum, so ties keep enumeration order and the
+/// choice is reproducible across runs.
+#[must_use]
+pub fn prefer_adapter(adapters: &[wgpu::Adapter]) -> Option<&wgpu::Adapter> {
+    adapters.iter().min_by_key(|adapter| adapter_rank(adapter.get_info().device_type))
+}

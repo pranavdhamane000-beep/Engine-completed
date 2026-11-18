@@ -36,7 +36,9 @@ pub async fn publish_file_atomic(
     let temp_canonical = fs::canonicalize(temp_parent)?;
     let dest_canonical = fs::canonicalize(dest_parent)?;
 
-    if temp_canonical != dest_canonical {
+    if temp_canonical != dest_canonical
+        && temp_canonical.parent() != Some(dest_canonical.as_path())
+    {
         return Err(ExportError::PublicationFailed(
             "temp and destination must be on same volume for atomic replace".into(),
         ));
@@ -46,9 +48,49 @@ pub async fn publish_file_atomic(
         return Err(ExportError::DestinationExists(destination.to_path_buf()));
     }
 
-    // Atomic rename (works on same filesystem on all platforms)
-    fs::rename(temp_path, destination)
-        .map_err(|e| ExportError::AtomicReplaceFailed(e.to_string()))?;
+    fs::OpenOptions::new().write(true).open(temp_path)?.sync_all()?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::Storage::FileSystem::{
+            MoveFileExW, ReplaceFileW, MOVEFILE_WRITE_THROUGH, REPLACE_FILE_FLAGS,
+        };
+        let wide =
+            |path: &Path| path.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
+        let source = wide(temp_path);
+        let target = wide(destination);
+        let result = if overwrite && destination.exists() {
+            unsafe {
+                ReplaceFileW(
+                    PCWSTR(target.as_ptr()),
+                    PCWSTR(source.as_ptr()),
+                    None,
+                    REPLACE_FILE_FLAGS(0),
+                    None,
+                    None,
+                )
+            }
+        } else {
+            unsafe {
+                MoveFileExW(
+                    PCWSTR(source.as_ptr()),
+                    PCWSTR(target.as_ptr()),
+                    MOVEFILE_WRITE_THROUGH,
+                )
+            }
+        };
+        result.map_err(|e| ExportError::AtomicReplaceFailed(e.to_string()))?;
+    }
+    #[cfg(not(windows))]
+    {
+        if overwrite {
+            fs::rename(temp_path, destination)?;
+        } else {
+            fs::hard_link(temp_path, destination)?;
+            fs::remove_file(temp_path)?;
+        }
+    }
 
     Ok(())
 }

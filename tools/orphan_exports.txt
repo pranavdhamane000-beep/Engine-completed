@@ -16,7 +16,27 @@
 #   * an entry HERE that no longer orphaned fails the gate, so the register must
 #     be pruned and can only shrink deliberately.
 #
+# Measured 2026-11-19 with: tools/verify_release.ps1 -DeadSurfaceReport  (export-spine acceptance slice)
+#   declared pub items      2558
+#   consumed cross-crate    1093
+#   internal-only           1371
+#   orphans (this file)      94
+# WHAT MOVED AND WHY, item by item, against the 2026-11-18 audio-slice figures
+# (2555 / 1068 / 1392 / 95, which are history now):
+#   * +3 declared = `AudioExpectation` (anim_export::manifest), `adapter_rank` and
+#     `prefer_adapter` (anim_render::device) - the three pub items this slice added.
+#   * -1 orphan = `anim_export::build_ffmpeg_args`, pruned below. It stopped being
+#     dead surface when `execution.rs` began building the encoder's argv with it;
+#     the register rule is that an entry which now HAS references must be pruned, so
+#     the row is gone rather than annotated.
+#   * the cross-crate/internal swing follows those three plus the export path now
+#     naming `anim_render::create_renderer`, `anim_sim::step_once`,
+#     `anim_scene::SceneEvaluator` and `anim_audio::offline::OfflineRenderer` from
+#     production code instead of tests only. `OfflineRenderer` in particular went
+#     from ZERO callers anywhere in the tree (the finding that opened this slice) to
+#     a production caller, which is the single-happiest number in this header.
 # Measured 2026-11-18 with: tools/verify_release.ps1 -DeadSurfaceReport  (at task #12 slice)
+#   (superseded by the block above; kept so the delta is auditable)
 #   declared pub items      2555
 #   consumed cross-crate    1068
 #   internal-only           1392
@@ -224,7 +244,6 @@ anim_editor::parameter_rows
 anim_editor::root_position_at
 anim_editor::rows_in_model
 anim_export::acquire_slot
-anim_export::build_ffmpeg_args
 anim_export::build_ffprobe_args
 anim_export::frame_done
 anim_export::is_timed_out

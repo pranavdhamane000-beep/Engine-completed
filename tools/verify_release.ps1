@@ -2149,15 +2149,45 @@ try {
             # under $ErrorActionPreference = "Stop" (see Invoke-Logged).
             $exp = Invoke-Logged -FilePath $runner -Arguments @(
                 "export", "--project", $project, "--output", $outFile,
-                "--frames", "0..600", "--overwrite"
+                "--frames", "0..600", "--alpha", "composite", "--background", "000000", "--overwrite"
             )
             if ($exp.Exit -ne 0) { $null = Write-Fail "long export failed (exit $($exp.Exit))" }
             elseif (-not (Test-Path $outFile)) { $null = Write-Fail "long export exited 0 but produced no output file" }
             else {
                 $size = (Get-Item $outFile).Length
-                if ($size -lt 1024) { $null = Write-Fail "long export output implausible: $size bytes" }
-                else { Write-Pass "long export completed ($size bytes)" }
-                Remove-Item $outFile -Force -ErrorAction SilentlyContinue
+                if ($size -lt 1024) {
+                    $null = Write-Fail "long export output implausible: $size bytes"
+                } else {
+                    # THE EXPORT REPORT IS EVIDENCE, NOT LOG DRESSING. The CLI now
+                    # prints an ExportReport naming the device that drew the frames;
+                    # the gate reads it and refuses if that is not the same discrete
+                    # adapter its own GPU pre-gate recorded. Without this line a
+                    # long export rendered on the iGPU would have been certified by a
+                    # gate that had just measured the RTX 3050 A.
+                    $reportLine = @($exp.Lines | Where-Object { $_ -match '^\s*\{' } | Select-Object -Last 1)
+                    if ($reportLine.Count -ne 1) {
+                        $null = Write-Fail "long export printed no JSON ExportReport (the CLI must print exactly one)"
+                    } else {
+                        $report = $null
+                        try { $report = $reportLine[0] | ConvertFrom-Json } catch {
+                            $null = Write-Fail "long export report is not JSON: $($_.Exception.Message)"
+                        }
+                        if ($null -ne $report) {
+                            if ($report.video_frames -ne 600) {
+                                $null = Write-Fail "long export report says $($report.video_frames) video frames, expected 600"
+                            } elseif ([string]::IsNullOrWhiteSpace($report.adapter)) {
+                                $null = Write-Fail "long export report names no adapter - the device that drew these frames is unknown"
+                            } elseif ($report.adapter -notmatch 'DiscreteGpu') {
+                                $null = Write-Fail "long export rendered on $($report.adapter); spec 20.12 evidence must come from the discrete adapter the pre-gate recorded"
+                            } elseif ($report.output_hash -notmatch '^[0-9a-f]{64}$') {
+                                $null = Write-Fail "long export output_hash is not a blake3 hex digest: $($report.output_hash)"
+                            } else {
+                                $null = Write-Pass "long export completed ($size bytes, $($report.video_frames) frames, adapter $($report.adapter))"
+                            }
+                        }
+                    }
+                    Remove-Item $outFile -Force -ErrorAction SilentlyContinue
+                }
             }
         }
     }

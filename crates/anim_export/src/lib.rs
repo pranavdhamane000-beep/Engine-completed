@@ -8,6 +8,7 @@
 #![allow(clippy::multiple_crate_versions)]
 
 pub mod error;
+mod execution;
 pub mod ffmpeg;
 pub mod manifest;
 pub mod pipeline;
@@ -19,7 +20,7 @@ pub mod timing_isolation;
 pub mod verify;
 
 pub use error::{ExportError, ExportResult};
-pub use manifest::{ExpectedCounts, ExportManifest, ExportReport};
+pub use manifest::{AudioExpectation, ExpectedCounts, ExportManifest, ExportReport};
 pub use pipeline::{ExportJob, ExportPipeline, PipelineStage};
 pub use progress::{CancellationToken, ConsoleProgressSink, ProgressSink};
 pub use publish::{

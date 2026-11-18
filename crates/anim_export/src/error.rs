@@ -47,6 +47,14 @@ pub enum ExportError {
     DecodeVerifyFailed(String),
     #[error("frame count mismatch: expected {expected}, got {actual}")]
     FrameCountMismatch { expected: u64, actual: u64 },
+    /// The container is tagged with a rate the export never asked for. Added with
+    /// the fps-vs-document rule: `--fps` is now an assertion about the document,
+    /// so verification has to say which of the two disagreed.
+    #[error("frame rate mismatch: expected {expected}, got {actual}")]
+    FrameRateMismatch { expected: String, actual: String },
+    /// A container built with `--audio none` nevertheless carries a track.
+    #[error("expected no audio stream, found {0}")]
+    UnexpectedAudioStream(String),
     #[error("audio sample count mismatch: expected {expected}, got {actual}")]
     AudioSampleCountMismatch { expected: u64, actual: u64 },
     #[error("disk full: {0}")]

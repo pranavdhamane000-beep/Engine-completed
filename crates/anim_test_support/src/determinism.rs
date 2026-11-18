@@ -114,7 +114,7 @@ impl std::fmt::Display for Mismatch {
 /// identical; otherwise `Err(Mismatch)` for the first differing field.
 pub fn compare_runs(a: &RunArtifacts, b: &RunArtifacts) -> Result<(), Mismatch> {
     let (ra, rb) = (&a.report, &b.report);
-    let checks: [(&'static str, String, String); 7] = [
+    let checks: [(&'static str, String, String); 6] = [
         ("frames", ra.frames.to_string(), rb.frames.to_string()),
         (
             "frame_input_hash",
@@ -124,27 +124,104 @@ pub fn compare_runs(a: &RunArtifacts, b: &RunArtifacts) -> Result<(), Mismatch> 
         ("pcm_hash", ra.pcm_hash.full_hex(), rb.pcm_hash.full_hex()),
         ("simulation_hash", ra.simulation_hash.full_hex(), rb.simulation_hash.full_hex()),
         ("event_hash", ra.event_hash.full_hex(), rb.event_hash.full_hex()),
-        ("peak_rss_bytes", ra.peak_rss_bytes.to_string(), rb.peak_rss_bytes.to_string()),
-        (
-            "environment",
-            serde_json::to_string(&a.environment).unwrap_or_else(|e| e.to_string()),
-            serde_json::to_string(&b.environment).unwrap_or_else(|e| e.to_string()),
-        ),
+        ("environment", a.environment.hash().full_hex(), b.environment.hash().full_hex()),
     ];
+    // The environment is compared through `Environment::hash()`, NOT by
+    // serializing the struct. `capture()` fills `recorded_at` with wall-clock
+    // milliseconds, and this crate's own hash helper documents the exclusion -
+    // "two records of the same machine state must collide, or every run would
+    // mint a new baseline (§20.7)". Comparing the raw struct made the §20.7
+    // environment check unsatisfiable for any two real processes: it could only
+    // ever have passed by accident, and it was never exercised because nothing
+    // called `run_determinism` with a real child until task #12 wired
+    // `the_spec_207_algorithm_runs_against_the_real_binary`.
     for (field, va, vb) in checks {
         if va != vb {
             return Err(Mismatch { field, a: va, b: vb });
         }
     }
+    // Peak RSS is REPORTED, not compared exactly. §20.7 asks the artifact HASHES
+    // to agree; RSS is a property of a process, and two fresh processes on one
+    // machine differ in it by tenths of a percent. Requiring exact equality here
+    // made this function unsatisfiable in principle — and it went unnoticed
+    // because nothing had ever called `run_determinism` with a real child. The
+    // first one did, during task #12, and failed on 8,007,680 vs 8,032,256.
+    // The bound below is the one `crates/anim_headless/tests/determinism.rs`
+    // already applies, and `rss_tolerance_is_bounded_and_not_a_blanket_pass`
+    // proves it still rejects a real divergence.
+    let (min_rss, max_rss) = (
+        ra.peak_rss_bytes.min(rb.peak_rss_bytes),
+        ra.peak_rss_bytes.max(rb.peak_rss_bytes),
+    );
+    let divergence_too_large = match min_rss {
+        0 => max_rss > 0,
+        m => (max_rss as f64) / (m as f64) >= 1.5,
+    };
+    if divergence_too_large {
+        return Err(Mismatch {
+            field: "peak_rss_bytes",
+            a: ra.peak_rss_bytes.to_string(),
+            b: rb.peak_rss_bytes.to_string(),
+        });
+    }
     Ok(())
 }
 
 /// Load one run's artifacts from `dir/report.json`.
-fn read_artifacts(dir: &Path) -> Result<RunArtifacts, TestError> {
+///
+/// THE SCHEMA DRIFT THIS FIXED (found while wiring task #12, ADR-0023 §9). The
+/// runner writes the §20.8 report FLAT — `frames`, the four hashes,
+/// `peak_rss_bytes`, plus `elapsed_us`/`cadence`/`engine` — while `RunArtifacts`
+/// is `{report, config, environment}`. `read_artifacts` deserialized straight
+/// into `RunArtifacts`, so it could never have parsed a real child's output:
+/// the spec §20.7 algorithm in `run_determinism` had exactly one caller in the
+/// repository (its own zero-frames guard test) and no integration test, which is
+/// the only reason nothing noticed. It is now exercised end-to-end against the
+/// actual binary by
+/// `crates/anim_headless/tests/determinism.rs::the_spec_207_algorithm_runs_against_the_real_binary`.
+///
+/// `config` and `environment` come from the CALLER, not the file, and that is a
+/// disclosed weakening rather than a tidy fix: the runner's report carries no
+/// environment, and adding one would change the §20.8 shape. So the
+/// `environment` field that `compare_runs` checks is the parent's own reading,
+/// taken twice, of one machine — it proves the harness did not move, not that
+/// two children agreed about the machine. The child-side evidence that DOES
+/// exist (`engine.document_hash`, ticks, cadence, scheduled occurrences, mixed
+/// sample frames, measured scene triple) is compared in the gate step and in the
+/// §20.7 tests above, keyed off the report the child wrote.
+fn read_artifacts(dir: &Path, config: &RunConfig) -> Result<RunArtifacts, TestError> {
     let path = dir.join("report.json");
     let bytes = std::fs::read(&path)
         .map_err(|e| TestError::RunOutput(path.clone(), e.to_string()))?;
-    serde_json::from_slice(&bytes).map_err(|e| TestError::RunOutput(path, e.to_string()))
+    let flat: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|e| TestError::RunOutput(path.clone(), e.to_string()))?;
+    let hex = |key: &str| -> Result<ContentHash, TestError> {
+        let text = flat.get(key).and_then(serde_json::Value::as_str).ok_or_else(|| {
+            TestError::RunOutput(path.clone(), format!("`{key}` missing or not a string"))
+        })?;
+        ContentHash::parse(text)
+            .map_err(|e| TestError::RunOutput(path.clone(), format!("`{key}`: {e}")))
+    };
+    let frames = flat
+        .get("frames")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| TestError::RunOutput(path.clone(), "`frames` missing".into()))?;
+    let peak_rss_bytes =
+        flat.get("peak_rss_bytes").and_then(serde_json::Value::as_u64).ok_or_else(
+            || TestError::RunOutput(path.clone(), "`peak_rss_bytes` missing".into()),
+        )?;
+    Ok(RunArtifacts {
+        report: DeterminismReport {
+            frames,
+            frame_input_hash: hex("frame_input_hash")?,
+            pcm_hash: hex("pcm_hash")?,
+            simulation_hash: hex("simulation_hash")?,
+            event_hash: hex("event_hash")?,
+            peak_rss_bytes,
+        },
+        config: config.clone(),
+        environment: crate::benchmark::Environment::capture(None),
+    })
 }
 
 /// Prepare `dir` for ONE fresh runner invocation.
@@ -206,7 +283,7 @@ fn run_one(
             "runner exited {status:?} (failures retain artifacts per §20.11)"
         )));
     }
-    read_artifacts(&config.artifacts_dir)
+    read_artifacts(&config.artifacts_dir, config)
 }
 
 /// The §20.7 determinism gate: two fresh processes over the SAME frozen
@@ -249,6 +326,13 @@ pub fn run_determinism(
 /// Convenience for chunk-2 integration tests: run the gate over a
 /// synthesized frozen scene, written to a tempdir first (spec §20.4: no
 /// unversioned external assets; scenes come from `TestSceneId`).
+///
+/// Writes BOTH halves of the fixture, because one artifact without the other is
+/// how the §20.7 gate ended up evaluating nothing:
+///   * `scene.frozen` — the §20.13 metadata bundle (project id, scene id,
+///     manifest), byte-stable across processes;
+///   * `project.anim.json` — the document itself in `anim_project`'s canonical
+///     form, which is what the runner loads and simulates over.
 pub fn frozen_scene_path(
     temp_root: &Path,
     scene_id: TestSceneId,
@@ -267,6 +351,11 @@ pub fn frozen_scene_path(
     );
     let path = dir.join("scene.frozen");
     std::fs::write(&path, text).map_err(|e| TestError::Process(e.to_string()))?;
+    std::fs::write(
+        dir.join(crate::scenes::PROJECT_FILE_NAME),
+        crate::scenes::project_json(&bundle),
+    )
+    .map_err(|e| TestError::Process(e.to_string()))?;
     Ok(path)
 }
 
@@ -304,6 +393,54 @@ mod tests {
         assert!(compare_runs(&artifacts(96, [9u8; 32]), &artifacts(96, [9u8; 32])).is_ok());
     }
 
+    /// The RSS bound is a bound, not a blanket pass. The first pair is the
+    /// divergence this repository's own §20.7 integration run actually measured
+    /// between two fresh processes (0.3%); the second is a 10x gap, and the
+    /// third a zero on one side, which must not divide away.
+    #[test]
+    fn rss_tolerance_is_bounded_and_not_a_blanket_pass() {
+        let mut a = artifacts(96, [9u8; 32]);
+        let mut b = artifacts(96, [9u8; 32]);
+        a.report.peak_rss_bytes = 8_007_680;
+        b.report.peak_rss_bytes = 8_032_256;
+        compare_runs(&a, &b).expect(
+            "a 0.3% RSS difference between two fresh processes is not a \
+                     determinism failure - nothing in the engine changed",
+        );
+        b.report.peak_rss_bytes = 80_076_800;
+        let err = compare_runs(&a, &b).expect_err("10x RSS divergence accepted");
+        assert_eq!(err.field, "peak_rss_bytes");
+        assert_ne!(err.a, err.b, "the mismatch must quote both readings");
+
+        b.report.peak_rss_bytes = 0;
+        let err = compare_runs(&a, &b).expect_err("a zero RSS was divided away");
+        assert_eq!(err.field, "peak_rss_bytes");
+
+        // And an exact-tie on the boundary is still tolerated (the bound is
+        // `>= 1.5` fails, so 1.49 passes): the rule is stated, not approximated.
+        b.report.peak_rss_bytes = (a.report.peak_rss_bytes as f64 * 1.49) as u64;
+        compare_runs(&a, &b).expect("just under the bound must pass");
+    }
+
+    /// The environment check must not be satisfiable-by-accident: two records of
+    /// the same machine at different wall-clock times collide, and a real field
+    /// change still separates them. This is the `recorded_at` exclusion in
+    /// `Environment::hash()`, which `compare_runs` used to bypass by serializing
+    /// the struct - so no two fresh processes could ever have agreed.
+    #[test]
+    fn environment_comparison_ignores_the_clock_and_not_the_machine() {
+        let mut a = artifacts(96, [9u8; 32]);
+        let mut b = artifacts(96, [9u8; 32]);
+        a.environment.recorded_at = Some("1".into());
+        b.environment.recorded_at = Some("999999999999".into());
+        compare_runs(&a, &b).expect(
+            "the same machine read at different milliseconds must still compare clean",
+        );
+        b.environment.rust_toolchain = "rustc-someother".into();
+        let err = compare_runs(&a, &b).expect_err("a toolchain change was accepted");
+        assert_eq!(err.field, "environment");
+    }
+
     #[test]
     fn first_mismatch_is_named_with_both_values() {
         let err = compare_runs(&artifacts(96, [9u8; 32]), &artifacts(96, [1u8; 32]))
@@ -328,6 +465,65 @@ mod tests {
         assert_eq!(v.runner_exe, cfg.runner_exe);
     }
 
+    /// A report in the shape the ACTUAL runner writes (flat, §20.8 keys), for
+    /// the staging test below. Written by `child_report_json` rather than by
+    /// serializing `RunArtifacts`, because a test that feeds itself the
+    /// consumer's own struct shape proves only that the struct round-trips.
+    fn child_report_json(frames: u64, pcm: [u8; 32]) -> String {
+        format!(
+            r#"{{"frames":{frames},"ticks":{frames},"frame_input_hash":"{}","pcm_hash":"{}","simulation_hash":"{}","event_hash":"{}","peak_rss_bytes":1000000,"cadence":120,"engine":{{"document_hash":"{}"}}}}"#,
+            "1".repeat(64),
+            ContentHash(pcm).full_hex(),
+            "3".repeat(64),
+            "4".repeat(64),
+            "5".repeat(64)
+        )
+    }
+
+    /// THE PRODUCER/CONSUMER CONTRACT. `run_determinism` implements the spec
+    /// §20.7 algorithm, and until task #12 its reader expected the nested
+    /// `{report, config, environment}` shape while `anim_headless` wrote the
+    /// flat §20.8 report — so the harness could never have parsed a real child,
+    /// and the only reason that survived is that nothing integrated them.
+    /// Pinned in both directions: the child's shape parses, the consumer's own
+    /// struct shape does NOT.
+    #[test]
+    fn the_reader_accepts_what_the_runner_actually_writes_and_rejects_its_own_shape() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cfg = RunConfig {
+            checkpoint_cadence_frames: 120,
+            audio_chunk_size_samples: 1024,
+            readback_slot_count: 4,
+            runner_exe: PathBuf::from("anim_headless"),
+            artifacts_dir: dir.path().to_path_buf(),
+        };
+        std::fs::write(dir.path().join("report.json"), child_report_json(96, [9u8; 32]))
+            .expect("write child-shaped report");
+        let got =
+            read_artifacts(dir.path(), &cfg).expect("the runner's real format must load");
+        assert_eq!(got.report.frames, 96);
+        assert_eq!(got.report.pcm_hash, ContentHash([9u8; 32]));
+        assert_eq!(
+            got.config.checkpoint_cadence_frames, 120,
+            "config comes from the caller"
+        );
+
+        // And the nested shape this file used to demand is now a refusal, not a
+        // silent success — which is what makes the drift impossible to reintroduce.
+        std::fs::write(
+            dir.path().join("report.json"),
+            serde_json::to_vec_pretty(&artifacts(96, [9u8; 32])).expect("json"),
+        )
+        .expect("write nested report");
+        let err = read_artifacts(dir.path(), &cfg).expect_err(
+            "a nested {report,config,environment} blob is NOT what the runner writes",
+        );
+        assert!(
+            matches!(err, TestError::RunOutput(_, _)),
+            "expected the typed RunOutput refusal, got {err:?}"
+        );
+    }
+
     /// `run_one` used to PRE-SEED `report.json` with an all-zeros artifact and
     /// read that same path back after the child ran, so a child that exited 0
     /// without writing anything was indistinguishable from a child that produced
@@ -337,16 +533,23 @@ mod tests {
     #[test]
     fn staging_destroys_any_prior_report_so_a_silent_child_cannot_pass() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let prior = serde_json::to_vec_pretty(&artifacts(96, [9u8; 32])).expect("json");
-        std::fs::write(dir.path().join("report.json"), &prior).expect("write prior report");
+        let cfg = RunConfig {
+            checkpoint_cadence_frames: 120,
+            audio_chunk_size_samples: 1024,
+            readback_slot_count: 4,
+            runner_exe: PathBuf::from("anim_headless"),
+            artifacts_dir: dir.path().to_path_buf(),
+        };
+        std::fs::write(dir.path().join("report.json"), child_report_json(96, [9u8; 32]))
+            .expect("write prior report");
         assert!(
-            read_artifacts(dir.path()).is_ok(),
-            "the prior report was not readable BEFORE staging, so the assertion below \
+            read_artifacts(dir.path(), &cfg).is_ok(),
+            "the prior report was not readable BEFORE staging - so the assertion below \
              would pass without staging having done anything"
         );
 
         stage_artifact_dir(dir.path()).expect("stage");
-        let err = read_artifacts(dir.path()).expect_err(
+        let err = read_artifacts(dir.path(), &cfg).expect_err(
             "a report survived staging - the child's output could still be a leftover",
         );
         assert!(

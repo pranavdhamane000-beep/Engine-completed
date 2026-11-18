@@ -7,6 +7,11 @@
 # its line endings are pinned instead of the assertion being weakened.
 benchmarks/scenes/**/manifest.json text eol=lf
 benchmarks/scenes/**/scene.frozen text eol=lf
+# The document half of the fixture pair (task #12). `canonical_json` is compact,
+# so today there is no interior newline for autocrlf to touch — the pin is here
+# so that stays true if the canonical form ever becomes pretty-printed, and so
+# the byte comparison in tests/scene_content_truth.rs has one fewer way to lie.
+benchmarks/scenes/**/project.anim.json text eol=lf
 
 # Registers that a gate script parses line-by-line and pattern-matches on.
 tools/scene_content_waivers.txt text eol=lf

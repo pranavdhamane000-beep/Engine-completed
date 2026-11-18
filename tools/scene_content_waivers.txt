@@ -21,9 +21,12 @@
 # compared the target with the content, so every downstream claim inherits an empty
 # scene: the spec §20.7 determinism gate runs `anim_headless determinism --scene
 # benchmarks/scenes/test_a/scene.frozen`, and the reader (crates/anim_headless/src/cli.rs)
-# parses the two ids, ignores both, and hashes `frame * golden-ratio constants` as its
-# "simulation" and "event" hashes. Recorded as its own defect in ADR-0023; it is
-# cross-WP integration work, not a verification repair.
+# parsed the two ids, ignored both, and hashed `frame * golden-ratio constants` as its
+# "simulation" and "event" hashes. That description is HISTORY: task #12 closed it on
+# 2026-11-18 (ADR-0023 §9), and the runner now loads a real document, steps real sim
+# ticks and digests real events. What is still true is the reason it was recorded here —
+# an empty scene and a populated one used to produce the same numbers, which is exactly
+# why a waiver has to be a row in a file rather than a sentence in a doc comment.
 #
 # WHAT CHANGED (WP22 Tier 3, task #13). `bundle()` now takes a `SceneContent` and builds
 # the document FIRST. test_a and test_d are `SceneContent::Bodies`, which emits real
@@ -37,6 +40,17 @@
 # structures that no verification-only pass can invent, and filler nodes minted to make a
 # counter agree would replace a known gap with a fake acceptance scene - the exact trade
 # this tier has been reversing everywhere else. Their rows below are the honest state.
+#
+# WHAT A WAIVER NOW COSTS (task #12, ADR-0023 §9). These three scenes used to be waived
+# only in prose. `determinism::frozen_scene_path` now also writes `project.anim.json`
+# beside `scene.frozen`, so the waiver is measurable in the artifact: for B/C/E that
+# document contains NO scene, and the §20.7 runner refuses the scene with a typed error
+# naming this task rather than hashing an empty evaluation. Pinned by
+# `crates/anim_headless/tests/determinism.rs::a_scene_with_no_content_in_its_document_is_refused`
+# and, on the fixture side, by the `NotSynthesized` arm of
+# `tests/scene_content_truth.rs::the_frozen_fixtures_are_byte_identical_to_the_builder`.
+# Consequence to state plainly: the release gate's determinism step can only ever speak
+# about test_a, and closing this row is what makes the other four scenes sayable.
 #
 # RULE ENFORCED BY tests/scene_content_truth.rs:
 #   * measured == claimed            -> the scene must NOT be listed here (prune it);

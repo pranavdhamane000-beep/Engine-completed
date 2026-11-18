@@ -199,9 +199,39 @@ writes). Because that comparison is byte-exact, a new `.gitattributes` pins thos
 `tools/scene_content_waivers.txt` to `eol=lf` — with core.autocrlf=true a fresh checkout
 would otherwise hand the test CRLF files and produce the same false red that already broke
 the WGSL layout oracle. The test refuses a `\r` in a fixture and tells you to fix the pin
-rather than weaken the comparison. **Still open:** #12 (the fixture embeds no document, so
-the §20.7 runner still hashes `frame * constants` — that byte-identity assertion is what
-proves it), and the B/C/E content, which is WP12+ work and stays waived.
+rather than weaken the comparison. **Closed since then:** #12 (see the section below).
+**Still open:** the B/C/E content, which is WP12+ art-system work and stays waived (#14).
+
+**Task #12 — the spec §20.7 determinism gate now measures the engine (2026-11-18, ADR-0023 §9).**
+The user approved the re-baseline, which released #12 from its block on #13. Read this before
+quoting any determinism number written before 2026-11-18: those digests were BLAKE3 over
+`frame * 0x9E3779B97F4A7C15`, not over engine state, and the gate printed "both runs identical"
+about an arithmetic sequence. Now `crates/anim_headless/src/determinism.rs` loads
+`benchmarks/scenes/test_a/project.anim.json` through `anim_project::load_document` (validates,
+schema-gates), refuses the fixture unless the header ids and the manifest triple agree with the
+document's own `counts()`, folds `SimState::canonical_hash()` over every `anim_sim::step_once`
+tick at the cadence it was given (converted frames→ticks, because `CheckpointCache` counts ticks),
+digests the compiled `TickSchedule` plus `anim_scene::events_hash` per frame, and mixes PCM through
+`anim_audio::compile_plan`/`mix_range` one `--audio-chunk` window at a time. `--cadence` and
+`--audio-chunk` are live inputs; `--readback-slots` is echoed and NOT consumed, deliberately —
+the only ring needs a `&wgpu::Device` and production has no typed no-adapter refusal, so faking a
+CPU consumer would re-open exactly the class of defect this tier closes. Four defects were found by
+making the comparison real, and two of them were in the verifier, not the engine: authored key and
+event times were frame counts in a seconds-typed field (so the 96-frame scene's keys sat at 24/48/72/96
+seconds in a 4-second timeline, and two different scenes hashed identically — every count and shape
+check passed on it, which is why rule (f) in `shape_violations` now bounds times by the manifest's own
+duration); `anim_test_support::determinism::read_artifacts` expected a nested `RunArtifacts` while the
+runner has always written the flat §20.8 report, so the spec's own two-process-plus-variant algorithm
+had never once parsed a real child and its only caller was its own zero-frames guard; `compare_runs`
+demanded EXACT `peak_rss_bytes` agreement, which no two fresh processes can satisfy (measured:
+8007680 vs 8032256), so that algorithm was unsatisfiable by construction; and the same function
+compared `Environment` by value including `recorded_at`, the wall-clock field this crate's own
+`Environment::hash()` documents as needing exclusion. The blindness-characterization test was deleted
+as its own text instructed and replaced by sensitivity, refusal and contract tests; the re-baselined
+digests are pinned in `the_pinned_digest_is_the_current_engine_output` under the user's approval,
+with a guard that rejects an all-zeros placeholder by name, and profile-independence was measured
+(debug and release produce identical digests) rather than assumed. Also removed: `test_out/report.json`,
+tracked since `758369b`, referenced by nothing, holding four literal digests of the fake runner.
 
  Up to
 three concurrent sessions ran during Tier 3; the user stopped them on 2026-11-17 and the repository

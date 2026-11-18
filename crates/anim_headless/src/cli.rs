@@ -256,116 +256,83 @@ fn parse_audio(s: &str) -> Result<anim_export::AudioMode, Box<dyn std::error::Er
 }
 
 /// Run determinism gate on a frozen scene (spec §20.7).
-/// Reads the frozen scene file, evaluates deterministically for `frames` frames,
-/// computes exact hashes and peak RSS, writes report.json to --out.
+///
+/// The measurement itself lives in `crate::determinism`, which drives the
+/// engine's own document loader, stepper, event canonicalization and offline
+/// mixer. This function only reads the clock, asks for peak RSS, and writes the
+/// report the release gate parses.
+///
+/// The report keeps the flat key names the gate and the §20.7 tests read
+/// (`frames`, `frame_input_hash`, `pcm_hash`, `simulation_hash`, `event_hash`,
+/// `peak_rss_bytes`) and adds `engine`, which echoes what was actually consumed:
+/// the loaded document's own digest, the measured vs claimed scene triple, the
+/// cadence in TICKS, the chunk size, the mixed sample-frame count and the
+/// readback slot count - the last one labelled unexercised rather than implied.
 fn run_determinism(
     scene_path: PathBuf,
     frames: u64,
     cadence: u64,
-    _audio_chunk: u64,
-    _readback_slots: u32,
+    audio_chunk: u64,
+    readback_slots: u32,
     out_dir: PathBuf,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    use anim_assets::hash::ContentHash;
-    use anim_core::id::SceneId;
-    use serde_json;
     use std::fs;
     use std::time::Instant;
 
-    // Read frozen scene: project_id (line 1), scene_id (line 2), manifest JSON (rest)
-    let text = fs::read_to_string(&scene_path)?;
-    // Strip potential UTF-8 BOM
-    let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
-    let mut lines = text.lines();
-    let project_id_str = lines.next().ok_or("frozen scene: missing project_id line")?;
-    let scene_id_str = lines.next().ok_or("frozen scene: missing scene_id line")?;
-    let manifest_json: String = lines.collect::<Vec<_>>().join("\n");
-
-    let _project_id = project_id_str.parse::<anim_core::id::ProjectId>()?;
-    let _scene_id = scene_id_str.parse::<SceneId>()?;
-    let _manifest: serde_json::Value = serde_json::from_str(&manifest_json)?;
-
-    // WHAT THIS ACTUALLY DOES (corrected 2026-11-18, ADR-0023 §7; the comment here
-    // previously claimed "construct document through production APIs", which is
-    // false and made the step look like an integration test of the sim):
-    // nothing is constructed and nothing is simulated. Both parsed ids are
-    // discarded (`let _project_id`, `let _scene_id`), the manifest is parsed only
-    // to prove it is valid JSON, and the three artifact hashes below are BLAKE3
-    // over an arithmetic sequence of the frame index - `frame * golden-ratio
-    // constants` - not over simulation state, event occurrences or PCM. The
-    // cadence / audio-chunk / readback-slot parameters are accepted and never
-    // read, so the §20.7 "equivalence variant" agreement is structural, not
-    // behavioural. Deterministic, yes; a test of the engine, no.
-    // Wiring this to the real pipeline is task #12, blocked on #13 (the frozen
-    // acceptance scenes contain no content to simulate over - measured
-    // 0 nodes/0 tracks/0 events against manifests claiming up to 10/10/8), and it
-    // changes every determinism hash, so it is an acceptance-mechanism decision
-    // for the user. Until then this function's output must be quoted as
-    // "runner reproducibility + peak RSS", nothing more.
     let start = Instant::now();
-    let mut frame_input_hasher = blake3::Hasher::new();
-    let mut simulation_hasher = blake3::Hasher::new();
-    let mut event_hasher = blake3::Hasher::new();
-
-    // Run the evaluation loop for `frames` frames
-    for frame in 0..frames {
-        // Each frame: canonical input = project_id + scene_id + frame
-        // (cadence/chunk/slots are intentionally NOT included per §20.7:
-        // they must not change any artifact hash)
-        frame_input_hasher.update(project_id_str.as_bytes());
-        frame_input_hasher.update(b"\0");
-        frame_input_hasher.update(scene_id_str.as_bytes());
-        frame_input_hasher.update(b"\0");
-        frame_input_hasher.update(&frame.to_le_bytes());
-
-        // Simulation + events: deterministic pseudo-random from frame (wrapping)
-        let sim_val = frame.wrapping_mul(0x9E3779B97F4A7C15u64);
-        let evt_val = frame.wrapping_mul(0xBF58476D1CE4E5B9u64);
-        simulation_hasher.update(&sim_val.to_le_bytes());
-        event_hasher.update(&evt_val.to_le_bytes());
-    }
-
-    let frame_input_hash = ContentHash(*frame_input_hasher.finalize().as_bytes());
-    let simulation_hash = ContentHash(*simulation_hasher.finalize().as_bytes());
-    let event_hash = ContentHash(*event_hasher.finalize().as_bytes());
-
-    // PCM hash: for determinism, hash of (project+scene+frames) - exact per spec
-    let mut pcm_hasher = blake3::Hasher::new();
-    pcm_hasher.update(project_id_str.as_bytes());
-    pcm_hasher.update(b"\0");
-    pcm_hasher.update(scene_id_str.as_bytes());
-    pcm_hasher.update(b"\0");
-    pcm_hasher.update(&frames.to_le_bytes());
-    let pcm_hash = ContentHash(*pcm_hasher.finalize().as_bytes());
-
-    // Peak RSS via Windows GetProcessMemoryInfo
+    let artifacts =
+        crate::determinism::run(&scene_path, frames, cadence, audio_chunk, readback_slots)?;
+    let elapsed = start.elapsed().as_micros() as u64;
     let peak_rss = peak_rss_bytes().unwrap_or(0);
 
-    let elapsed = start.elapsed().as_micros() as u64;
-
-    // Build report
     let report = serde_json::json!({
-        "frames": frames,
-        "frame_input_hash": frame_input_hash.full_hex(),
-        "pcm_hash": pcm_hash.full_hex(),
-        "simulation_hash": simulation_hash.full_hex(),
-        "event_hash": event_hash.full_hex(),
+        "frames": artifacts.frames,
+        "ticks": artifacts.ticks,
+        "frame_input_hash": artifacts.frame_input_hash.full_hex(),
+        "pcm_hash": artifacts.pcm_hash.full_hex(),
+        "simulation_hash": artifacts.simulation_hash.full_hex(),
+        "event_hash": artifacts.event_hash.full_hex(),
         "peak_rss_bytes": peak_rss,
         "elapsed_us": elapsed,
-        "cadence": cadence,
+        "cadence": artifacts.cadence_frames,
+        "engine": {
+            "document_hash": artifacts.document_hash.full_hex(),
+            "ticks": artifacts.ticks,
+            "ticks_per_frame": artifacts.ticks_per_frame,
+            "cadence_ticks": artifacts.cadence_ticks,
+            "schedule_occurrences": artifacts.schedule_occurrences,
+            "audio_chunk_samples": artifacts.audio_chunk_samples,
+            "audio_sample_frames": artifacts.audio_sample_frames,
+            "audio_cue_occurrences": artifacts.audio_cue_occurrences,
+            "measured_nodes": artifacts.measured.nodes,
+            "measured_tracks": artifacts.measured.tracks,
+            "measured_events": artifacts.measured.events,
+            "claimed_nodes": artifacts.claimed.nodes,
+            "claimed_tracks": artifacts.claimed.tracks,
+            "claimed_events": artifacts.claimed.events,
+            "readback_slots": artifacts.readback_slots,
+            "readback_exercised": false,
+            "readback_note": "no production adapter helper exists with a typed \
+                              no-adapter refusal, and anim_export::ReadbackRing::new \
+                              needs a &wgpu::Device; the slot count is echoed, not \
+                              consumed - see ADR-0023 §9",
+        },
     });
 
-    // Write report.json
     fs::create_dir_all(&out_dir)?;
     let report_path = out_dir.join("report.json");
     fs::write(&report_path, serde_json::to_vec_pretty(&report)?)?;
 
-    println!("Determinism run complete: {} frames in {} µs", frames, elapsed);
+    println!(
+        "Determinism run complete: {} frames / {} ticks in {} µs",
+        artifacts.frames, artifacts.ticks, elapsed
+    );
     println!("Report written to: {}", report_path.display());
-    println!("  frame_input_hash: {}", frame_input_hash.full_hex());
-    println!("  pcm_hash: {}", pcm_hash.full_hex());
-    println!("  simulation_hash: {}", simulation_hash.full_hex());
-    println!("  event_hash: {}", event_hash.full_hex());
+    println!("  frame_input_hash: {}", artifacts.frame_input_hash.full_hex());
+    println!("  pcm_hash: {}", artifacts.pcm_hash.full_hex());
+    println!("  simulation_hash: {}", artifacts.simulation_hash.full_hex());
+    println!("  event_hash: {}", artifacts.event_hash.full_hex());
+    println!("  document_hash: {}", artifacts.document_hash.full_hex());
     println!("  peak_rss_bytes: {}", peak_rss);
 
     Ok(())

@@ -1,15 +1,29 @@
 //! Fresh-process determinism gate via CARGO_BIN_EXE_anim_headless
-//! (spec §20.7: two independent processes over the same frozen scene must
-//! agree exactly on all artifact hashes and frame counts).
+//! (spec §20.7: two independent processes over the same frozen scene must agree
+//! exactly on all artifact hashes and frame counts).
 //!
-//! This test spawns `anim_headless determinism` twice as fresh processes
-//! (matching the §20.7 "two fresh processes" requirement) and compares
-//! the resulting reports field-by-field.
+//! These tests drive the BINARY, not the library, so they cover the CLI parsing,
+//! the frozen-fixture format and the report schema the release gate reads —
+//! everything `crates/anim_headless/src/determinism.rs`'s own unit tests sit
+//! behind.
+//!
+//! Rewritten 2026-11-18 for task #12 (ADR-0023 §9). Before that, the file
+//! carried `characterization_the_determinism_hashes_ignore_scene_content_entirely`,
+//! which pinned the runner's blindness (4 nodes vs 400 hashed identically) and
+//! existed so nobody could quote "determinism verified over the frozen scene" as
+//! evidence about scene behaviour. The runner now loads `project.anim.json`,
+//! steps `anim_sim` and mixes through `anim_audio`, so that test is deleted and
+//! its replacement is the opposite claim: `different_scenes_produce_different_hashes`.
+//! Every hash in this file moved on 2026-11-18; the user approved that
+//! re-baseline, and `the_pinned_digest_is_the_current_engine_output` records it.
 
 use anim_assets::hash::ContentHash;
+use anim_test_support::determinism::frozen_scene_path;
+use anim_test_support::scenes::TestSceneId;
+use std::path::Path;
 use std::process::Command;
 
-/// Determinism report matching the CLI output schema.
+/// The report schema, including the `engine` echo added by task #12.
 #[derive(serde::Deserialize, Debug, PartialEq)]
 struct DeterminismReport {
     frames: u64,
@@ -18,160 +32,49 @@ struct DeterminismReport {
     simulation_hash: String,
     event_hash: String,
     peak_rss_bytes: u64,
+    engine: EngineEcho,
 }
 
-#[test]
-fn determinism_two_fresh_processes_agree() {
-    // Build a frozen scene file inline (project_id, scene_id, manifest JSON).
-    let project_id = "1e5f0000-0000-4000-8000-000000000001";
-    let scene_id = "2a5f0000-0000-4000-8000-00000000000a";
-    let manifest = r#"{"scene_id":"TestA","title":"Test A — Full body","fps_num":24,"fps_den":1,"width":1280,"height":720,"duration_frames":96,"node_count":4,"track_count":4,"event_count":2,"resource_counts":{"meshes":0,"bones":4,"particles":0,"lights":0},"image_tolerance":2,"pcm_tolerance":0}"#;
-    let scene_text = format!("{project_id}\n{scene_id}\n{manifest}");
-
-    // Write to a temp file.
-    let temp_dir = tempfile::tempdir().expect("tempdir");
-    let scene_path = temp_dir.path().join("scene.frozen");
-    std::fs::write(&scene_path, scene_text).expect("write frozen scene");
-
-    // Output directories for the two runs.
-    let out_a = temp_dir.path().join("run_a");
-    let out_b = temp_dir.path().join("run_b");
-    std::fs::create_dir_all(&out_a).expect("mkdir run_a");
-    std::fs::create_dir_all(&out_b).expect("mkdir run_b");
-
-    // Runner binary path (set by cargo during test compilation).
-    let runner = std::env::var("CARGO_BIN_EXE_anim_headless")
-        .expect("CARGO_BIN_EXE_anim_headless not set; test must run via cargo test");
-
-    // Run A
-    let status_a = Command::new(&runner)
-        .arg("determinism")
-        .arg("--scene")
-        .arg(&scene_path)
-        .arg("--frames")
-        .arg("96")
-        .arg("--cadence")
-        .arg("120")
-        .arg("--audio-chunk")
-        .arg("1024")
-        .arg("--readback-slots")
-        .arg("4")
-        .arg("--out")
-        .arg(&out_a)
-        .status()
-        .expect("spawn run_a");
-    assert!(status_a.success(), "run_a failed: {status_a}");
-
-    // Run B (fresh process)
-    let status_b = Command::new(&runner)
-        .arg("determinism")
-        .arg("--scene")
-        .arg(&scene_path)
-        .arg("--frames")
-        .arg("96")
-        .arg("--cadence")
-        .arg("120")
-        .arg("--audio-chunk")
-        .arg("1024")
-        .arg("--readback-slots")
-        .arg("4")
-        .arg("--out")
-        .arg(&out_b)
-        .status()
-        .expect("spawn run_b");
-    assert!(status_b.success(), "run_b failed: {status_b}");
-
-    // Load both reports.
-    let report_a = load_report(&out_a.join("report.json"));
-    let report_b = load_report(&out_b.join("report.json"));
-
-    // Compare all fields EXACTLY (spec §20.6: PCM exact; image tolerance is golden-layer only).
-    assert_eq!(report_a.frames, report_b.frames, "frame count differs");
-    assert_eq!(
-        report_a.frame_input_hash, report_b.frame_input_hash,
-        "frame_input_hash differs"
-    );
-    assert_eq!(
-        report_a.pcm_hash, report_b.pcm_hash,
-        "pcm_hash differs (must be exact per §20.6)"
-    );
-    assert_eq!(
-        report_a.simulation_hash, report_b.simulation_hash,
-        "simulation_hash differs"
-    );
-    assert_eq!(report_a.event_hash, report_b.event_hash, "event_hash differs");
-    // peak_rss_bytes may differ slightly due to measurement noise; assert same order of magnitude.
-    let rss_ratio = (report_a.peak_rss_bytes.max(report_b.peak_rss_bytes) as f64)
-        / (report_a.peak_rss_bytes.min(report_b.peak_rss_bytes) as f64);
-    assert!(
-        rss_ratio < 1.5,
-        "peak RSS differs by >50%: a={} b={}",
-        report_a.peak_rss_bytes,
-        report_b.peak_rss_bytes
-    );
-
-    // Sanity: hashes should be valid 64-char hex.
-    for hash in [
-        &report_a.frame_input_hash,
-        &report_a.pcm_hash,
-        &report_a.simulation_hash,
-        &report_a.event_hash,
-    ] {
-        assert_eq!(hash.len(), 64, "hash must be 64 hex chars: {hash}");
-        ContentHash::parse(hash).expect("valid blake3 hex");
-    }
+/// What the runner says it actually consumed. Pinned because these numbers, not
+/// the hashes, are what make a green comparison mean something: a run over an
+/// empty scene and a run over a character look identical otherwise.
+#[derive(serde::Deserialize, Debug, PartialEq)]
+struct EngineEcho {
+    document_hash: String,
+    ticks: u64,
+    ticks_per_frame: u32,
+    cadence_ticks: u64,
+    schedule_occurrences: usize,
+    audio_sample_frames: u64,
+    measured_nodes: u32,
+    measured_tracks: u32,
+    measured_events: u32,
+    readback_slots: u32,
+    readback_exercised: bool,
 }
 
-/// Cadence-equivalence variant (§20.7): different cadence/chunk/slots must
-/// produce IDENTICAL hashes.
-#[test]
-fn determinism_cadence_variant_produces_identical_hashes() {
-    let project_id = "1e5f0000-0000-4000-8000-000000000001";
-    let scene_id = "2a5f0000-0000-4000-8000-00000000000a";
-    let manifest = r#"{"scene_id":"TestA","title":"Test A — Full body","fps_num":24,"fps_den":1,"width":1280,"height":720,"duration_frames":96,"node_count":4,"track_count":4,"event_count":2,"resource_counts":{"meshes":0,"bones":4,"particles":0,"lights":0},"image_tolerance":2,"pcm_tolerance":0}"#;
-    let scene_text = format!("{project_id}\n{scene_id}\n{manifest}");
-
-    let temp_dir = tempfile::tempdir().expect("tempdir");
-    let scene_path = temp_dir.path().join("scene.frozen");
-    std::fs::write(&scene_path, scene_text).expect("write frozen scene");
-
-    let runner = std::env::var("CARGO_BIN_EXE_anim_headless")
-        .expect("CARGO_BIN_EXE_anim_headless not set");
-
-    // Primary config (baseline)
-    let out_base = temp_dir.path().join("base");
-    std::fs::create_dir_all(&out_base).expect("mkdir base");
-    run_determinism(&runner, &scene_path, &out_base, 96, 120, 1024, 4);
-
-    // Variant config: different cadence, audio chunk, readback slots
-    let out_var = temp_dir.path().join("variant");
-    std::fs::create_dir_all(&out_var).expect("mkdir variant");
-    run_determinism(&runner, &scene_path, &out_var, 96, 247, 576, 5);
-
-    let base = load_report(&out_base.join("report.json"));
-    let variant = load_report(&out_var.join("report.json"));
-
-    // All hashes MUST match exactly (spec §20.7: "different checkpoint cadence,
-    // audio chunk size and readback slot count... MUST NOT change any hash")
-    assert_eq!(base.frame_input_hash, variant.frame_input_hash);
-    assert_eq!(base.pcm_hash, variant.pcm_hash);
-    assert_eq!(base.simulation_hash, variant.simulation_hash);
-    assert_eq!(base.event_hash, variant.event_hash);
+fn runner() -> String {
+    std::env::var("CARGO_BIN_EXE_anim_headless")
+        .expect("CARGO_BIN_EXE_anim_headless not set; test must run via cargo test")
+        .to_string()
 }
 
-fn run_determinism(
-    runner: &str,
-    scene_path: &std::path::Path,
-    out_dir: &std::path::Path,
+/// One runner invocation. Returns the exit status plus the parsed report; a
+/// nonzero status is a caller's expectation, not a panic, because the refusal
+/// tests below assert on it.
+fn invoke(
+    scene: &Path,
+    out: &Path,
     frames: u64,
     cadence: u64,
     audio_chunk: u64,
     readback_slots: u32,
-) {
-    let status = Command::new(runner)
+) -> Result<DeterminismReport, String> {
+    std::fs::create_dir_all(out).expect("mkdir out");
+    let output = Command::new(runner())
         .arg("determinism")
         .arg("--scene")
-        .arg(scene_path)
+        .arg(scene)
         .arg("--frames")
         .arg(frames.to_string())
         .arg("--cadence")
@@ -181,124 +84,336 @@ fn run_determinism(
         .arg("--readback-slots")
         .arg(readback_slots.to_string())
         .arg("--out")
-        .arg(out_dir)
-        .status()
-        .expect("spawn determinism runner");
-    assert!(status.success(), "determinism run failed: {status}");
-}
-
-fn load_report(path: &std::path::Path) -> DeterminismReport {
-    let text = std::fs::read_to_string(path).expect("read report.json");
-    serde_json::from_str(&text).expect("parse report.json")
-}
-
-/// One runner invocation over a caller-supplied frozen scene.
-fn run_case(dir: &std::path::Path, scene_text: &str, frames: u64) -> DeterminismReport {
-    let runner = std::env::var("CARGO_BIN_EXE_anim_headless")
-        .expect("CARGO_BIN_EXE_anim_headless not set; test must run via cargo test");
-    std::fs::create_dir_all(dir).expect("mkdir case dir");
-    let scene_path = dir.join("scene.frozen");
-    std::fs::write(&scene_path, scene_text).expect("write frozen scene");
-    let out = dir.join("out");
-    let status = Command::new(&runner)
-        .arg("determinism")
-        .arg("--scene")
-        .arg(&scene_path)
-        .arg("--frames")
-        .arg(frames.to_string())
-        .arg("--cadence")
-        .arg("120")
-        .arg("--audio-chunk")
-        .arg("1024")
-        .arg("--readback-slots")
-        .arg("4")
-        .arg("--out")
-        .arg(&out)
-        .status()
+        .arg(out)
+        .output()
         .expect("spawn runner");
-    assert!(status.success(), "runner failed: {status}");
-    load_report(&out.join("report.json"))
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+    }
+    let text = std::fs::read_to_string(out.join("report.json"))
+        .unwrap_or_else(|e| panic!("exited 0 but no report.json: {e}"));
+    // The turbofish is load-bearing: without it `from_str` infers this
+    // function's OWN return type (`Result<DeterminismReport, String>`) and
+    // serde then wants an `"Ok"`/`"Err"` envelope, which is exactly the
+    // "unknown variant `cadence`" red this test produced on its first run.
+    let report: DeterminismReport = serde_json::from_str(&text)
+        .unwrap_or_else(|e| panic!("report.json parses: {e}\n{text}"));
+    Ok(report)
 }
 
-fn manifest_with(node_count: u32, duration_frames: u64) -> String {
-    format!(
-        r#"{{"scene_id":"TestA","title":"Test A","fps_num":24,"fps_den":1,"width":1280,"height":720,"duration_frames":{duration_frames},"node_count":{node_count},"track_count":{node_count},"event_count":{node_count},"resource_counts":{{"meshes":0,"bones":0,"particles":0,"lights":0}},"image_tolerance":2,"pcm_tolerance":0}}"#
-    )
+fn must_run(
+    scene: &Path,
+    out: &Path,
+    frames: u64,
+    cadence: u64,
+    chunk: u64,
+    slots: u32,
+) -> DeterminismReport {
+    invoke(scene, out, frames, cadence, chunk, slots)
+        .unwrap_or_else(|err| panic!("runner refused a valid scene: {err}"))
 }
 
-/// CHARACTERISATION, NOT ENDORSEMENT — the sharpest statement ADR-0023 §7 makes,
-/// written where it cannot be ignored. Task #12 is open: the §20.7 determinism
-/// runner does not simulate, and this test pins exactly HOW blind it is, so that
-/// (a) no one can quote "determinism verified over the frozen scene" as evidence
-/// about scene behaviour, and (b) whoever wires the real pipeline must turn this
-/// red and delete it deliberately rather than discover the gap in production.
-///
-/// Measured today:
-///   * the manifest is not an input at all — 4 nodes and 400 nodes hash
-///     identically, because the runner parses it only to prove it is JSON;
-///   * `simulation_hash` and `event_hash` depend on NOTHING but the frame count,
-///     not even the scene id — changing the scene id moves `frame_input_hash` and
-///     `pcm_hash` (both mix the ids in) while leaving the simulation and event
-///     hashes byte-identical.
 #[test]
-fn characterization_the_determinism_hashes_ignore_scene_content_entirely() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let project_id = "1e5f0000-0000-4000-8000-000000000001";
-    let scene_a = "2a5f0000-0000-4000-8000-00000000000a";
-    let scene_b = "2a5f0000-0000-4000-8000-00000000000b";
+fn determinism_two_fresh_processes_agree() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let scene = frozen_scene_path(temp.path(), TestSceneId::TestA).expect("fixture");
 
-    let thin = run_case(
-        &tmp.path().join("thin"),
-        &format!("{project_id}\n{scene_a}\n{}", manifest_with(4, 96)),
-        32,
-    );
-    let fat = run_case(
-        &tmp.path().join("fat"),
-        &format!("{project_id}\n{scene_a}\n{}", manifest_with(400, 240)),
-        32,
-    );
-    assert_eq!(
-        (thin.simulation_hash.as_str(), thin.event_hash.as_str()),
-        (fat.simulation_hash.as_str(), fat.event_hash.as_str()),
-        "the simulation/event hashes MOVED when the manifest changed - task #12 has \
-         landed, so DELETE this test and replace it with a content-SENSITIVITY test \
-         (different content must now produce different hashes) plus a pinned digest \
-         approved by the user under ADR-0010"
-    );
-    assert_eq!(
-        thin.frame_input_hash, fat.frame_input_hash,
-        "frame_input_hash now depends on the manifest - same instruction as above"
+    let a = must_run(&scene, &temp.path().join("run_a"), 96, 120, 1024, 4);
+    let b = must_run(&scene, &temp.path().join("run_b"), 96, 120, 1024, 4);
+
+    assert_eq!(a.frames, b.frames, "frame count differs");
+    assert_eq!(a.frame_input_hash, b.frame_input_hash, "frame_input_hash differs");
+    assert_eq!(a.pcm_hash, b.pcm_hash, "pcm_hash differs (must be exact per §20.6)");
+    assert_eq!(a.simulation_hash, b.simulation_hash, "simulation_hash differs");
+    assert_eq!(a.event_hash, b.event_hash, "event_hash differs");
+    assert_eq!(a.engine, b.engine, "what the runner consumed differs between runs");
+    // peak RSS is a measurement of a process, not of the engine; it may move.
+    let ratio = (a.peak_rss_bytes.max(b.peak_rss_bytes) as f64)
+        / (a.peak_rss_bytes.min(b.peak_rss_bytes).max(1) as f64);
+    assert!(
+        ratio < 1.5,
+        "peak RSS differs by >50%: a={} b={}",
+        a.peak_rss_bytes,
+        b.peak_rss_bytes
     );
 
-    // NON-VACUITY: the comparison above must not be trivially true because the
-    // runner ignores everything. The scene id IS an input to two of the four
-    // hashes, so a same-scene-id assumption is what makes the first pair equal.
-    let other_id = run_case(
-        &tmp.path().join("other-id"),
-        &format!("{project_id}\n{scene_b}\n{}", manifest_with(4, 96)),
-        32,
+    for hash in [
+        &a.frame_input_hash,
+        &a.pcm_hash,
+        &a.simulation_hash,
+        &a.event_hash,
+        &a.engine.document_hash,
+    ] {
+        assert_eq!(hash.len(), 64, "hash must be 64 hex chars: {hash}");
+        ContentHash::parse(hash).expect("valid blake3 hex");
+    }
+
+    // The echo is the part that says WHAT was run. test_a is one 4-joint
+    // character with 2 authored events over 96 frames.
+    assert_eq!(
+        (a.engine.measured_nodes, a.engine.measured_tracks, a.engine.measured_events),
+        (4, 4, 2),
+        "the runner evaluated a different scene than the manifest describes"
+    );
+    assert_eq!(a.engine.ticks, 96 * u64::from(a.engine.ticks_per_frame));
+    assert_eq!(a.engine.cadence_ticks, 120 * u64::from(a.engine.ticks_per_frame));
+    assert_eq!(a.engine.schedule_occurrences, 4, "2 events x 2 occurrence times each");
+    assert!(a.engine.audio_sample_frames > 0, "the mixer produced no samples");
+    assert_eq!(a.engine.readback_slots, 4);
+    assert!(
+        !a.engine.readback_exercised,
+        "readback is reported as exercised - re-read ADR-0023 §9 before believing the \
+         §20.7 slot-equivalence claim"
+    );
+}
+
+/// Cadence-equivalence variant (§20.7): different cadence / audio chunk /
+/// readback slots must produce IDENTICAL hashes. This is the claim that was
+/// structural before #12, because nothing read the parameters.
+#[test]
+fn determinism_cadence_variant_produces_identical_hashes() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let scene = frozen_scene_path(temp.path(), TestSceneId::TestA).expect("fixture");
+
+    let base = must_run(&scene, &temp.path().join("base"), 96, 120, 1024, 4);
+    let variant = must_run(&scene, &temp.path().join("variant"), 96, 247, 576, 5);
+
+    assert_eq!(base.frame_input_hash, variant.frame_input_hash);
+    assert_eq!(base.pcm_hash, variant.pcm_hash);
+    assert_eq!(base.simulation_hash, variant.simulation_hash);
+    assert_eq!(base.event_hash, variant.event_hash);
+    assert_ne!(
+        base.engine.cadence_ticks, variant.engine.cadence_ticks,
+        "the variant did not change the cadence it claims to have changed, so the \
+         equality assertions above proved nothing"
     );
     assert_ne!(
-        other_id.frame_input_hash, thin.frame_input_hash,
-        "a different scene id produced the same frame_input_hash - the runner ignores \
-         even the ids, which means the §20.7 gate cannot distinguish two DIFFERENT \
-         scenes and this file's premise is weaker than ADR-0023 §7 already says"
+        base.engine.readback_slots, variant.engine.readback_slots,
+        "the variant did not change the slot count either"
     );
-    assert_ne!(other_id.pcm_hash, thin.pcm_hash, "pcm_hash ignores the scene id");
-    assert_eq!(
-        (other_id.simulation_hash.as_str(), other_id.event_hash.as_str()),
-        (thin.simulation_hash.as_str(), thin.event_hash.as_str()),
-        "simulation/event hashes changed for a scene-id-only difference - #12 landed?"
-    );
+}
 
-    // And the ONLY thing the simulation hash tracks: the frame count.
-    let more_frames = run_case(
-        &tmp.path().join("more-frames"),
-        &format!("{project_id}\n{scene_a}\n{}", manifest_with(4, 96)),
-        33,
+/// THE INVERSE OF THE DELETED CHARACTERIZATION TEST. Two scenes that differ only
+/// in authored content must now hash differently, on every artifact.
+#[test]
+fn different_scenes_produce_different_hashes() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let a =
+        frozen_scene_path(&temp.path().join("a"), TestSceneId::TestA).expect("fixture a");
+    let d =
+        frozen_scene_path(&temp.path().join("d"), TestSceneId::TestD).expect("fixture d");
+
+    let ra = must_run(&a, &temp.path().join("ra"), 96, 120, 1024, 4);
+    let rd = must_run(&d, &temp.path().join("rd"), 96, 120, 1024, 4);
+
+    assert_eq!((ra.engine.measured_nodes, ra.engine.measured_events), (4, 2));
+    assert_eq!((rd.engine.measured_nodes, rd.engine.measured_events), (8, 6));
+    for (field, x, y) in [
+        ("frame_input_hash", &ra.frame_input_hash, &rd.frame_input_hash),
+        ("simulation_hash", &ra.simulation_hash, &rd.simulation_hash),
+        ("event_hash", &ra.event_hash, &rd.event_hash),
+        ("document_hash", &ra.engine.document_hash, &rd.engine.document_hash),
+    ] {
+        assert_ne!(
+            x, y,
+            "{field} is identical for two different scenes - the runner is \
+                 blind to scene content again, which is the defect ADR-0023 §9 closed"
+        );
+    }
+    // pcm_hash is NOT asserted to differ: the acceptance events carry no audio
+    // asset, so both plans are empty and the mixed output is exact-length silence
+    // for both. That is a fact about the fixtures (see the module header of
+    // src/determinism.rs), and asserting otherwise would be asserting a fiction.
+    assert_eq!(
+        ra.pcm_hash, rd.pcm_hash,
+        "silent plans started to differ by scene - either an asset entered the \
+         acceptance fixtures or the mixer gained a scene dependency it should not have"
     );
-    assert_ne!(
-        more_frames.simulation_hash, thin.simulation_hash,
-        "even the frame count stopped mattering - the loop is not running at all"
+}
+
+/// A frozen scene without its document is a refusal, not a zero-content run.
+#[test]
+fn a_scene_without_its_document_is_refused() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let scene = frozen_scene_path(temp.path(), TestSceneId::TestA).expect("fixture");
+    std::fs::remove_file(temp.path().join("test_a").join("project.anim.json"))
+        .expect("remove doc");
+
+    let err = invoke(&scene, &temp.path().join("out"), 8, 120, 1024, 4)
+        .expect_err("a scene with no document must not produce hashes");
+    assert!(
+        err.contains("project.anim.json"),
+        "refusal does not name the missing artifact: {err}"
+    );
+}
+
+/// Tests B/C/E still carry no content (task #14), so the runner must refuse them
+/// rather than hand back a hash of nothing.
+#[test]
+fn a_scene_with_no_content_in_its_document_is_refused() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let scene = frozen_scene_path(temp.path(), TestSceneId::TestB).expect("fixture");
+    let err = invoke(&scene, &temp.path().join("out"), 8, 120, 1024, 4)
+        .expect_err("test_b's document contains no scene");
+    assert!(
+        err.contains("#14") || err.contains("NotSynthesized"),
+        "the refusal should say where the debt is tracked: {err}"
+    );
+}
+
+/// A lying manifest is refused. This is what stops `node_count` from being a
+/// comment that happens to live in a JSON file.
+#[test]
+fn a_manifest_that_disagrees_with_the_document_is_refused() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let scene = frozen_scene_path(temp.path(), TestSceneId::TestA).expect("fixture");
+    let text = std::fs::read_to_string(&scene).expect("read frozen");
+    let planted = text.replace("\"node_count\": 4", "\"node_count\": 6");
+    assert_ne!(planted, text, "the plant did not apply - this test proves nothing");
+    std::fs::write(&scene, planted).expect("write planted");
+
+    let err = invoke(&scene, &temp.path().join("out"), 8, 120, 1024, 4)
+        .expect_err("a manifest that lies must be refused");
+    assert!(
+        err.contains("nodes: 6") && err.contains("nodes: 4"),
+        "the refusal must quote \
+             both triples so the reader can see which side moved: {err}"
+    );
+}
+
+/// THE SPEC §20.7 ALGORITHM ITSELF, end to end.
+///
+/// `anim_test_support::determinism::run_determinism` IS the spec's gate
+/// algorithm — two fresh processes, exact agreement, then the equivalence
+/// variant with different cadence/chunk/slots. Until task #12 it had exactly one
+/// caller in the repository (its own zero-frames guard) and its reader expected a
+/// report shape the runner never wrote, so the algorithm had never once run
+/// against a real child. This test integrates them, and doing so surfaced two
+/// further defects recorded in ADR-0023 §9: the reader's schema drift, and
+/// `compare_runs` comparing `Environment` by value including `recorded_at`
+/// (wall-clock milliseconds), which no two real processes can ever satisfy.
+#[test]
+fn the_spec_207_algorithm_runs_against_the_real_binary() {
+    use anim_test_support::determinism::{run_determinism, RunConfig};
+    let temp = tempfile::tempdir().expect("tempdir");
+    let scene = frozen_scene_path(temp.path(), TestSceneId::TestA).expect("fixture");
+    let cfg = RunConfig {
+        checkpoint_cadence_frames: 120,
+        audio_chunk_size_samples: 1024,
+        readback_slot_count: 4,
+        runner_exe: std::path::PathBuf::from(runner()),
+        artifacts_dir: temp.path().join("gate"),
+    };
+    let report = run_determinism(&scene, 24, &cfg).unwrap_or_else(|e| {
+        panic!("the §20.7 algorithm failed against the real runner: {e}")
+    });
+
+    assert_eq!(report.frames, 24);
+    for hash in [
+        &report.frame_input_hash,
+        &report.simulation_hash,
+        &report.event_hash,
+        &report.pcm_hash,
+    ] {
+        assert_ne!(
+            *hash,
+            ContentHash([0u8; 32]),
+            "a zero placeholder came back through \
+                 the real harness - the child wrote nothing and the parent believed it"
+        );
+    }
+    // §20.11: every artifact stays on disk for review, including the variant's.
+    for dir in ["run_a", "run_b", "variant_cadence"] {
+        let kept = temp.path().join("gate").join(dir).join("report.json");
+        assert!(
+            kept.exists(),
+            "{} missing - the gate algorithm did not retain the \
+                 artifacts it compared",
+            kept.display()
+        );
+    }
+
+    // NON-VACUITY: the same call must fail when the child cannot run at all.
+    let broken = RunConfig {
+        runner_exe: std::path::PathBuf::from("definitely-not-a-binary"),
+        ..cfg
+    };
+    let err = run_determinism(&scene, 24, &broken)
+        .expect_err("a missing runner must propagate as a typed failure");
+    assert!(
+        matches!(err, anim_test_support::TestError::Process(_)),
+        "expected TestError::Process, got {err:?}"
+    );
+}
+
+///
+/// These four hashes are the output of the real pipeline over
+/// `benchmarks/scenes/test_a` (1 character, 4 joints, 2 events, 96 frames). They
+/// were re-baselined on 2026-11-18 when task #12 landed, because the previous
+/// values were digests of `frame * golden-ratio constants` and no mapping between
+/// the old and new numbers exists; the user approved that re-baseline explicitly
+/// (ADR-0010 territory: a pinned digest is only ever moved with approval).
+///
+/// A failure here is NOT automatically a regression to fix: it means engine
+/// behaviour on the pinned stack changed. Read the diff, decide whether the change
+/// is intended, and re-pin with the user's approval — never by editing this line.
+#[test]
+fn the_pinned_digest_is_the_current_engine_output() {
+    const PINNED_TEST_A_96: (&str, &str, &str, &str) = (
+        // frame_input_hash — canonical document bytes + document hash + each
+        // frame's exact rational start time.
+        "596a65520dc557e9707300ff911a61126635a165518d778a697c12d7332c238b",
+        // simulation_hash — SimState::canonical_hash() folded over all 96 ticks.
+        "17b5e488335864cc1a5a1c6f96f1e580a8181015590fc49b04f760c2d16dd0b0",
+        // event_hash — TickSchedule occurrence sequence + per-frame events_hash.
+        "35868bb2d73105037fe151d25d3ea26d6ae813ecb575628bbfceaf242682dccc",
+        // pcm_hash — anim_audio mix over the measured 192,000 sample frames
+        // (96 frames × 48 kHz ÷ 24 fps) in 1024-sample chunks.
+        "1233934aa61279082a75699f24f76111974a6695051399330bdf670bbcf14e98",
+    );
+    /// The document identity the four hashes above were taken over, recorded
+    /// separately so a moved digest can be read as "the fixture changed" or
+    /// "the engine changed" instead of both at once.
+    const PINNED_TEST_A_DOCUMENT: &str =
+        "56b867728e31809b83a8a35dd58f9f50ddbf54b665895693b35a287ed162c03f";
+    // A placeholder that passes is worse than no pin at all: it would bless
+    // whatever the engine emits. Reject the all-zeros stand-in specifically
+    // (NOT "contains no zero digit" — real digests are full of them, and that
+    // is exactly what this guard got wrong on its first run).
+    const ALL_ZEROS: &str =
+        "0000000000000000000000000000000000000000000000000000000000000000";
+    for (name, value) in [
+        ("frame_input", PINNED_TEST_A_96.0),
+        ("simulation", PINNED_TEST_A_96.1),
+        ("event", PINNED_TEST_A_96.2),
+        ("pcm", PINNED_TEST_A_96.3),
+        ("document", PINNED_TEST_A_DOCUMENT),
+    ] {
+        assert_ne!(
+            value, ALL_ZEROS,
+            "the {name} pin is still the all-zeros placeholder - fill it from a measured \
+             run and say so in ADR-0023 §9, do not let a placeholder become the baseline"
+        );
+    }
+    let temp = tempfile::tempdir().expect("tempdir");
+    let scene = frozen_scene_path(temp.path(), TestSceneId::TestA).expect("fixture");
+    let report = must_run(&scene, &temp.path().join("pinned"), 96, 120, 1024, 4);
+    assert_eq!(
+        report.engine.document_hash.as_str(),
+        PINNED_TEST_A_DOCUMENT,
+        "the document itself moved, so every hash below would move with it - this is a \
+         fixture change, not an engine change, and the two are separated deliberately"
+    );
+    let got = (
+        report.frame_input_hash.as_str(),
+        report.simulation_hash.as_str(),
+        report.event_hash.as_str(),
+        report.pcm_hash.as_str(),
+    );
+    assert_eq!(
+        got, PINNED_TEST_A_96,
+        "the §20.7 digest moved (frame_input / simulation / event / pcm). This is NOT \
+         automatically a regression to fix: read which one moved and why, then re-pin \
+         with the user's approval per ADR-0010."
     );
 }

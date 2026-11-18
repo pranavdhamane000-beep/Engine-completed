@@ -239,6 +239,50 @@ function Test-FieldPresent {
     return ($null -ne $Object) -and ($Object.PSObject.Properties.Name -contains $Name)
 }
 
+function Test-DeterminismReports {
+    <#
+        Compare two spec §20.7 fresh-process reports. Returns @(bool, reason).
+
+        Four artifact hashes are only half of what this must assert. Since task
+        #12 the runner also echoes WHAT it consumed - the loaded document's own
+        digest, the ticks it stepped, the cadence in ticks, the number of
+        scheduled occurrences, the mixed sample-frame count and the measured
+        scene triple. Comparing hashes alone could hide two runs that agreed
+        while evaluating different documents; comparing the echo alone could
+        hide a numeric divergence. Both are required, and the function is pure
+        (no Write-Fail) so -SelfTest can feed it planted pairs.
+    #>
+    param($R1, $R2)
+    foreach ($f in @("frames", "ticks", "frame_input_hash", "pcm_hash", "simulation_hash", "event_hash")) {
+        if (-not (Test-FieldPresent -Object $R1 -Name $f)) { return , @($false, "report 1 missing field $f") }
+        if (-not (Test-FieldPresent -Object $R2 -Name $f)) { return , @($false, "report 2 missing field $f") }
+        if ($R1.$f -ne $R2.$f) { return , @($false, "mismatch in ${f}: $($R1.$f) vs $($R2.$f)") }
+    }
+    foreach ($side in @(@("1", $R1), @("2", $R2))) {
+        if (-not (Test-FieldPresent -Object $side[1] -Name "engine")) {
+            return , @($false, "report $($side[0]) has no engine echo - the runner is not " +
+                "reporting what it consumed, which is the pre-task-#12 shape")
+        }
+    }
+    foreach ($k in @("document_hash", "ticks", "ticks_per_frame", "cadence_ticks",
+        "schedule_occurrences", "audio_sample_frames", "measured_nodes", "measured_tracks",
+        "measured_events", "readback_slots")) {
+        $v1 = $R1.engine.$k
+        $v2 = $R2.engine.$k
+        # $null and not "-not": a legitimate 0 must not read as missing
+        # (the exact bug Test-FieldPresent exists to fix).
+        if ($null -eq $v1) { return , @($false, "report 1 engine echo has no $k") }
+        if ($null -eq $v2) { return , @($false, "report 2 engine echo has no $k") }
+        if ($v1 -ne $v2) { return , @($false, "mismatch in engine.${k}: $v1 vs $v2") }
+    }
+    if ($R1.engine.readback_exercised) {
+        return , @($false, "engine.readback_exercised is true - ADR-0023 §9 records the " +
+            "readback slot count as echoed but NOT consumed; a real GPU readback needs " +
+            "its own gate step and its own equivalence evidence, not this line")
+    }
+    return , @($true, "identical on 6 artifacts and 10 echo fields")
+}
+
 function Test-ManifestFieldPresence {
     param(
         [string]$ManifestJson,
@@ -1450,6 +1494,38 @@ function Invoke-SelfTest {
     $r = Test-ManifestFieldPresence -ManifestJson $tol
     if ($r[0]) { $missed += "non-zero pcm_tolerance accepted (spec 20.6 requires exact)" }
 
+    # 11b. Test-DeterminismReports, with every plant verified to have applied
+    #      before its verdict is believed (a substitution that silently matched
+    #      nothing has twice turned a red into a false green in this tier).
+    $det = '{"frames":96,"ticks":96,"frame_input_hash":"a","pcm_hash":"b","simulation_hash":"c","event_hash":"d","peak_rss_bytes":1,"engine":{"document_hash":"e","ticks":96,"ticks_per_frame":1,"cadence_ticks":120,"schedule_occurrences":4,"audio_sample_frames":192000,"measured_nodes":4,"measured_tracks":4,"measured_events":2,"readback_slots":4,"readback_exercised":false}}'
+    $detObj = ConvertFrom-Json $det
+    $same = Test-DeterminismReports -R1 $detObj -R2 $detObj
+    if (-not $same[0]) { $missed += "two identical determinism reports were rejected: $($same[1])" }
+    # (i) a document-only change must be caught even though every hash matches
+    $detDoc = $det -replace '"document_hash":"e"', '"document_hash":"CHANGED"'
+    if ($detDoc -eq $det) { $missed += "determinism control (i): the document_hash plant did not apply" }
+    $r = Test-DeterminismReports -R1 $detObj -R2 (ConvertFrom-Json $detDoc)
+    if ($r[0]) { $missed += "a determinism pair differing ONLY in engine.document_hash was accepted - the echo comparison is decorative" }
+    # (ii) a scene triple that moved while the hashes happened to agree
+    $detNodes = $det -replace '"measured_nodes":4', '"measured_nodes":5'
+    if ($detNodes -eq $det) { $missed += "determinism control (ii): the measured_nodes plant did not apply" }
+    $r = Test-DeterminismReports -R1 $detObj -R2 (ConvertFrom-Json $detNodes)
+    if ($r[0]) { $missed += "a determinism pair differing ONLY in the measured scene triple was accepted" }
+    # (iii) the pre-#12 report shape: hashes, no echo
+    $detLegacy = '{"frames":96,"ticks":96,"frame_input_hash":"a","pcm_hash":"b","simulation_hash":"c","event_hash":"d"}'
+    $r = Test-DeterminismReports -R1 (ConvertFrom-Json $detLegacy) -R2 (ConvertFrom-Json $detLegacy)
+    if ($r[0]) { $missed += "a determinism report with NO engine echo passed - nothing would force the runner to say what it consumed" }
+    # (iv) a zero-valued echo field must read as PRESENT, not missing
+    $detZero = $det -replace '"cadence_ticks":120', '"cadence_ticks":0'
+    if ($detZero -eq $det) { $missed += "determinism control (iv): the cadence_ticks zero plant did not apply" }
+    $r = Test-DeterminismReports -R1 (ConvertFrom-Json $detZero) -R2 (ConvertFrom-Json $detZero)
+    if (-not $r[0]) { $missed += "a legitimate zero-valued engine field was rejected as missing: $($r[1])" }
+    # (v) readback claimed as exercised - §9 says it is not
+    $detRb = $det -replace '"readback_exercised":false', '"readback_exercised":true'
+    if ($detRb -eq $det) { $missed += "determinism control (v): the readback_exercised plant did not apply" }
+    $r = Test-DeterminismReports -R1 (ConvertFrom-Json $detRb) -R2 (ConvertFrom-Json $detRb)
+    if ($r[0]) { $missed += "readback_exercised=true was accepted - the slot count is echoed, NOT consumed (ADR-0023 §9)" }
+
     # 4. test-faults smuggled into a default feature list
     $t = New-TempRepo
     New-Item -ItemType Directory -Path (Join-Path $t "crates\evil") | Out-Null
@@ -2026,12 +2102,23 @@ try {
             if ($ranBoth) {
                 $r1 = Get-Content (Join-Path $out1 "report.json") -Raw | ConvertFrom-Json
                 $r2 = Get-Content (Join-Path $out2 "report.json") -Raw | ConvertFrom-Json
-                foreach ($f in @("frame_input_hash", "pcm_hash", "simulation_hash", "event_hash", "frames")) {
-                    if (-not (Test-FieldPresent -Object $r1 -Name $f)) { $null = Write-Fail "report 1 missing field $f"; continue }
-                    if (-not (Test-FieldPresent -Object $r2 -Name $f)) { $null = Write-Fail "report 2 missing field $f"; continue }
-                    if ($r1.$f -ne $r2.$f) { $null = Write-Fail "determinism mismatch in ${f}: $($r1.$f) vs $($r2.$f)" }
+                $cmp = Test-DeterminismReports -R1 $r1 -R2 $r2
+                if (-not $cmp[0]) {
+                    $null = Write-Fail "10,000-frame determinism: $($cmp[1])"
+                } else {
+                    Write-Pass ("10,000-frame determinism: two fresh processes identical " +
+                        "on frame_input/simulation/event/pcm and on frames+ticks, AND on " +
+                        "what the runner echoed as consumed - document " +
+                        "$($r1.engine.document_hash), $($r1.engine.ticks) ticks at cadence " +
+                        "$($r1.engine.cadence_ticks) ticks, " +
+                        "$($r1.engine.schedule_occurrences) scheduled occurrences, " +
+                        "$($r1.engine.audio_sample_frames) mixed sample frames over a scene " +
+                        "measuring $($r1.engine.measured_nodes) nodes / " +
+                        "$($r1.engine.measured_tracks) tracks / " +
+                        "$($r1.engine.measured_events) events (was: BLAKE3 over frame " +
+                        "indices, ADR-0023 §7 -> §9). RESIDUAL: readback slots are echoed, " +
+                        "not consumed - the §20.7 slot-equivalence claim stays unverified.")
                 }
-                Write-Pass "10,000-frame determinism: both runs identical (SCOPE LIMIT, ADR-0023 §7: the runner's artifacts are BLAKE3 over frame indices, not simulation state - this line proves the runner is reproducible and says nothing about the engine's determinism; see task #12 and characterization_the_determinism_hashes_ignore_scene_content_entirely)"
             }
         }
     } else {

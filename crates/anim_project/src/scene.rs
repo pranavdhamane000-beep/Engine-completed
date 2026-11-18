@@ -168,7 +168,35 @@ pub enum MarkerKind {
     Note,
 }
 
+/// What a scene ACTUALLY holds, in the three quantities the §20.13 acceptance
+/// manifest claims. One home on purpose: `anim_test_support` compares this with
+/// its manifest (tools/scene_content_waivers.txt ratchets the difference) and
+/// the §20.7 determinism runner refuses a document whose counts disagree with
+/// the manifest it ships beside. Two definitions of "how many tracks is that"
+/// would let those two checks drift apart, which is the defect class ADR-0023
+/// exists to close.
+///
+/// A "track" is the scene-level track list PLUS every node property track: a
+/// manifest line calling keyframe channels "tracks" covers both, and the union
+/// is the only reading under which the claim can be false in an interesting way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SceneCounts {
+    pub nodes: u32,
+    pub tracks: u32,
+    pub events: u32,
+}
+
 impl SceneData {
+    /// Measure this scene against the §20.13 triple (see [`SceneCounts`]).
+    pub fn counts(&self) -> SceneCounts {
+        SceneCounts {
+            nodes: self.nodes.len() as u32,
+            tracks: self.tracks.len() as u32
+                + self.nodes.values().map(|n| n.properties.len()).sum::<usize>() as u32,
+            events: self.events.len() as u32,
+        }
+    }
+
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),

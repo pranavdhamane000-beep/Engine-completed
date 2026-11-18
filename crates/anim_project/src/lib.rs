@@ -41,7 +41,8 @@ pub use save::{
     SaveReport, SaveStage, AUTOSAVE_SUFFIX,
 };
 pub use scene::{
-    EventDefinition, EventKind, MarkerKind, NodeData, SceneData, SceneMarker, TrackData,
+    EventDefinition, EventKind, MarkerKind, NodeData, SceneCounts, SceneData, SceneMarker,
+    TrackData,
 };
 pub use schema::dialogue::{
     CueSource, DialogueLine, DialogueScript, StableId, VisemeCue, VisemeId,

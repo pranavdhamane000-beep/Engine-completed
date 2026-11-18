@@ -13,6 +13,10 @@ anim_sim = { path = "../anim_sim" }
 anim_export = { path = "../anim_export" }
 anim_project = { path = "../anim_project" }
 anim_assets = { path = "../anim_assets" }
+# The §20.7 determinism runner hashes the offline mixer's real output, so
+# anim_headless consumes anim_audio directly (ADR-0023 §9). Default features:
+# the cpal/ringbuf preview stack stays behind `preview-audio`.
+anim_audio = { path = "../anim_audio" }
 pollster.workspace = true
 wgpu.workspace = true
 glam.workspace = true
@@ -35,3 +39,6 @@ path = "src/export.rs"
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
+# The runner's tests build fixtures with the SAME helper the acceptance gate
+# uses, so a fixture format change cannot pass here and break there.
+anim_test_support = { path = "../anim_test_support" }

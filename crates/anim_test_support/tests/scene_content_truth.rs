@@ -28,43 +28,36 @@
 use anim_project::property::{Easing, PropertyKey, PropertyTrack, PropertyValue};
 use anim_project::scene::{EventDefinition, EventKind, NodeData, SceneData, TrackData};
 use anim_test_support::scenes::{
-    build, manifest_json, SceneContent, SceneManifest, TestSceneId,
+    build, manifest_json, SceneBundle, SceneContent, SceneManifest, TestSceneId,
+    PROJECT_FILE_NAME,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The three quantities a manifest claims, measured over a document.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Counts {
-    nodes: u32,
-    tracks: u32,
-    events: u32,
-}
+///
+/// Aliased to `anim_project::SceneCounts` — the SAME type and the SAME
+/// `SceneData::counts()` the §20.7 determinism runner uses to cross-check a
+/// loaded document against the manifest beside it. Two private definitions of
+/// "how many tracks is that" is how a waiver register and an enforcing check
+/// start disagreeing, which is the defect class ADR-0023 exists to close.
+type Counts = anim_project::SceneCounts;
 
-/// Count what the document ACTUALLY holds. A "track" is a scene-level track plus
-/// every node property track, because a manifest line calling keyframe channels
-/// "tracks" covers both and the union is the only reading under which the claim
-/// can be false in an interesting way.
+/// Count what the document ACTUALLY holds, summed over its scenes.
 fn measure(document: &anim_project::ProjectDocument) -> Counts {
-    let mut c = Counts { nodes: 0, tracks: 0, events: 0 };
-    for scene in document.scenes.values() {
-        c.nodes += scene.nodes.len() as u32;
-        c.tracks += scene.tracks.len() as u32;
-        c.tracks += scene.nodes.values().map(|n| n.properties.len()).sum::<usize>() as u32;
-        c.events += scene.events.len() as u32;
-    }
-    c
+    document.scenes.values().fold(Counts { nodes: 0, tracks: 0, events: 0 }, |mut c, s| {
+        let m = s.counts();
+        c.nodes += m.nodes;
+        c.tracks += m.tracks;
+        c.events += m.events;
+        c
+    })
 }
 
 /// The same count over ONE scene, so the filler controls below can be proven
 /// counter-LEGAL (right numbers, wrong structure) without a document wrapper.
 fn measure_scene(scene: &SceneData) -> Counts {
-    Counts {
-        nodes: scene.nodes.len() as u32,
-        tracks: scene.tracks.len() as u32
-            + scene.nodes.values().map(|n| n.properties.len()).sum::<usize>() as u32,
-        events: scene.events.len() as u32,
-    }
+    scene.counts()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,7 +207,8 @@ fn the_synthesized_scenes_are_structures_not_filler() {
                 bundle.scene_id
             )
         });
-        let violations = shape_violations(scene, bodies, events);
+        let duration_secs = scene_duration_secs(&bundle);
+        let violations = shape_violations(scene, bodies, events, duration_secs);
         assert!(
             violations.is_empty(),
             "{dir} agrees with its manifest on the counts but not on the shape:\n  {}",
@@ -244,7 +238,7 @@ fn the_shape_checker_rejects_filler_that_matches_the_counts() {
     // (1) a legitimately-shaped, independently-built scene passes.
     let good = Filler::good().apply();
     assert_eq!(
-        shape_violations(&good, 1, 2),
+        shape_violations(&good, 1, 2, r(5)),
         Vec::<String>::new(),
         "a hand-built 1-body/2-event chain must be accepted - if this fails, the \
          checker is measuring the builder's identity rather than the structure"
@@ -273,10 +267,17 @@ fn the_shape_checker_rejects_filler_that_matches_the_counts() {
             "event source off-scene",
             "source",
         ),
+        // The one every other rule in this file accepts: correct counts, correct
+        // chain, valid rationals, distinct values — authored a minute late.
+        (
+            Filler { beyond_duration: true, ..Filler::good() },
+            "keys and markers authored outside the timeline",
+            "outside the scene",
+        ),
     ];
     for (filler, what, needle) in cases {
         let scene = filler.apply();
-        let all = shape_violations(&scene, 1, 2);
+        let all = shape_violations(&scene, 1, 2, r(5));
         assert!(
             !all.is_empty(),
             "{what} has the same node/track/event counts as the real scene and the \
@@ -317,7 +318,12 @@ fn r(t: i128) -> anim_core::Rational {
 /// carrying one authored (multi-key, non-constant, valid) track on the property
 /// it is supposed to animate, plus `events` definitions whose sources are in the
 /// scene and whose occurrence times can actually be ordered.
-fn shape_violations(scene: &SceneData, bodies: usize, events: usize) -> Vec<String> {
+fn shape_violations(
+    scene: &SceneData,
+    bodies: usize,
+    events: usize,
+    duration_secs: anim_core::Rational,
+) -> Vec<String> {
     let mut v = Vec::new();
 
     // (a) a parent reference must name a node in the same scene.
@@ -369,7 +375,7 @@ fn shape_violations(scene: &SceneData, bodies: usize, events: usize) -> Vec<Stri
                     node.properties.len()
                 ));
             }
-            v.extend(track_violations(&want, property, node));
+            v.extend(track_violations(&want, property, node, duration_secs));
             visited.insert(cur);
             let kids: Vec<anim_core::NodeId> = scene
                 .nodes
@@ -436,12 +442,47 @@ fn shape_violations(scene: &SceneData, bodies: usize, events: usize) -> Vec<Stri
                 v.push(format!("event {id}: occurrence times not strictly increasing"));
             }
         }
+        // (f) Every occurrence must fall INSIDE the scene's own duration.
+        //
+        // This rule exists because of a specific defect the builder had. Key and
+        // event times were authored as `Rational::new(frame_index, 1)` — a frame
+        // count written into a field that means SECONDS — so every key of the
+        // 96-frame scene at 24 fps sat at 24 s, 48 s, 72 s and 96 s, and its two
+        // events at 32 s and 64 s, in a timeline 4 s long. Nothing above noticed:
+        // the counts agreed, each track still held four strictly increasing keys
+        // with distinct values, each event still had two increasing times and an
+        // in-scene source, and the document validated. The §20.7 runner found it
+        // by doing the only thing that can find a unit error — running the real
+        // schedule and observing that two completely different scenes produced
+        // identical simulation hashes, because in neither scene had any authored
+        // moment yet arrived (ADR-0023 §9).
+        for (i, time) in def.times.iter().enumerate() {
+            if *time < anim_core::Rational::zero() || *time >= duration_secs {
+                v.push(format!(
+                    "event {id}: occurrence {i} is at {}/{} s, outside the scene's \
+                     0..{}/{} s window - a marker nobody can reach is not content, it \
+                     is a counting token",
+                    time.num(),
+                    time.den(),
+                    duration_secs.num(),
+                    duration_secs.den()
+                ));
+            }
+        }
     }
     v
 }
 
 /// A keyframe channel that cannot change anything is not content.
-fn track_violations(what: &str, property: &str, node: &NodeData) -> Vec<String> {
+///
+/// `duration_secs` is the scene's own timeline end; keys authored beyond it are
+/// unreachable, which is the defect recorded at rule (f) of `shape_violations`.
+fn track_violations(
+    what: &str,
+    property: &str,
+    node: &NodeData,
+    duration_secs: anim_core::Rational,
+) -> Vec<String> {
     let mut v = Vec::new();
     let Some(track) = node.properties.get(property) else {
         v.push(format!(
@@ -473,7 +514,34 @@ fn track_violations(what: &str, property: &str, node: &NodeData) -> Vec<String> 
             v.push(format!("{what}.{property}: key times not strictly increasing"));
         }
     }
+    // Reachability, the same rule (f) that events are held to: four increasing
+    // keys beyond the end of the timeline animate nothing.
+    for (i, key) in track.keys.iter().enumerate() {
+        if key.time < anim_core::Rational::zero() || key.time >= duration_secs {
+            v.push(format!(
+                "{what}.{property}: key {i} is at {}/{} s, outside the scene's 0..{}/{} s \
+                 window - see rule (f) in shape_violations for how this exact defect \
+                 passed every other check in this file",
+                key.time.num(),
+                key.time.den(),
+                duration_secs.num(),
+                duration_secs.den()
+            ));
+        }
+    }
     v
+}
+
+/// The scene's own timeline end in seconds: `duration_frames` at the manifest's
+/// frame rate. Rule (f) needs it, and deriving it from the manifest rather than
+/// restating a window means moving a scene's duration moves the reachability
+/// bound with it, instead of leaving a hard-coded 4 seconds behind.
+fn scene_duration_secs(bundle: &SceneBundle) -> anim_core::Rational {
+    anim_core::Rational::new(
+        i128::from(bundle.manifest.duration_frames) * i128::from(bundle.manifest.fps_den),
+        i128::from(bundle.manifest.fps_num),
+    )
+    .expect("integral scene duration at a nonzero frame rate")
 }
 
 /// A scene with the RIGHT COUNTS (4 nodes / 4 tracks / 2 events) and any chosen
@@ -488,6 +556,11 @@ struct Filler {
     /// in the scene, every parent link is legal, and the chain is still wrong.
     fan: bool,
     source_in_scene: bool,
+    /// Keys and occurrences authored at 100 s+ inside a 5 s scene: right counts,
+    /// right shapes, valid rationals, and nothing reachable by an in-timeline
+    /// run. This is the defect rule (f) was written for, and every other rule in
+    /// this file accepts it.
+    beyond_duration: bool,
 }
 
 impl Filler {
@@ -500,6 +573,7 @@ impl Filler {
             detached_tail: false,
             fan: false,
             source_in_scene: true,
+            beyond_duration: false,
         }
     }
 
@@ -508,11 +582,14 @@ impl Filler {
             .map(|i| anim_core::NodeId::from_u128(0xf_0000 + i as u128))
             .collect();
         let mut nodes = BTreeMap::new();
+        // The reachability defect moves every authored moment an hour late while
+        // leaving counts, ordering and values exactly as the rules above want them.
+        let late = if self.beyond_duration { 100 } else { 0 };
         for (i, (joint, property)) in CHAIN.iter().enumerate() {
             let mut track = PropertyTrack::new(Some(PropertyValue::Float(0.0)));
             for k in 0..self.keys {
                 track.upsert_key(PropertyKey {
-                    time: r(k as i128 + 1),
+                    time: r(k as i128 + 1 + late),
                     value: PropertyValue::Float(if self.distinct {
                         k as f64 * 0.25
                     } else {
@@ -553,7 +630,7 @@ impl Filler {
                     priority: 0,
                     source,
                     asset: None,
-                    times: vec![r(1), r(2)],
+                    times: vec![r(1 + late), r(2 + late)],
                     params: BTreeMap::new(),
                 },
             ),
@@ -565,7 +642,7 @@ impl Filler {
                     priority: 1,
                     source,
                     asset: None,
-                    times: vec![r(3), r(4)],
+                    times: vec![r(3 + late), r(4 + late)],
                     params: BTreeMap::new(),
                 },
             ),
@@ -684,7 +761,7 @@ fn the_counters_count_and_the_unsynthesized_scenes_really_are_empty() {
     );
     // and the shape checker must reject it too: it is 2/2/1, not a character.
     assert!(
-        !shape_violations(&scene, 1, 1).is_empty(),
+        !shape_violations(&scene, 1, 1, r(4)).is_empty(),
         "the probe scene is two nodes and an empty-key track; accepting it as a body \
          would mean the shape check is decorative"
     );
@@ -777,9 +854,11 @@ fn the_frozen_fixtures_are_byte_identical_to_the_builder() {
             format!("{}\n{}\n{}", bundle.document.project_id, bundle.scene_id, emitted);
         assert_eq!(
             helper_text, expected,
-            "{dir}: the helper no longer emits project id / scene id / manifest - if it \
-             now embeds a document, task #12 is partly closed and both this file and \
-             anim_headless/tests/determinism.rs's characterization must be re-read"
+            "{dir}: the §20.7 helper no longer emits project id / scene id / manifest. \
+             The document is deliberately a SIBLING file (assertion (e)), so if it ever \
+             moves inside this text the fixture format changed twice in one commit and \
+             crates/anim_headless/src/determinism.rs, this file and tools/verify_release.ps1 \
+             all have to be re-read together."
         );
         let embedded: serde_json::Value = serde_json::from_str(&emitted).expect("manifest");
         assert!(
@@ -807,5 +886,85 @@ fn the_frozen_fixtures_are_byte_identical_to_the_builder() {
             err.to_string().contains("content_note"),
             "{dir}: the refusal did not name the key it objects to: {err}"
         );
+
+        // (e) the DOCUMENT artifact. `scene.frozen` is deliberately still metadata
+        //     (assertion above), so the content reaches the §20.7 runner through the
+        //     sibling file the same helper writes. Pinned byte-for-byte for the same
+        //     reason as the manifest: these files are generated, never hand-edited.
+        let document_disk = read(PROJECT_FILE_NAME);
+        let document_emitted = anim_test_support::scenes::project_json(&bundle);
+        assert_eq!(
+            document_disk, document_emitted,
+            "{dir}: {dir}/{} is not what `project_json()` emits - the document the \
+             determinism runner loads has drifted from the builder that is supposed to \
+             produce it. Regenerate with the ignored test below, review the diff, do not \
+             edit the file.",
+            PROJECT_FILE_NAME
+        );
+        // And it is loadable by the production loader, which validates and
+        // schema-gates: a fixture the runner cannot load is caught here rather
+        // than at the gate step.
+        let loaded = anim_project::load_document(
+            &repo_root().join(format!("benchmarks/scenes/{dir}/{}", PROJECT_FILE_NAME)),
+        )
+        .unwrap_or_else(|e| panic!("{dir}: the committed document does not load: {e}"));
+        let holds_scene = loaded.scenes.contains_key(&bundle.scene_id);
+        match bundle.content {
+            SceneContent::NotSynthesized => assert!(
+                !holds_scene,
+                "{dir} is waived as content-free yet its committed document now holds \
+                 the scene - that is task #14 landing, and the waiver row plus the \
+                 runner's refusal test both have to move with it"
+            ),
+            SceneContent::Bodies { .. } => {
+                assert!(
+                    holds_scene,
+                    "{dir} declares content and the committed document \
+                     lost it"
+                );
+                let counts = loaded.scenes[&bundle.scene_id].counts();
+                assert_eq!(
+                    counts,
+                    Counts {
+                        nodes: bundle.manifest.node_count,
+                        tracks: bundle.manifest.track_count,
+                        events: bundle.manifest.event_count
+                    },
+                    "{dir}: the LOADED document disagrees with the manifest the runner \
+                     cross-checks against - the runner would refuse this fixture"
+                );
+            }
+        }
+    }
+}
+
+/// REGENERATION, for a human to run on purpose.
+///
+/// The committed acceptance fixtures are generated artifacts, so the way to
+/// change them is to change the builder and re-run this — not to hand-edit JSON.
+/// It is `#[ignore]`d so a normal suite run cannot rewrite tracked files, and
+/// `benchmarks/scenes/*/…` is byte-pinned by the test above, so an uncommitted
+/// regeneration shows up immediately as a red.
+///
+/// Deliberately NOT wired into the release gate: an automated step that rewrites
+/// its own input could always make itself pass.
+#[test]
+#[ignore = "rewrites tracked fixtures in benchmarks/scenes/ - run explicitly, then \
+            review the diff"]
+fn regenerate_frozen_fixtures() {
+    for id in TestSceneId::ALL {
+        let dir = repo_root().join(format!("benchmarks/scenes/{}", id.dir_name()));
+        std::fs::create_dir_all(&dir).expect("fixture directory exists");
+        let tmp = tempfile::tempdir().expect("tempdir");
+        // Generate through the production helper, then copy the two artifacts in.
+        // Going via `frozen_scene_path` (rather than writing the format string
+        // here) is what keeps the helper as the single definition of the format.
+        let written = anim_test_support::determinism::frozen_scene_path(tmp.path(), id)
+            .expect("helper wrote the fixture");
+        let from = written.parent().expect("fixture directory");
+        for name in ["scene.frozen", PROJECT_FILE_NAME] {
+            std::fs::copy(from.join(name), dir.join(name))
+                .unwrap_or_else(|e| panic!("copying {name} into {}: {e}", dir.display()));
+        }
     }
 }

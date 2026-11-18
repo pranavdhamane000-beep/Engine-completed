@@ -146,10 +146,30 @@ fn chain_id(body: usize, joint: usize) -> anim_core::NodeId {
     )
 }
 
+/// Frame index → exact rational time in SECONDS at `fps`.
+///
+/// `Rational` is a TIME, never a frame count. Authoring key and event times as
+/// `Rational::new(frame, 1)` placed every key one frame-rate too late: the 96-frame
+/// test scene at 24 fps got keys at 24 s, 48 s, 72 s and 96 s, i.e. entirely
+/// outside its own 4-second duration, and its "2 events" sat at 32 s and 64 s.
+/// The §20.7 runner found this (ADR-0023 §9) by stepping the real
+/// `TickSchedule`: two scenes with completely different authored content produced
+/// identical simulation hashes because no key and no occurrence fell inside the
+/// horizon of either. Count-only checks cannot see a unit error — every shape
+/// assertion in `tests/scene_content_truth.rs` passed on the broken times.
+fn frame_time(fps: (u32, u32), frame: i64) -> anim_core::Rational {
+    anim_core::Rational::new(i128::from(frame) * i128::from(fps.1), i128::from(fps.0))
+        .expect("integral frame time at a nonzero frame rate")
+}
+
 /// Four authored keys spread across the scene duration. The values are a pure
 /// function of (joint, key index) — no wall clock, no randomness, finite by
 /// construction so `PropertyValue::validate` cannot trip on them.
-fn authored_track(joint: usize, duration_frames: u64) -> anim_project::PropertyTrack {
+fn authored_track(
+    joint: usize,
+    duration_frames: u64,
+    fps: (u32, u32),
+) -> anim_project::PropertyTrack {
     use anim_project::{Easing, PropertyKey, PropertyValue};
     let span = duration_frames.max(4);
     let mut track = anim_project::PropertyTrack::new(Some(PropertyValue::Float(0.0)));
@@ -157,7 +177,7 @@ fn authored_track(joint: usize, duration_frames: u64) -> anim_project::PropertyT
         let frame = (step * (span as i64 / 4)).max(step);
         let value = 0.05 * (joint as f64 + 1.0) * (step as f64 - 1.5);
         track.upsert_key(PropertyKey {
-            time: anim_core::Rational::new(frame as i128, 1).expect("integral key time"),
+            time: frame_time(fps, frame),
             value: PropertyValue::Float(value),
             easing: Easing::Smooth,
         });
@@ -171,11 +191,13 @@ fn chain_nodes(
     body: usize,
     label: &str,
     duration_frames: u64,
+    fps: (u32, u32),
 ) -> Vec<(anim_core::NodeId, anim_project::scene::NodeData)> {
     let mut out = Vec::with_capacity(CHAIN.len());
     for (joint, (name, property)) in CHAIN.iter().enumerate() {
         let mut properties = std::collections::BTreeMap::new();
-        properties.insert((*property).to_string(), authored_track(joint, duration_frames));
+        properties
+            .insert((*property).to_string(), authored_track(joint, duration_frames, fps));
         out.push((
             chain_id(body, joint),
             anim_project::scene::NodeData {
@@ -191,10 +213,15 @@ fn chain_nodes(
 
 /// Event definitions on nodes that actually exist (the validator refuses a source
 /// node missing from the scene, and occurrence times must strictly increase).
+///
+/// Occurrence times are authored in FRAMES and converted with [`frame_time`],
+/// like the keyframes: two strictly-increasing values are not enough for an
+/// event to be testable, they have to fall inside the scene's own duration.
 fn event_definitions(
     bodies: usize,
     count: usize,
     duration_frames: u64,
+    fps: (u32, u32),
 ) -> Vec<(anim_core::EventDefinitionId, anim_project::scene::EventDefinition)> {
     use anim_project::scene::{EventDefinition, EventKind};
     let span = duration_frames.max(count as u64 + 2);
@@ -206,11 +233,8 @@ fn event_definitions(
                 1 => EventKind::Cue,
                 _ => EventKind::Note,
             };
-            let base = ((i as u64 + 1) * (span / (count as u64 + 1))) as i128;
-            let times = vec![
-                anim_core::Rational::new(base, 1).expect("integral time"),
-                anim_core::Rational::new(base + 1, 1).expect("integral time"),
-            ];
+            let base = ((i as u64 + 1) * (span / (count as u64 + 1))) as i64;
+            let times = vec![frame_time(fps, base), frame_time(fps, base + 1)];
             (
                 anim_core::EventDefinitionId::from_u128(
                     0x5e0e_0000_0000_0000_0000_0000_0000_0000_u128 + i as u128,
@@ -242,14 +266,16 @@ fn acceptance_document(
     let mut document = fixed_document(fps);
     let mut nodes = std::collections::BTreeMap::new();
     for body in 0..bodies {
-        for (id, data) in chain_nodes(body, &body.to_string(), duration_frames) {
+        for (id, data) in chain_nodes(body, &body.to_string(), duration_frames, fps) {
             nodes.insert(id, data);
         }
     }
     let scene = SceneData {
         name: format!("scene_{}", scene_id),
         nodes,
-        events: event_definitions(bodies, events, duration_frames).into_iter().collect(),
+        events: event_definitions(bodies, events, duration_frames, fps)
+            .into_iter()
+            .collect(),
         ..SceneData::default()
     };
     document.scenes.insert(scene_id, scene);
@@ -437,6 +463,26 @@ pub fn bundle_hash(bundle: &SceneBundle) -> ContentHash {
 /// Serialize the manifest to its frozen JSON form.
 pub fn manifest_json(bundle: &SceneBundle) -> String {
     serde_json::to_string_pretty(&bundle.manifest).expect("manifest serialize")
+}
+
+/// Name of the document artifact that travels with `scene.frozen`.
+///
+/// `scene.frozen` is the §20.13 *metadata* bundle — two ids and a manifest — and
+/// carries no document by design. That is also why the spec §20.7 determinism
+/// gate could hash `frame * constants` for two WP cycles without contradicting
+/// anything: there was nothing here to evaluate. The runner now loads this file
+/// beside it through `anim_project::load_document`, so a hash claimed over "the
+/// frozen scene" is a hash over an actual document.
+pub const PROJECT_FILE_NAME: &str = "project.anim.json";
+
+/// The document in `anim_project`'s canonical form (compact, validated, the
+/// same bytes `document_hash` digests). Written verbatim to
+/// [`PROJECT_FILE_NAME`], so a committed fixture is exactly what the builder
+/// produces — the same reproducibility claim already pinned for the manifest.
+pub fn project_json(bundle: &SceneBundle) -> String {
+    let bytes = anim_project::canonical_json(&bundle.document)
+        .expect("canonical document bytes (canonical_json validates first)");
+    String::from_utf8(bytes).expect("canonical JSON is UTF-8")
 }
 
 #[cfg(test)]

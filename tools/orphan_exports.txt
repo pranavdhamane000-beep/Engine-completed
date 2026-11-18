@@ -16,11 +16,33 @@
 #   * an entry HERE that no longer orphaned fails the gate, so the register must
 #     be pruned and can only shrink deliberately.
 #
-# Measured 2026-11-18 with: tools/verify_release.ps1 -DeadSurfaceReport  (at task #13 slice)
-#   declared pub items      2551
-#   consumed cross-crate    1045
-#   internal-only           1411
+# Measured 2026-11-18 with: tools/verify_release.ps1 -DeadSurfaceReport  (at task #12 slice)
+#   declared pub items      2555
+#   consumed cross-crate    1067
+#   internal-only           1393
 #   orphans (this file)      95
+# THE ORPHAN NAME SET DID NOT MOVE AT ALL this slice - the scan's 95 names and this
+# file's 95 rows were diffed with `comm` in both directions and came back empty on
+# both sides. Only the three category counters moved, and the cause IS isolated
+# here, unlike the 2550/1044/1410 row it replaces:
+#   * +4 declared = the four new pub items this slice added: `SceneCounts` and
+#     `SceneData::counts` (anim_project), `PROJECT_FILE_NAME` and `project_json`
+#     (anim_test_support::scenes).
+#   * the cross-crate / internal-only swing is the single new consumer file
+#     crates/anim_headless/src/determinism.rs naming engine APIs that previously
+#     had NO reference outside their own crate. Measured directly, HEAD vs now,
+#     by counting files outside the declaring crate:
+#       anim_audio::compile_plan     0 -> 1     anim_audio::mix_range      0 -> 1
+#       anim_audio::MemoryAssetSource 0 -> 1    anim_audio::OfflineAudioSpec 0 -> 1
+#       anim_project::load_document  4 -> 7     anim_project::document_hash 10 -> 14
+#       anim_project::canonical_json 6 -> 7
+#     Those items moved OUT of internal-only and INTO consumed-cross-crate, which
+#     is the direction that matters: the offline mixer now has a production
+#     caller. `anim_audio::render_to_buffer` is still listed below, because still
+#     nothing calls it.
+# Recorded so the next reader does not have to re-derive it: a §20.7 runner that
+# evaluates a scene is simultaneously dead-surface evidence, and the register
+# noticed before any human did.
 # THE ORPHAN SET MOVED BY EXACTLY ONE NAME, in the shrinking direction:
 # `anim_test_support::frozen_scene_path` is gone from the list because
 # crates/anim_test_support/tests/scene_content_truth.rs now CALLS it and compares

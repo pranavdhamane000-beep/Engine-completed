@@ -1,4 +1,5 @@
 mod cli;
+mod determinism;
 use clap::Parser;
 
 fn main() {

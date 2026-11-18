@@ -512,6 +512,11 @@ diff is a real change rather than a mystery — and
 `characterization_the_determinism_hashes_ignore_scene_content_entirely`
 (anim_headless) is the test that has to die when it does.
 
+**SUPERSEDED THE NEXT DAY, in the way this paragraph asked for.** The document went
+into the fixture as a sibling file rather than inside `scene.frozen` (§9), #12 landed
+with the user's re-baseline approval, and that characterization test is deleted. The
+B/C/E debt described below the line is the part that did NOT close, and it is now #14.
+
 **Two more measurements the content forced, both plant-verified.** Once the
 builder produces a document, this crate's own determinism story had to be
 re-measured rather than re-quoted:
@@ -571,6 +576,170 @@ above it reached the same state by passing `-SkipLongExport
 -AllowUnstagedBinaries`, so both forms are recorded here: the flags change what
 was measured, and a "passed" produced by switching a check off is a different
 claim from a "passed" produced by running it.
+
+## 9. Task #12: the determinism gate started measuring the engine, and found four more defects
+
+The user approved the re-baseline on 2026-11-18 ("approve the re-baseline"), which
+released #12 from its block on #13. This section records what the runner does now,
+what it could never see before, and the four defects that only became visible once
+something real was being compared. Two of the four were in the VERIFIER of
+determinism rather than in determinism, and neither was reachable by any test that
+existed: they were found by making the harness actually run.
+
+### What was replaced
+
+`run_determinism` in `crates/anim_headless/src/cli.rs` parsed the two ids out of
+`scene.frozen`, discarded both, parsed the manifest only to prove it was JSON, and
+wrote four BLAKE3 digests of `frame * 0x9E3779B97F4A7C15` / `frame *
+0xBF58476D1CE4E5B9`. `--audio-chunk` and `--readback-slots` were bound to
+`_`-prefixed parameters and never read. The release gate ran that twice over
+10,000 frames and printed "both runs identical". The measurement now lives in
+`crates/anim_headless/src/determinism.rs` and calls only production code:
+
+| artifact | what it digests now |
+|---|---|
+| `frame_input_hash` | `anim_project::document_hash` + the scene id + each frame's exact rational start from `FrameRate::time_of` |
+| `simulation_hash` | `SimState::canonical_hash()` folded over every tick of `anim_sim::step_once`, with `--cadence` frames converted to ticks for `SimulationContext::build` |
+| `event_hash` | the compiled `TickSchedule` occurrence sequence, then `anim_scene::events_hash` over `events_for_frame` for every frame |
+| `pcm_hash` | `anim_audio::compile_plan` + `mix_range` per `--audio-chunk` window across `OfflineAudioSpec::sample_range()` |
+
+Cadence had to be converted because `CheckpointCache` counts TICKS
+(`tick.0 % cadence_ticks == 0`) while the CLI flag is frames; at the default
+`ticks_per_frame = 1` the two coincide, so passing frames straight through would
+have been silently right today and wrong the moment a document authors another
+tick rate.
+
+### The frozen scene became two artifacts
+
+`scene.frozen` stays the §20.13 metadata bundle (project id / scene id / manifest)
+and was deliberately NOT given a fourth section. Measured, exactly one code path
+parses it by line — the runner's own loader — and everything else only requires its
+existence (`tools/verify_release.ps1:316`), passes its path to the CLI (`:2081`),
+byte-compares it (`tests/scene_content_truth.rs`) or writes it
+(`determinism::frozen_scene_path`, the §20.7 test fixtures). Putting the document in
+a sibling file therefore changed the format for nobody; folding it into
+`scene.frozen` would have redefined the shape every one of those consumers agrees
+on, for a reason the metadata bundle does not need. So
+`determinism::frozen_scene_path` now writes `project.anim.json` beside it — the
+document in `canonical_json` bytes — and remains the single generator of both.
+`tests/scene_content_truth.rs` asserts the committed bytes of both files equal what
+the builder emits, that the document loads through the production loader (which
+validates and gates on `PROJECT_SCHEMA_VERSION`), and that the LOADED scene's
+`counts()` agree with the manifest. Regeneration is an `#[ignore]`d test a human
+runs on purpose; it is not wired into the gate, because a step that rewrites its own
+input can always make itself pass.
+
+With a document to load, the runner can refuse what it cannot evaluate, and now
+does: header ids that disagree with the document, a manifest triple that disagrees
+with `counts()`, a missing `project.anim.json`, and tests B/C/E — whose documents
+contain no scene because their content is still waived (#14).
+
+### Defect 1 — authored times were frame counts in a seconds field
+
+The first thing real stepping revealed was that two different scenes produced
+**identical** `simulation_hash` values. Not a hashing bug: `encode_state` covers
+the event cursor, and the cursor never moved in either run, because every authored
+key and occurrence sat far past the end of the timeline. `authored_track` and
+`event_definitions` built times as `Rational::new(frame_index, 1)` — frame numbers
+in a field that means SECONDS — so the 96-frame test scene at 24 fps carried keys
+at 24 s, 48 s, 72 s and 96 s and events at 32 s and 64 s, in a 4-second scene.
+
+This matters more than the fix. Every check §8 added passed on that content: the
+counts agreed (4/4/2), the chain was properly parented, each track held four
+strictly increasing keys with distinct finite values, each event had two increasing
+times and an in-scene source, and the document validated. A count check and a
+shape check cannot see a unit error. So `shape_violations` gained rule (f), a
+reachability bound derived from the manifest's own `duration_frames`/fps rather
+than a hard-coded window, and `frame_time` now converts frames to seconds.
+
+Plant, verified against the restored builder: reintroducing `Rational::new(frame, 1)`
+turns the shape test and the fixture byte-pin RED —
+`root_0.position.x: key 1 is at 24/1 s, outside the scene's 0..4/1 s window` —
+while the manifest-vs-content count rule stays GREEN. That contrast is the whole
+argument for rule (f) in one line.
+
+### Defect 2 — the §20.7 algorithm had never run against the binary it drives
+
+`anim_test_support::determinism::read_artifacts` deserialized `report.json` into
+`RunArtifacts` (`{report, config, environment}`), while the runner writes the flat
+§20.8 shape. The two were never compatible; nobody met the error because
+`run_determinism` had exactly one caller in the workspace — its own zero-frames
+guard test. The spec's gate algorithm was dead code wearing an integration-test
+name.
+
+Fixed by having the reader parse the producer's actual format (config comes from
+the caller, which constructed the child's argv), and pinned in both directions by
+`the_reader_accepts_what_the_runner_actually_writes_and_rejects_its_own_shape`: the
+flat report loads, and a nested `RunArtifacts` blob is now a typed refusal instead
+of a silent success.
+`the_spec_207_algorithm_runs_against_the_real_binary` then runs the real algorithm
+— two fresh processes plus the equivalence variant — against
+`CARGO_BIN_EXE_anim_headless`, asserts the §20.11 artifacts were retained, and
+checks that a missing runner propagates as `TestError::Process` rather than as a
+clean comparison of nothing.
+
+### Defect 3 — `compare_runs` required exact peak-RSS agreement, which no two processes can give
+
+That first end-to-end run failed immediately, on
+`determinism mismatch in peak_rss_bytes: a=8007680 b=8032256`. Peak RSS is a
+property of a process; §20.7 asks the artifact HASHES to agree and only asks for
+RSS to be reported. Comparing it exactly made the spec's own algorithm
+unsatisfiable in principle, on every machine, forever. It is now bounded at the
+same 1.5x ratio `anim_headless/tests/determinism.rs` already applied, and
+`rss_tolerance_is_bounded_and_not_a_blanket_pass` proves the bound is a bound: a
+0.3% gap passes, 10x fails, and a zero on one side is not divided away.
+
+### Defect 4 — the same function compared `Environment` including its wall clock
+
+`compare_runs` serialized the whole `Environment` struct, and
+`Environment::capture` fills `recorded_at` with `SystemTime` milliseconds — while
+this crate's own `Environment::hash()` documents the opposite requirement: "two
+records of the same machine state must collide, or every run would mint a new
+baseline (§20.7)". So the environment check compared two timestamps that can never
+match, in exactly the place the spec says they must. It now compares `hash()`, and
+`environment_comparison_ignores_the_clock_and_not_the_machine` pins both
+directions: different milliseconds still agree; a different toolchain does not.
+
+### Residuals this section does NOT close
+
+* **`--readback-slots` is echoed, not consumed.** The only ring in the workspace is
+  `anim_export::ReadbackRing::new(&wgpu::Device, …)`, and there is no production
+  adapter helper with a typed no-adapter refusal — `budget_report.rs` calls
+  `.expect("no adapter")`. Giving the slot count a fake CPU consumer would be
+  precisely the pattern this tier exists to remove, so the report says
+  `readback_exercised: false` and the gate's self-test refuses the moment anyone
+  sets it true without new evidence. The §20.7 slot-equivalence claim remains
+  unverified and must not be quoted.
+* **`pcm_hash` is exact-length silence.** `compile_plan` skips cues with
+  `asset: None`, and acceptance events carry no asset, so the plan has zero clips.
+  The mixer, the exact sample-range arithmetic and the chunk loop are genuinely
+  exercised; the samples are zeros. Stated here and in the module header rather
+  than left for a reader to infer from a hash that looks authoritative.
+* **`write_wav`'s chunk loop ignores `range.start`** (`wav.rs:51-60`, mixing each
+  chunk at `SampleOffset(written_frames)` rather than `range.start + written_frames`),
+  so any export range that does not begin at sample 0 is mis-sliced — beneath a
+  comment claiming the loop "proves chunk-size invariance", a claim repeated in the
+  module header at `wav.rs:4`. Nothing in production calls it
+  (`anim_export::render_audio` is a stub), so it is latent; the determinism runner
+  avoids it by calling `mix_range` with absolute offsets. Recorded as its own
+  defect, not fixed here.
+* **Tests B/C/E content** (#14), and the audio crate's five empty tests, which are
+  the very properties the new `pcm_hash` now rests on.
+
+### Evidence
+
+The characterization test that pinned the blindness
+(`characterization_the_determinism_hashes_ignore_scene_content_entirely`) is
+deleted, as its own text instructed, and replaced by
+`different_scenes_produce_different_hashes` plus four refusal tests. The
+re-baselined digests are pinned in `the_pinned_digest_is_the_current_engine_output`
+with the user's approval recorded above them; flipping one hex digit turns it red,
+and an explicit guard rejects the all-zeros placeholder by name so a placeholder
+can never silently become the baseline. Profile-independence was measured rather
+than assumed: the debug and release binaries produce byte-identical `frame_input`,
+`simulation`, `event`, `pcm` and `document` digests for the same fixture and the
+same tunables.
+
 
 
 

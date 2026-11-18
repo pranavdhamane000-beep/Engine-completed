@@ -18,9 +18,20 @@
 #
 # Measured 2026-11-18 with: tools/verify_release.ps1 -DeadSurfaceReport  (at task #12 slice)
 #   declared pub items      2555
-#   consumed cross-crate    1067
-#   internal-only           1393
+#   consumed cross-crate    1068
+#   internal-only           1392
 #   orphans (this file)      95
+# RE-MEASURED AGAIN after the audio-test rewrite (crates/anim_audio/tests/offline.rs asserted
+# for the first time): 1067 -> 1068 consumed cross-crate and 1393 -> 1392 internal-only, orphan
+# names still unmoved (95, verified with `comm` in both directions). The identifiers that gained
+# an outside-crate reference file are `anim_scene::{AudioCue, SceneSnapshot}`,
+# `anim_assets::{import, AssetStore, AssetResolver, AssetManifest, AssetKind}` and
+# `anim_core::{Revision, FramePos, Rational}` - all of them newly named by that one test file.
+# WHICH SINGLE ONE crossed from internal-only into consumed-cross-crate is NOT isolated, and
+# saying so is the point: -DeadSurfaceReport prints the orphan list and four totals, not the
+# internal-only list, so a one-item category move is verifiable in its size and not in its
+# identity. A number that cannot be attributed is still a measurement; a cause that cannot be
+# named must not be named anyway.
 # THE ORPHAN NAME SET DID NOT MOVE AT ALL this slice - the scan's 95 names and this
 # file's 95 rows were diffed with `comm` in both directions and came back empty on
 # both sides. Only the three category counters moved, and the cause IS isolated

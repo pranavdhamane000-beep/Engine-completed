@@ -21,6 +21,9 @@ cpal = { workspace = true, optional = true }
 ringbuf = { workspace = true, optional = true }
 tracing.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [features]
 default = []
 preview-audio = ["dep:cpal", "dep:ringbuf"]

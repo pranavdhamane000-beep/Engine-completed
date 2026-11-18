@@ -48,11 +48,18 @@
 //!   Tracked as open work; the §20.7 slot-equivalence claim must not be quoted
 //!   until something real reads it.
 //! * **PCM is silence for the current fixtures, and that is a fact about the
-//!   scenes, not the mixer.** `compile_plan` skips cues with `asset: None`, and the
-//!   acceptance events authored in `anim_test_support::scenes` carry no asset, so
-//!   the plan has zero clips and `mix_range` writes exact-length digital silence
-//!   through the engine's own sample-range arithmetic. Add a cue with a resolvable
-//!   asset and it enters this hash — with no code change here.
+//!   scenes, not a proof the mixer works.** `compile_plan` skips cues with
+//!   `asset: None`, and the acceptance events authored in
+//!   `anim_test_support::scenes` carry no asset, so the plan has zero clips and
+//!   `mix_range` writes exact-length digital silence through the engine's own
+//!   sample-range arithmetic. It is NOT true that adding a cue with a resolvable
+//!   asset would make real samples appear "with no code change" — writing
+//!   `crates/anim_audio/tests/offline.rs` measured what actually happens:
+//!   `mix_range` indexes its accumulator by frames while iterating interleaved
+//!   samples, so the first non-empty clip overruns the buffer and panics
+//!   (`mix.rs:114`, "index out of bounds: the len is 2048 but the index is 2048").
+//!   Task #22. Until it is fixed, `pcm_hash` is a deterministic digest of silence
+//!   plus the plan's shape, and this file must be quoted that way.
 //! * **The frozen scene is now two files.** `scene.frozen` (project id, scene id,
 //!   manifest) is the §20.13 metadata bundle; the document beside it,
 //!   `project.anim.json`, is what gets loaded. Both are written by

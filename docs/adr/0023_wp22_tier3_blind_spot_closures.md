@@ -713,8 +713,29 @@ directions: different milliseconds still agree; a different toolchain does not.
 * **`pcm_hash` is exact-length silence.** `compile_plan` skips cues with
   `asset: None`, and acceptance events carry no asset, so the plan has zero clips.
   The mixer, the exact sample-range arithmetic and the chunk loop are genuinely
-  exercised; the samples are zeros. Stated here and in the module header rather
-  than left for a reader to infer from a hash that looks authoritative.
+  exercised; the samples are zeros. What this section FIRST said here — that
+  adding a cue with a resolvable asset would put real samples into the hash "with
+  no code change" — was disproved by writing the audio tests, and the correction
+  is the next bullet. `pcm_hash` may be quoted as a deterministic digest of the
+  plan's shape and length, not as evidence about audio content.
+* **`mix_range` cannot mix a non-empty plan at all** (task #22, found
+  2026-11-18). The loop at `mix.rs:93-116` walks the interleaved buffer that
+  `PcmAssetSource::get_pcm` returns — two i16 per frame — but treats its index as
+  a frame number (`out_idx = offset_in_output + i * 2`, then writes `out_idx` and
+  `out_idx + 1`), so the first clip that intersects the range overruns the
+  accumulator. Measured on a 1024-frame window:
+  `index out of bounds: the len is 2048 but the index is 2048` at `mix.rs:114`.
+  The same two lines also up-mono each sample into both channels, so the values
+  would be wrong for stereo even if the bound held. Nothing reached this for two
+  work packages because a clip only plans when its cue carries a resolvable asset,
+  no acceptance event authors one, and `anim_audio/tests/offline.rs` — the file
+  whose names promised chunk invariance and PCM identity — asserted nothing.
+  Fixing it changes planned PCM and therefore any digest that could ever have
+  covered audio, so it needs the user's decision (ADR-0010 territory) rather than
+  a quiet repair. It is pinned meanwhile by
+  `mix_range_cannot_mix_a_non_empty_plan_yet`, and the four real property tests are
+  kept as `#[ignore]`d bodies naming that task, so the mixer's fix is what makes
+  them run instead of a rewrite of the test file.
 * **`write_wav`'s chunk loop ignores `range.start`** (`wav.rs:51-60`, mixing each
   chunk at `SampleOffset(written_frames)` rather than `range.start + written_frames`),
   so any export range that does not begin at sample 0 is mis-sliced — beneath a
@@ -722,9 +743,11 @@ directions: different milliseconds still agree; a different toolchain does not.
   module header at `wav.rs:4`. Nothing in production calls it
   (`anim_export::render_audio` is a stub), so it is latent; the determinism runner
   avoids it by calling `mix_range` with absolute offsets. Recorded as its own
-  defect, not fixed here.
-* **Tests B/C/E content** (#14), and the audio crate's five empty tests, which are
-  the very properties the new `pcm_hash` now rests on.
+  defect (#21), not fixed here. Note that task #21 is currently unreachable in
+  practice for a second reason: `mix_range` panics on non-empty plans first (#22).
+* **Tests B/C/E content** (#14). The audio crate's five empty tests are NO LONGER
+  among the residuals: they are written, three of them run, four are `#[ignore]`d
+  against task #22, and the work of writing them is what found #22.
 
 ### Evidence
 

@@ -119,8 +119,33 @@ banner `GATE PASSED WITH 2 SKIPPED CHECK(S)`, exit 0):
 
 ## 4. TASK 1 — the export spine (the actual work)
 
-**Current measured state: no code path in this repository turns a project file into a
-video file.** Every layer exists and is individually tested; nothing chains them.
+**SUPERSEDED 2026-11-19 — read this before the table below.** This section described the
+tree at `fa039fb` and is no longer true. An agent worked from this brief, built the
+chain, and the result was reviewed with plants, hardened and certified in `7dd1178` /
+`22cda40` (ADR-0024, plus the `WP23 Task 1` row in `STATUS.md`'s gate log). What exists
+now: `anim_headless export` loads the document, steps `anim_sim`, evaluates
+`anim_scene`, renders through `anim_render::render_scene`, reads the texture back, pipes
+rawvideo into FFmpeg, mixes via `OfflineRenderer`, muxes, ffprobe-verifies and publishes
+atomically; the release gate runs 600 frames of it and prints
+`long export completed (53504 bytes, 600 frames, adapter DiscreteGpu: …)` with no
+`-SkipLongExport` passed.
+
+What is STILL owed, and is the real successor to this brief: the editor cannot export
+(`Session::request_export` returns a random `JobId` and launches nothing); real audio
+cues are refused pending task #22 (the mixer indexes interleaved samples as frames AND
+feeds raw i16 magnitudes into an accumulator that clamps to [-1,1], so it both overruns
+and saturates); `--readback-slots` still has no consumer (#20); `write_wav` still
+ignores `range.start` (#21); the ProRes pixel bound (`max<=12, mean<=1.0`) is still an
+unexplained pair of numbers, though export reproducibility is now a measured property
+(two fresh processes produce `.mov` files with identical sha256) rather than a hope; and
+spec §44 Level 3 remains untouched.
+
+The rest of this section is kept as the record of what was found, because *how* the stub
+was discovered is the reusable part.
+
+**State as measured 2026-11-18 (now superseded): no code path in this repository turned a
+project file into a video.** Every layer existed and was individually tested; nothing
+chained them.
 
 The stubs, with line numbers:
 

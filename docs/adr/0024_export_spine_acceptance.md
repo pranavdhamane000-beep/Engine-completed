@@ -1,7 +1,12 @@
 # ADR-0024 — Accepting the export spine, and the four rules it forced
 
 Date: 2026-11-19
-Status: accepted
+Status: accepted, and CERTIFIED — `tools/verify_release.ps1 -AllowUnstagedBinaries` at
+`22cda40` returned `GATE PASSED WITH 1 SKIPPED CHECK(S)` (packaging only) with
+`long export completed (53504 bytes, 600 frames, adapter DiscreteGpu: …)`; the
+long-export skip that had stood on every gate row since WP11 is gone. See the
+`WP23 Task 1` row in `STATUS.md`'s gate log for the full number set, including the
+earlier FAILED run at `7dd1178` (clippy 50 vs ceiling 47) and what it took to close it.
 Supersedes: nothing; closes the gap ADR-0023 §9 disclosed (the §20.7 runner proved
 determinism while §18 export proved nothing), and is the first WP23-class work after
 Tier 3 closed.
@@ -198,10 +203,13 @@ Measured in this slice, in this tree (`fa039fb` + the incoming work + this slice
 
 ## Residuals — what this slice deliberately did NOT close
 
-1. **Long-export timing is unproven in release.** The debug binary ran 300 s of the
-   300-second default `--timeout` and aborted at ~1.5 fps. Release was not measured in
-   this slice; the certified gate run measures it, and if it does not fit, the timeout
-   becomes a documented value derived from that run rather than a guess.
+1. ~~**Long-export timing is unproven in release.**~~ **CLOSED by the certified gate
+   run at `22cda40`** (2026-11-19, 01:47:58):
+   `+ long export completed (53504 bytes, 600 frames, adapter DiscreteGpu: NVIDIA
+   GeForce RTX 3050 A Laptop GPU)`. The release run fits inside the 300-second default
+   `--timeout`, while the same command in DEBUG aborted at exactly 300 s having reached
+   ~1.5 fps. So the default is now a measured value with a documented failure mode, and
+   `-SkipLongExport` has not been passed on a certified run since.
 2. **`--audio` with real content is still refused** — task #22 (`mix_range` indexes
    interleaved samples as frames). This slice made the refusal *typed and visible in the
    export path* rather than fixing the mixer; #22 is next and moves `pcm_hash`.
@@ -216,8 +224,11 @@ Measured in this slice, in this tree (`fa039fb` + the incoming work + this slice
    pre-launch check shells out to FFmpeg and hashes an executable. It is how `HEAD`
    behaved and the editor depends on it, but validation performing IO is a design smell
    worth its own refactor with its own ADR.
-7. **ProRes 4444 pixel tolerance** (`max ≤ 12`, `mean ≤ 1.0`) is still a threshold chosen
-   by the incoming test, and its comment claims it was chosen before the comparison ran.
-   The frozen-frame plant shows the bound has room to catch a real defect, but the number
-   itself is not derived from anything. Deriving it (or replacing it with a
-   lossless-codec comparison) stays open.
+7. **ProRes pixel tolerance** (`max ≤ 12`, `mean ≤ 1.0`) is still a number the incoming
+   test chose. Two runs of my frozen-frame plant produced `max=187` and `max=188`, which
+   raised the question "is the export itself unstable?" — and it is not: two fresh
+   processes produced byte-identical `.mov` files (`449da85a469b6c92…`), a property now
+   asserted by `export_is_reproducible_across_two_fresh_processes`. So the bound only has
+   to cover the *reference render*, not encoder drift. What remains open is deriving the
+   number itself (or switching the comparison to a lossless codec) rather than leaving a
+   12/1.0 pair that nothing explains.

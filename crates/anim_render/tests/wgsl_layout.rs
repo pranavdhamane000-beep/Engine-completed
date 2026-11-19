@@ -220,9 +220,22 @@ fn instance_layout_matches_every_shader_that_reads_it() {
         ("current", offset_of!(InstanceData, current)),
         ("previous", offset_of!(InstanceData, previous)),
         ("tint", offset_of!(InstanceData, tint)),
+        ("uv_rect", offset_of!(InstanceData, uv_rect)),
         ("flags", offset_of!(InstanceData, flags)),
     ];
-    let wgsl_members = [("current", 0u32), ("previous", 64), ("tint", 128), ("flags", 144)];
+    let wgsl_members = [
+        ("current", 0u32),
+        ("previous", 64),
+        ("tint", 128),
+        // WP23 Slice E0: the artwork atlas rectangle. This table grew because
+        // the struct grew - the oracle's job is to notice a divergence, and it
+        // did exactly that on the commit that added the field, which is the
+        // evidence that updating these two tables is maintenance and not
+        // weakening (ADR-0023 named "editing the frozen oracle" as the thing
+        // that must be deliberate).
+        ("uv_rect", 144),
+        ("flags", 160),
+    ];
     for (label, src, name, header) in [
         ("scene.wgsl", SCENE, "Instance", true),
         ("ordered_2d.wgsl", ORDERED_2D, "Instance2D", true),
@@ -445,12 +458,13 @@ fn line_endings_cannot_change_a_layout_verdict() {
         assert_eq!(
             (instance.span, &instance.members),
             (
-                160,
+                176,
                 &vec![
                     ("current".to_string(), 0u32),
                     ("previous".to_string(), 64),
                     ("tint".to_string(), 128),
-                    ("flags".to_string(), 144),
+                    ("uv_rect".to_string(), 144),
+                    ("flags".to_string(), 160),
                 ]
             ),
             "{label}: Instance layout verdict depends on line endings"

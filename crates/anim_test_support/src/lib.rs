@@ -10,6 +10,7 @@ pub mod determinism;
 pub mod faults;
 pub mod golden;
 pub mod gpu_memory;
+pub mod png;
 pub mod probe;
 pub mod scenes;
 

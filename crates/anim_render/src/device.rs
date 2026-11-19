@@ -559,7 +559,92 @@ pub struct Renderer {
     /// of a hardcoded default; empty means exactly the pinned §15.7
     /// profile, which is why the shipped G5 goldens are unchanged).
     post_requests: Vec<anim_project::schema::vfx::PostEffectRequest>,
+
+    /// Artwork atlas (WP23 Slice E0). Before these five fields existed the
+    /// renderer had no texture to bind: artwork was decoded by `anim_assets` and
+    /// then dropped, and every item drew a flat tint. The default is a 1x1
+    /// fully transparent texture, so the scene pipeline's group 2 is always
+    /// satisfiable and "this project has no artwork" stays a data condition
+    /// instead of becoming a second pipeline shape.
+    atlas_texture: wgpu::Texture,
+    atlas_view: wgpu::TextureView,
+    atlas_sampler: wgpu::Sampler,
+    atlas_bind_group: wgpu::BindGroup,
+    /// The atlas currently uploaded, or `None` while the 1x1 fallback is bound.
+    /// Held as the packer's own result so the lookup is `Atlas::uv_for` - one
+    /// table, one owner - instead of a second rectangle list maintained here,
+    /// which would be a second place for the artwork layout to be wrong.
+    /// Keeping the CPU pixels alive next to the GPU copy is accepted for now and
+    /// is part of ADR-0027 residual 1 (atlas bytes are outside §16 accounting).
+    atlas: Option<std::sync::Arc<crate::texture::Atlas>>,
 }
+
+/// The 1x1 transparent fallback atlas.
+///
+/// Sampling it can only return zeros, so an item that points at it without a
+/// real rectangle is indistinguishable from a fully transparent sprite - which
+/// is a visible bug, not a silent one. The fallback exists only so pipelines can
+/// be built before any project is known.
+fn create_fallback_atlas(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layout: &wgpu::BindGroupLayout,
+) -> RenderResult<(wgpu::Texture, wgpu::TextureView, wgpu::Sampler, wgpu::BindGroup)> {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("anim_render.atlas.fallback"),
+        size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    // One transparent texel. Written through the queue so a fallback atlas and a
+    // real artwork atlas reach the GPU by the same route.
+    queue.write_texture(
+        texture.as_image_copy(),
+        &[0u8; 4],
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4),
+            rows_per_image: Some(1),
+        },
+        wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+    );
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("anim_render.atlas.sampler"),
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        address_mode_w: wgpu::AddressMode::ClampToEdge,
+        mag_filter: wgpu::FilterMode::Nearest,
+        min_filter: wgpu::FilterMode::Nearest,
+        mipmap_filter: wgpu::FilterMode::Nearest,
+        ..Default::default()
+    });
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("anim_render.atlas.bg"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(&sampler),
+            },
+        ],
+    });
+    Ok((texture, view, sampler, bind_group))
+}
+
+// A 1-row copy is the only case where `bytes_per_row` may skip the 256-byte
+// alignment; the fallback atlas is exactly one row, and real atlases pad their
+// rows in `Renderer::set_atlas` instead of relying on that exception. A plain
+// comment, not a doc comment: a dangling doc comment documents whatever follows
+// it, and this crate's `#![deny(clippy::all)]` refuses the shape outright.
 
 /// Validate that a format is attachable (typed — §15.11). wgpu 27 has
 /// no device-side feature query, so this performs a tiny probe texture
@@ -616,7 +701,7 @@ impl Renderer {
     /// device, build pipelines and allocate the pinned target set.
     pub fn create(
         device: &wgpu::Device,
-        _queue: &wgpu::Queue,
+        queue: &wgpu::Queue,
         config: &crate::RenderConfig,
     ) -> RenderResult<Self> {
         // Pinned internal formats must all be attachable (+ sampleable
@@ -730,6 +815,7 @@ impl Renderer {
             "anim_render.params.output",
         );
 
+        let atlas = create_fallback_atlas(device, queue, &pipelines.scene.atlas_layout)?;
         Ok(Self {
             memory,
             targets,
@@ -740,6 +826,11 @@ impl Renderer {
             pipelines,
             camera_buffer,
             camera_bind_group,
+            atlas_texture: atlas.0,
+            atlas_view: atlas.1,
+            atlas_sampler: atlas.2,
+            atlas_bind_group: atlas.3,
+            atlas: None,
             quad,
             params_motion,
             params_bloom_bright,
@@ -817,6 +908,105 @@ impl Renderer {
     }
 
     /// Read-only view of the caller-seeded extraction history.
+    /// Where an asset sits in the currently uploaded atlas, if anywhere. A miss
+    /// is not an error: the item draws the flat-quad path it drew before
+    /// artwork existed, and `set_atlas` is what decides coverage.
+    fn atlas_uv_for(&self, asset: anim_core::id::AssetId) -> Option<[f32; 4]> {
+        self.atlas.as_ref()?.uv_for(asset)
+    }
+
+    /// Upload a packed artwork atlas and make it the renderer's current one.
+    ///
+    /// Rows are padded to the 256-byte `COPY_BYTES_PER_ROW_ALIGNMENT` using the
+    /// same helper the readback path uses for the inverse operation, so the
+    /// number is not restated here; an unpadded multi-row upload is a validation
+    /// error that arrives as a device error rather than a `RenderError`, which is
+    /// the failure mode this function exists to avoid.
+    ///
+    /// NOT YET ACCOUNTED: the atlas bytes are outside the §16 memory manager
+    /// (no `register_resource` call), so a project with heavy artwork reports
+    /// lower GPU residency than it really holds. Recorded as a residual rather
+    /// than asserted as budget-safe.
+    pub fn set_atlas(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        atlas: crate::texture::Atlas,
+    ) -> RenderResult<()> {
+        let limits = device.limits();
+        if atlas.width > limits.max_texture_dimension_2d
+            || atlas.height > limits.max_texture_dimension_2d
+        {
+            return Err(RenderError::InvalidGraph(format!(
+                "atlas {}x{} exceeds the adapter's max 2D texture dimension {}",
+                atlas.width, atlas.height, limits.max_texture_dimension_2d
+            )));
+        }
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("anim_render.atlas.artwork"),
+            size: wgpu::Extent3d {
+                width: atlas.width,
+                height: atlas.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let row_bytes = (atlas.width as usize) * 4;
+        let padded_row = crate::readback::padded_bytes_per_row(4, atlas.width) as usize;
+        let mut staging = vec![0u8; padded_row * (atlas.height as usize)];
+        for row in 0..(atlas.height as usize) {
+            let src = row * row_bytes;
+            let dst = row * padded_row;
+            staging[dst..dst + row_bytes]
+                .copy_from_slice(&atlas.pixels[src..src + row_bytes]);
+        }
+        queue.write_texture(
+            texture.as_image_copy(),
+            &staging,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded_row as u32),
+                rows_per_image: Some(atlas.height),
+            },
+            wgpu::Extent3d {
+                width: atlas.width,
+                height: atlas.height,
+                depth_or_array_layers: 1,
+            },
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        // The sampler is reused: its parameters are a pipeline contract, not
+        // per-atlas state, and rebuilding it would let two projects draw the
+        // same sprite with different filtering.
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("anim_render.atlas.bg.artwork"),
+            layout: &self.pipelines.scene.atlas_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.atlas_sampler),
+                },
+            ],
+        });
+        self.atlas = Some(std::sync::Arc::new(atlas));
+        self.atlas_texture = texture;
+        self.atlas_view = view;
+        self.atlas_bind_group = bind_group;
+        // Stored by value inside the Arc: the packer's output is moved here
+        // rather than copied, because a full RGBA atlas is exactly the kind of
+        // buffer a renderer should not duplicate per upload.
+        Ok(())
+    }
+
     pub fn previous_frame_state(&self) -> &PreviousFrameState {
         &self.frame_state
     }
@@ -901,8 +1091,17 @@ impl Renderer {
         frame: &RenderFrame,
     ) -> RenderResult<RenderedScene> {
         // ---- 1. instance upload (sorted order = slot order) ----
-        let instances: Vec<InstanceData> =
-            frame.items.iter().map(InstanceData::from_item).collect();
+        // Items with artwork get the textured twin; everything else takes the
+        // exact path it took before this slice, which is what keeps the pinned
+        // G5 goldens byte-identical while artwork exists at all.
+        let instances: Vec<InstanceData> = frame
+            .items
+            .iter()
+            .map(|item| match item.asset.and_then(|a| self.atlas_uv_for(a)) {
+                Some(uv) => InstanceData::from_item_textured(item, uv),
+                None => InstanceData::from_item(item),
+            })
+            .collect();
 
         // ---- 2. camera uniform ----
         let camera = CameraBlock {
@@ -1099,6 +1298,7 @@ impl Renderer {
                 device,
                 pipeline_info: &self.pipelines,
                 camera_bg: &self.camera_bind_group,
+                atlas_bg: &self.atlas_bind_group,
                 instance_bg: &instance_bg,
                 views: &views,
                 items: &frame.items,

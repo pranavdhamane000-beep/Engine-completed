@@ -94,6 +94,8 @@ fn strip(entity: u128, x_lo: f32, x_hi: f32, tint: [f32; 4]) -> DrawItem {
         opacity: 1.0,
         tint,
         velocity_valid: true,
+        // untextured: flat-quad path (WP23 Slice E0).
+        asset: None,
     }
 }
 

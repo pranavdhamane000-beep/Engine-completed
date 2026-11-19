@@ -184,10 +184,20 @@ fn composed_scene_layouts_match_the_rust_structs() {
             ("current", offset_of!(InstanceData, current)),
             ("previous", offset_of!(InstanceData, previous)),
             ("tint", offset_of!(InstanceData, tint)),
+            // WP23 Slice E0: the atlas rectangle. This table lives HERE as well as in
+            // tests/wgsl_layout.rs, which duplicates the very truth this file exists to
+            // single-source - recorded as ADR-0027 residual 6 rather than left implicit.
+            ("uv_rect", offset_of!(InstanceData, uv_rect)),
             ("flags", offset_of!(InstanceData, flags)),
         ],
         &struct_of("scene (composed)", &module, "Instance"),
-        &[("current", 0), ("previous", 64), ("tint", 128), ("flags", 144)],
+        &[
+            ("current", 0),
+            ("previous", 64),
+            ("tint", 128),
+            ("uv_rect", 144),
+            ("flags", 160),
+        ],
     );
 
     // Exactly one definition of each block survives substitution.
@@ -228,10 +238,20 @@ fn composed_prefix_views_and_their_shaders_match_the_rust_structs() {
                 ("current", offset_of!(InstanceData, current)),
                 ("previous", offset_of!(InstanceData, previous)),
                 ("tint", offset_of!(InstanceData, tint)),
+                // WP23 Slice E0: the atlas rectangle. This table lives HERE as well as in
+                // tests/wgsl_layout.rs, which duplicates the very truth this file exists to
+                // single-source - recorded as ADR-0027 residual 6 rather than left implicit.
+                ("uv_rect", offset_of!(InstanceData, uv_rect)),
                 ("flags", offset_of!(InstanceData, flags)),
             ],
             &struct_of("prefix-view shader (composed)", &module, instance_name),
-            &[("current", 0), ("previous", 64), ("tint", 128), ("flags", 144)],
+            &[
+                ("current", 0),
+                ("previous", 64),
+                ("tint", 128),
+                ("uv_rect", 144),
+                ("flags", 160),
+            ],
         );
 
         assert_eq!(

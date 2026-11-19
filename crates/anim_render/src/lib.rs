@@ -30,6 +30,7 @@ pub mod memory;
 pub(crate) mod passes;
 pub mod readback;
 pub mod targets;
+pub mod texture;
 
 pub use alpha::AlphaMode;
 pub use camera::{CameraMatrices, HistoryInvalidation, HistoryState};
@@ -44,6 +45,10 @@ pub use gpu_arena::{
 };
 pub use graph::{post_chain, MainPass, PostPass, PostSettings};
 pub use instance::InstanceData;
+pub use texture::{
+    pack_atlas, Atlas, AtlasEntry, AtlasError, AtlasRect, RgbaImage, ATLAS_MAX_HEIGHT,
+    ATLAS_MAX_WIDTH, ATLAS_PADDING_TEXELS,
+};
 // WP14 VFX pass plans (CPU-side; the GPU half uploads the packed arena).
 pub use memory::{
     eviction::{compute_targets, BudgetSnapshot, EvictionPlan, Targets},

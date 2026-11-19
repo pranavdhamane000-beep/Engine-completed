@@ -47,6 +47,9 @@ pub(crate) fn run(
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, ctx.camera_bg, &[]);
                 pass.set_bind_group(1, ctx.instance_bg, &[]);
+                // Group 2 = artwork atlas. Bound in every scene pass because
+                // the passes share one pipeline layout (WP23 Slice E0).
+                pass.set_bind_group(2, ctx.atlas_bg, &[]);
                 last_pipeline = Some(pipeline);
             }
             draw_item_slot(&mut pass, slot);

@@ -129,6 +129,73 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
     };
     let mut renderer = anim_render::create_renderer(&device, &queue, &config)
         .map_err(|e| ExportError::GpuRenderFailed(e.to_string()))?;
+
+    // WP23 Slice E0: artwork reaches pixels.
+    //
+    // Before this block, an exported frame was a flat tint whatever the project
+    // contained: `decode_png_rgba8` had no caller outside `anim_assets`, the
+    // scene shaders had no sampler, and `node.asset` only decided whether a quad
+    // was drawn. Now every Image asset the document declares is decoded through
+    // the pinned PNG decoder, packed into one padded atlas (a function of asset
+    // identities, not of map iteration order - see anim_render::texture), and
+    // uploaded; draw items carry their asset id, and the renderer resolves it to
+    // a rectangle per instance.
+    //
+    // A project with no images keeps the 1x1 fallback atlas and draws EXACTLY
+    // the pixels it drew before this block existed, which is what kept the G5
+    // goldens byte-identical through this change.
+    {
+        let mut images: Vec<(anim_core::id::AssetId, anim_render::RgbaImage)> = Vec::new();
+        // Built here rather than reused from the validation above: the outer
+        // `resolver` borrows `job` immutably, and holding it across the stage
+        // transitions below would make the whole function single-borrow.
+        let resolver =
+            anim_assets::AssetResolver::new(&job.asset_store, &job.project.assets);
+        for (id, entry) in job.project.assets.records.iter() {
+            if entry.kind != anim_assets::AssetKind::Image {
+                continue;
+            }
+            let resolved = resolver
+                .resolve_verified(*id)
+                .map_err(|e| ExportError::MissingAsset(e.to_string()))?;
+            let bytes = std::fs::read(&resolved.canonical_path).map_err(|e| {
+                ExportError::MissingAsset(format!(
+                    "{}: {e}",
+                    resolved.canonical_path.display()
+                ))
+            })?;
+            let decoded =
+                anim_assets::decode::dispatch(entry.kind, entry.importer_version, &bytes)
+                    .map_err(|e| ExportError::MissingAsset(format!("decode {id}: {e}")))?;
+            match decoded {
+                anim_assets::decode::DecodedAsset::Image(image) => {
+                    images.push((
+                        *id,
+                        anim_render::RgbaImage {
+                            width: image.width,
+                            height: image.height,
+                            pixels: image.rgba,
+                        },
+                    ));
+                }
+                // A manifest entry declared Image but the pinned decoder handed
+                // back PCM: the kind and the bytes disagree, and drawing either
+                // interpretation silently would be a guess.
+                anim_assets::decode::DecodedAsset::Audio(_) => {
+                    return Err(ExportError::MissingAsset(format!(
+                        "asset {id} is declared Image but decoded as audio"
+                    )));
+                }
+            }
+        }
+        if !images.is_empty() {
+            let atlas = anim_render::pack_atlas(&images)
+                .map_err(|e| ExportError::InvalidSettings(format!("atlas: {e}")))?;
+            renderer
+                .set_atlas(&device, &queue, atlas)
+                .map_err(|e| ExportError::GpuRenderFailed(e.to_string()))?;
+        }
+    }
     renderer.set_post_requests(&post_requests);
     // The slot count is a LIVE input (task #20). It used to be the literal 3
     // below, while `--readback-slots` existed only on the `determinism`

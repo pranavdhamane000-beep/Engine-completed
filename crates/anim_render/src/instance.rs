@@ -61,7 +61,13 @@ pub struct InstanceData {
     pub previous: [[f32; 4]; 4],
     /// Straight-authored linear tint.
     pub tint: [f32; 4],
-    /// x: alpha_kind, y: cutoff, z: velocity_valid, w: pad.
+    /// ADDITIVE (WP23 Slice E0): the atlas sub-rectangle this item samples, as
+    /// `[u0, v0, u1, v1]` in normalized atlas coordinates. Ignored while
+    /// `flags.w` is 0, so an untextured item draws exactly the pixels it drew
+    /// before this field existed.
+    pub uv_rect: [f32; 4],
+    /// x: alpha_kind, y: cutoff, z: velocity_valid,
+    /// w: 1.0 when the item samples artwork, 0.0 when it is a flat quad.
     pub flags: [f32; 4],
 }
 
@@ -88,8 +94,21 @@ impl InstanceData {
             current: to_cols(item.current_transform),
             previous: to_cols(item.previous_transform),
             tint: item.tint,
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
             flags: [alpha_kind, cutoff, if item.velocity_valid { 1.0 } else { 0.0 }, 0.0],
         }
+    }
+
+    /// The textured twin of [`InstanceData::from_item`]: same everything, plus
+    /// the atlas rectangle and the `flags.w` sample bit. Kept as a separate
+    /// constructor rather than an `Option` argument because the untextured
+    /// path is what every existing golden exercises, and it must stay exactly
+    /// reachable.
+    pub fn from_item_textured(item: &DrawItem, uv_rect: [f32; 4]) -> Self {
+        let mut instance = Self::from_item(item);
+        instance.uv_rect = uv_rect;
+        instance.flags[3] = 1.0;
+        instance
     }
 }
 
@@ -377,10 +396,18 @@ pub fn wgsl_instance_block(wgsl_name: &str) -> String {
                 doc: Some("straight-authored linear tint"),
             },
             wgsl_gen::WgslMember {
+                name: "uv_rect",
+                ty: wgsl_gen::WgslTy::Vec4F32,
+                rust_offset: std::mem::offset_of!(InstanceData, uv_rect),
+                doc: Some("atlas sub-rectangle [u0, v0, u1, v1]; unused when has_texture is 0"),
+            },
+            wgsl_gen::WgslMember {
                 name: "flags",
                 ty: wgsl_gen::WgslTy::Vec4F32,
                 rust_offset: std::mem::offset_of!(InstanceData, flags),
-                doc: Some("x: alpha_kind, y: alpha-test cutoff, z: velocity_valid, w: pad"),
+                doc: Some(
+                    "x: alpha_kind, y: alpha-test cutoff, z: velocity_valid,                      w: has_texture",
+                ),
             },
         ],
     )
@@ -397,9 +424,13 @@ mod tests {
 
     #[test]
     fn instance_layout_matches_wgsl_commit() {
-        // 2 × mat4x4 + 2 × vec4 = 64 + 64 + 16 + 16 bytes, 4-aligned,
-        // matching the WGSL `Instance` struct exactly.
-        assert_eq!(std::mem::size_of::<InstanceData>(), 160);
+        // 2 × mat4x4 + 3 × vec4 = 64 + 64 + 16 + 16 + 16 bytes, 4-aligned,
+        // matching the generated WGSL `Instance` struct exactly. The 176 is not
+        // decorative: `uv_rect` (WP23 Slice E0) is what lets one item sample
+        // artwork and another draw a flat quad in the same storage array, and
+        // the generated block derives its offsets from THIS struct, so a size
+        // change here and a stale hand-written number in a shader cannot happen.
+        assert_eq!(std::mem::size_of::<InstanceData>(), 176);
         assert_eq!(std::mem::align_of::<InstanceData>(), 4);
         let zero = <InstanceData as Zeroable>::zeroed();
         assert_eq!(zero.flags, [0.0; 4]);

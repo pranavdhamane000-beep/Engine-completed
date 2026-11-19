@@ -56,6 +56,16 @@ pub struct DrawItem {
     pub tint: [f32; 4],
     /// ADDITIVE (ADR-0010): this item's velocity pair is trustworthy.
     pub velocity_valid: bool,
+    /// ADDITIVE (WP23 Slice E0): the asset this item draws from, when it draws
+    /// from artwork at all. Until this field existed the renderer had no way to
+    /// name an asset: `node.asset` was used only as a *visibility filter* and
+    /// every pixel came from a flat tint (measured 2026-11-19 - the only
+    /// `texture_2d` in the whole WGSL set are post/output reading render
+    /// targets, `decode_png_rgba8` had zero callers outside `anim_assets`, and
+    /// `InstanceData` carried no texture field at all). `None` keeps the
+    /// historical untinted-quad path byte-for-byte, which is what lets the G5
+    /// goldens stay valid while the textured path is added beside them.
+    pub asset: Option<anim_core::id::AssetId>,
 }
 
 /// §15.8 RenderFrame (+ `camera_id`, ADR-0010 additive: the renderer
@@ -241,6 +251,7 @@ pub fn extract_frame(
             opacity: node.opacity as f32,
             tint: [1.0, 1.0, 1.0, node.opacity as f32],
             velocity_valid,
+            asset: node.asset,
         });
     }
     // Any remaining sim body whose node produced no item (node missing,
@@ -273,6 +284,9 @@ pub fn extract_frame(
             opacity: 1.0,
             tint: [1.0, 1.0, 1.0, 1.0],
             velocity_valid,
+            // Particles are geometry the simulation invented; there is no
+            // authored artwork behind one, so they keep the quad path.
+            asset: None,
         });
     }
 

@@ -36,6 +36,8 @@ fn smoke_frame(aspect: f64) -> anim_render::RenderFrame {
             opacity: 1.0,
             tint: [1.0, 0.0, 0.0, 1.0],
             velocity_valid: false,
+            // untextured: flat-quad path (WP23 Slice E0).
+            asset: None,
         },
         DrawItem {
             entity: anim_core::NodeId::new_v4(),
@@ -49,6 +51,8 @@ fn smoke_frame(aspect: f64) -> anim_render::RenderFrame {
             opacity: 1.0,
             tint: [0.5, 1.0, 0.5, 0.5],
             velocity_valid: false,
+            // untextured: flat-quad path (WP23 Slice E0).
+            asset: None,
         },
         DrawItem {
             entity: anim_core::NodeId::new_v4(),
@@ -62,6 +66,8 @@ fn smoke_frame(aspect: f64) -> anim_render::RenderFrame {
             opacity: 1.0,
             tint: [0.25, 0.25, 0.5, 1.0],
             velocity_valid: false,
+            // untextured: flat-quad path (WP23 Slice E0).
+            asset: None,
         },
     ];
     RenderFrame {

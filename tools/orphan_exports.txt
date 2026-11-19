@@ -16,6 +16,38 @@
 #   * an entry HERE that no longer orphaned fails the gate, so the register must
 #     be pruned and can only shrink deliberately.
 #
+# Measured 2026-11-19 with: tools/verify_release.ps1 -DeadSurfaceReport  (WP23 Slice E0, artwork atlas)
+#   declared pub items      2574
+#   consumed cross-crate    1102
+#   internal-only           1378
+#   orphans (this file)      94
+# WHAT MOVED since the Slice D figures (2558 / 1093 / 1371 / 94, now history below),
+# item by item and counted rather than estimated:
+#   * +16 declared = the 11 top-level public items of the two new modules
+#     (`anim_render::texture`: 3 consts + RgbaImage + AtlasEntry + AtlasRect + Atlas +
+#     AtlasError + pack_atlas; `anim_test_support::png`: png_rgba8 + test_card) plus 5
+#     methods: `Atlas::uv_for`, `Atlas::byte_size`, `RgbaImage::new`,
+#     `InstanceData::from_item_textured`, `Renderer::set_atlas`. Struct FIELDS are not
+#     declared items, so `InstanceData::uv_rect` and `DrawItem::asset` are absent from
+#     this arithmetic - which is the same counting rule that explained the Slice D
+#     "unchanged despite a new field" result, applied here before it could look odd.
+#   * +9 consumed cross-crate: the export path now names the atlas types from another
+#     crate, and `anim_test_support::png` is called from `anim_headless`' tests.
+#   * +7 internal-only, and orphans UNCHANGED at 94. The name set diffed both ways is
+#     empty, so nothing new died and nothing was quietly pruned to keep the number flat.
+#   * One item WAS briefly orphaned by this slice and was not left that way: the first
+#     cut stored a second copy of the atlas rectangles inside `Renderer` (`atlas_uv:
+#     Vec<(AssetId, [f32; 4])>`) and the packer's own `Atlas::uv_for` therefore had zero
+#     references - the scan said 95 where the register said 94. Rather than register the
+#     dead method, the duplicate list was deleted and the renderer now holds the
+#     `Atlas` itself, so there is one rectangle table with one owner. A new orphan row
+#     would have been the wrong fix, and the register caught it.
+# Measured 2026-11-19 with: tools/verify_release.ps1 -DeadSurfaceReport  (WP23 Slice C/D)
+#   (superseded by the block above)
+#   declared pub items      2558
+#   consumed cross-crate    1093
+#   internal-only           1371
+#   orphans (this file)      94
 # Measured 2026-11-19 with: tools/verify_release.ps1 -DeadSurfaceReport  (export-spine acceptance slice)
 #   declared pub items      2558
 #   consumed cross-crate    1093

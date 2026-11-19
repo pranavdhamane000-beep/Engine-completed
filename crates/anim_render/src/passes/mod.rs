@@ -60,7 +60,12 @@ fn bgl_camera(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Uniform,
                 has_dynamic_offset: false,
-                min_binding_size: wgpu::BufferSize::new(128),
+                // See the instances note: derived from the Rust CameraBlock the
+                // renderer writes, which is the same type the generated WGSL
+                // block is emitted from.
+                min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<
+                    crate::device::CameraBlock,
+                >() as u64),
             },
             count: None,
         }],
@@ -76,7 +81,18 @@ fn bgl_instances(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Storage { read_only: true },
                 has_dynamic_offset: false,
-                min_binding_size: wgpu::BufferSize::new(160),
+                // DERIVED, not literal. This was `new(160)` while the instance
+                // struct was 176 bytes, and the WGSL layout oracle did not catch
+                // it: that oracle compares struct member offsets between the
+                // Rust type and the shader mirror, and neither of them mentions
+                // this number. The only thing that noticed was pipeline
+                // creation on a real adapter. One element of an unbound array is
+                // what wgpu uses to size-check a storage binding, so the
+                // minimum has to be the Rust struct's size, from the Rust
+                // struct.
+                min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<
+                    crate::instance::InstanceData,
+                >() as u64),
             },
             count: None,
         }],
@@ -97,6 +113,36 @@ fn bgl_params(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             },
             count: None,
         }],
+    })
+}
+
+/// The artwork atlas binding (group 2 of the scene pipelines): one filtered
+/// RGBA texture plus one sampler. Declared for every scene pass even though only
+/// `ordered_2d.wgsl` samples it today, because all three share `scene_layout` -
+/// a per-pass layout would let one pass silently be the only one that can ever
+/// draw artwork. Particles and sim bodies carry no asset (see
+/// `draw_list::extract_frame`), so for them the binding is simply unused.
+fn bgl_atlas(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("anim_render.bgl.atlas"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
+                count: None,
+            },
+        ],
     })
 }
 
@@ -136,6 +182,10 @@ pub(crate) struct ScenePipelines {
 
     pub camera_layout: wgpu::BindGroupLayout,
     pub instances_layout: wgpu::BindGroupLayout,
+    /// Group 2 of the scene pipelines: the artwork atlas + sampler
+    /// (WP23 Slice E0). The renderer builds one bind group from it and reuses
+    /// it for every frame, replacing only when `set_atlas` uploads new artwork.
+    pub(crate) atlas_layout: wgpu::BindGroupLayout,
     #[allow(dead_code)] // kept for WP07 instrumentation (derived bind groups)
     scene_layout: wgpu::PipelineLayout,
 }
@@ -237,11 +287,12 @@ impl Pipelines {
     pub fn build(device: &wgpu::Device, output_format: wgpu::TextureFormat) -> Self {
         let camera_layout = bgl_camera(device);
         let instances_layout = bgl_instances(device);
+        let atlas_layout = bgl_atlas(device);
         let params_layout = bgl_params(device);
         let tex_layout = bgl_texture(device, "anim_render.bgl.tex");
         let scene_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("anim_render.layout.scene"),
-            bind_group_layouts: &[&camera_layout, &instances_layout],
+            bind_group_layouts: &[&camera_layout, &instances_layout, &atlas_layout],
             push_constant_ranges: &[],
         });
         // Single-texture post passes: [params, input].
@@ -447,6 +498,7 @@ impl Pipelines {
                 transparent_add,
                 camera_layout,
                 instances_layout,
+                atlas_layout,
                 scene_layout,
             },
             post,
@@ -494,6 +546,11 @@ pub(crate) struct PassContext<'a> {
     pub pipeline_info: &'a Pipelines,
     pub camera_bg: &'a wgpu::BindGroup,
     pub instance_bg: &'a wgpu::BindGroup,
+    /// The artwork atlas bind group (group 2). Always present: an empty 1x1
+    /// transparent atlas is created at renderer init so the layout is satisfied
+    /// whether or not the project has artwork, which keeps "no artwork" a data
+    /// condition rather than a pipeline-shape condition.
+    pub atlas_bg: &'a wgpu::BindGroup,
     pub views: &'a TargetViews,
     /// ALL frame items (sorted); passes filter by material_pass.
     pub items: &'a [DrawItem],

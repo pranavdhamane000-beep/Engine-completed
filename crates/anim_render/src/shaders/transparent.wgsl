@@ -22,7 +22,9 @@ struct InstanceT {
     current: mat4x4<f32>,
     previous: mat4x4<f32>,
     tint: vec4<f32>,
-    // x: alpha_kind, y/z/w: unused here
+    // atlas sub-rectangle [u0, v0, u1, v1]; layout shared with ordered_2d.wgsl
+    uv_rect: vec4<f32>,
+    // x: alpha_kind, y/z/w: unused here (particles carry no artwork yet)
     flags: vec4<f32>,
 };
 

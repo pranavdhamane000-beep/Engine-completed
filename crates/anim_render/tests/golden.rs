@@ -90,6 +90,9 @@ fn item(
         opacity: tint[3],
         tint,
         velocity_valid,
+        // untextured: these frames drive the flat-quad path, which the artwork
+        // sampling added in WP23 Slice E0 leaves byte-identical when None.
+        asset: None,
     }
 }
 

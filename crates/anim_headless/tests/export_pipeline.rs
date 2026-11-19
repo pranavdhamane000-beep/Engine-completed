@@ -836,6 +836,174 @@ fn export_refuses_zero_readback_slots() {
     );
 }
 
+/// THE point of WP23 Slice E0: artwork from a PNG reaches the exported pixels.
+///
+/// Before the atlas existed, an item with an asset drew a flat tint, and the
+/// whole suite could not tell the two apart - which is how "asset-bearing" came
+/// to mean "drawn" for two work packages. The fixture is a 4x4 four-quadrant
+/// test card, so sampling it MUST produce several distinct colours.
+///
+/// The negative control is the older fixture in the same test: the 1x1 white PNG
+/// `animated_fixture` imports. It draws through the same code path with no
+/// artwork to sample, and must produce none of the card's colours. Without that
+/// half, this test would only prove the decoder is not producing red.
+#[test]
+fn artwork_from_a_png_reaches_the_exported_pixels() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let directory = tempfile::tempdir().expect("directory");
+
+    let coloured = artwork_fixture(directory.path());
+    // Its own directory, because `animated_fixture` writes `project.anim.json`
+    // next to the asset store it builds and the two fixtures must not share one.
+    let plain_dir = directory.path().join("plain");
+    std::fs::create_dir_all(&plain_dir).expect("plain fixture directory");
+    let plain = animated_fixture(&plain_dir);
+
+    let card = count_card_colours(&root, &coloured, directory.path(), "card");
+    assert!(
+        card.distinct >= 3,
+        "the test card produced {distinct} distinct colours ({card:?}) - artwork was \
+         not sampled; expected the atlas path to yield several",
+        distinct = card.distinct
+    );
+    assert!(
+        card.red > 20 && card.green > 20 && card.blue > 20,
+        "the exported frame is not showing the card's quadrants: {card:?}"
+    );
+
+    let control = count_card_colours(&root, &plain, directory.path(), "plain");
+    assert!(
+        control.red < 5 && control.green < 5 && control.blue < 5,
+        "the flat-quad fixture produced card colours ({control:?}) - the negative \
+         control is not controlling anything"
+    );
+}
+
+/// One export, decoded to RGBA, counted for the test card's three saturated
+/// quadrants.
+#[derive(Debug)]
+struct CardCount {
+    distinct: usize,
+    red: usize,
+    green: usize,
+    blue: usize,
+}
+
+fn count_card_colours(
+    root: &Path,
+    project: &Path,
+    workdir: &Path,
+    label: &str,
+) -> CardCount {
+    let destination = workdir.join(format!("{label}.mov"));
+    let output = Command::new(env!("CARGO_BIN_EXE_anim_headless"))
+        .current_dir(root)
+        .args(["export", "--project"])
+        .arg(project)
+        .arg("--output")
+        .arg(&destination)
+        .args([
+            "--frames",
+            "0..2",
+            "--width",
+            "64",
+            "--height",
+            "48",
+            "--codec",
+            "prores-mov",
+            "--quality",
+            "high",
+            "--alpha",
+            "keep",
+            "--timeout",
+            "120",
+            "--overwrite",
+        ])
+        .output()
+        .expect("run production binary");
+    assert!(
+        output.status.success(),
+        "{label}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let decoded = Command::new(ffmpeg_path())
+        .args(["-v", "error", "-i"])
+        .arg(&destination)
+        .args(["-map", "0:v:0", "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1"])
+        .output()
+        .expect("decode pixels");
+    assert!(decoded.status.success(), "{}", String::from_utf8_lossy(&decoded.stderr));
+
+    let mut distinct: Vec<[u8; 3]> = Vec::new();
+    let (mut red, mut green, mut blue) = (0usize, 0usize, 0usize);
+    let mut pixels = 0usize;
+    let (rgba_rows, tail) = decoded.stdout.as_chunks::<4>();
+    assert!(
+        tail.is_empty(),
+        "{label}: the decoded stream is not a whole number of RGBA pixels - {tail:?} \
+         bytes left over, so every count below is short by an unknown amount"
+    );
+    for px in rgba_rows {
+        let rgb = [px[0], px[1], px[2]];
+        pixels += 1;
+        if !distinct.contains(&rgb) && distinct.len() < 4096 {
+            distinct.push(rgb);
+        }
+        // Saturated-quadrant tests, deliberately tolerant: ProRes 4444 is lossy
+        // and the pipeline encodes to sRGB, so the assertion is about WHICH
+        // colours appear, not their exact byte values.
+        if rgb[0] > 120 && rgb[1] < 80 && rgb[2] < 80 {
+            red += 1;
+        } else if rgb[1] > 120 && rgb[0] < 80 && rgb[2] < 80 {
+            green += 1;
+        } else if rgb[2] > 120 && rgb[0] < 80 && rgb[1] < 80 {
+            blue += 1;
+        }
+    }
+    assert_eq!(
+        pixels,
+        64 * 48 * 2,
+        "the decode covers {pixels} pixels; --frames 0..2 at 64x48 is {} - a shorter \
+         decode would make every colour count below pass on fewer pixels than the \
+         fixture publishes",
+        64 * 48 * 2
+    );
+    CardCount { distinct: distinct.len(), red, green, blue }
+}
+
+/// The `animated_fixture` scene, but with its node's image asset replaced by a
+/// 4x4 four-quadrant test card PNG written by `anim_test_support::png`.
+fn artwork_fixture(root: &Path) -> std::path::PathBuf {
+    let path = animated_fixture(root);
+    let mut document = anim_project::load_document(&path).expect("load fixture");
+    let (width, height, pixels) = anim_test_support::png::test_card();
+    let png = anim_test_support::png::png_rgba8(width, height, &pixels);
+    let hash = anim_assets::ContentHash(*blake3::hash(&png).as_bytes());
+    let card_id = anim_core::AssetId::from_u128(42);
+    let entry = anim_assets::AssetManifestEntry::new(
+        card_id,
+        hash,
+        png.len() as u64,
+        anim_assets::AssetKind::Image,
+        1,
+        vec![],
+        "testcard.png".into(),
+    )
+    .expect("card asset");
+    document.assets.insert(entry).expect("card manifest");
+    let store = anim_assets::AssetStore::new(root);
+    let object = store.object_path(&hash);
+    std::fs::create_dir_all(object.parent().expect("object parent")).expect("store");
+    std::fs::write(&object, &png).expect("card bytes");
+
+    let scene = document.scenes.values_mut().next().expect("scene");
+    let node = scene.nodes.values_mut().find(|n| n.parent.is_none()).expect("root node");
+    node.asset = Some(card_id);
+    let bytes = anim_project::canonical_json(&document).expect("canonical bytes");
+    std::fs::write(&path, bytes).expect("write fixture");
+    path
+}
+
 fn audio_bearing_fixture(root: &Path) -> std::path::PathBuf {
     let path = animated_fixture(root);
     let mut document = anim_project::load_document(&path).expect("load fixture");

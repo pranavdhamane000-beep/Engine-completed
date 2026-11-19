@@ -378,6 +378,71 @@ fn adding_a_cel_override_is_undone_exactly() {
     assert_eq!(proc.document().face, before);
 }
 
+/// The authored record carries SIX things besides the cel name — `id`, `range`,
+/// `layer`, `blend`, `cull_mask`, `priority` — and spec WP19 makes the mask
+/// load-bearing: "Close-up cel overrides publish cull masks so the renderer knows
+/// exactly which deformed face parts to omit. Export reproduces those masks", with
+/// ambiguity resolved "by priority and stable ID, then reports".
+///
+/// `adding_a_cel_override_is_undone_exactly` above asserts only that
+/// `cels.get(&key)` is non-empty, so it stays green while the command drops all
+/// five. This test is the one that cannot.
+#[test]
+fn an_authored_cel_override_survives_with_the_mask_and_priority_it_was_given() {
+    let mut proc = CommandProcessor::new(document());
+    let before = proc.document().face.clone();
+    let record = FaceCelOverride {
+        id: OverrideId::from_u64(77),
+        range: (FramePos::from_f64(12.0), FramePos::from_f64(30.0)),
+        key: FaceKey::simple(3, 1, 0),
+        cel: CelRef("closeup_mouth".into()),
+        layer: FaceCelLayer::Mouth,
+        blend: FaceCelBlend::Replace,
+        cull_mask: anim_project::schema::face_override::DeformMask::ALL,
+        priority: -4,
+    };
+
+    apply(
+        &mut proc,
+        "cel override",
+        Command::AddFaceCelOverride { record: record.clone() },
+    );
+
+    let stored = proc
+        .document()
+        .face
+        .overrides
+        .iter()
+        .find(|o| o.id == record.id)
+        .unwrap_or_else(|| {
+            panic!(
+                "the authored override {:?} is not in the document: face.overrides holds {:?}",
+                record.id,
+                proc.document().face.overrides
+            )
+        });
+    assert_eq!(
+        stored, &record,
+        "the stored record differs from the authored one - a dropped cull_mask, \
+         range, layer, blend or priority means the renderer is told nothing about \
+         which parts to omit and the author's intent is gone"
+    );
+    // The cel library stays the lookup the solver uses, so the name must remain
+    // reachable by key as well.
+    assert_eq!(
+        proc.document().face.cels.get(&record.key),
+        Some(&record.cel),
+        "storing the rich record must not break the key -> CelRef lookup eval_face uses"
+    );
+
+    proc.undo().unwrap();
+    assert_eq!(
+        proc.document().face,
+        before,
+        "undo must restore BOTH the cel library and the override list"
+    );
+}
+
 #[test]
 fn the_json_route_dispatches_the_face_commands() {
     let mut proc = CommandProcessor::new(document());

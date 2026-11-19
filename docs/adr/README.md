@@ -25,3 +25,8 @@
 | [0021](0021_wp21_correctness_repair_pass.md) | WP21-R Tier 1 correctness repair | 2026-11-15 |
 | [0022](0022_wp22_correctness_repair_pass.md) | WP22 Tier 2 engine-semantics repair | 2026-11-16 |
 | [0023](0023_wp22_tier3_blind_spot_closures.md) | WP22 Tier 3 blind-spot closures | 2026-11-17 |
+| [0024](0024_export_spine_acceptance.md) | WP23 Task 1 export spine: acceptance + contract changes | 2026-11-19 |
+| [0025](0025_mixer_correctness.md) | WP23 Slice C offline-mixer correctness, WAV range offsets (#22/#21) | 2026-11-19 |
+| [0026](0026_readback_slots_consumed.md) | WP23 Slice D readback-slot ring capacity as a live input (#20) | 2026-11-19 |
+| [0027](0027_artwork_atlas_substrate.md) | WP23 Slice E0 artwork atlas: the renderer samples for the first time | 2026-11-19 |
+| [0028](0028_face_cel_override_records.md) | WP23 Slice E1a-1 face cel override records keep their fields | 2026-11-19 |

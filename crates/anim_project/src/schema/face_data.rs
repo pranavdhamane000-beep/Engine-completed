@@ -11,7 +11,7 @@ use crate::schema::dialogue::DialogueScript;
 use crate::schema::expression_library::{ExpressionLibrary, ExpressionPresetId};
 use crate::schema::face_blink::{BlinkEvent, BlinkProfile};
 use crate::schema::face_gaze::GazeFixation;
-use crate::schema::face_override::FaceCelLibrary;
+use crate::schema::face_override::{FaceCelLibrary, FaceCelOverride};
 use crate::schema::face_rig::FaceRig;
 use crate::schema::face_timeline::FaceTimeline;
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,27 @@ pub struct FaceData {
     /// The close-up cel replacement library.
     #[serde(default)]
     pub cels: FaceCelLibrary,
+    /// The authored close-up override RECORDS, in ascending `id` order.
+    ///
+    /// `cels` is what the solver indexes by key (`FaceKey -> CelRef`), so it can
+    /// only ever carry the NAME. The record the author actually submitted also
+    /// carries `range`, `layer`, `blend`, `cull_mask` and `priority`, and spec
+    /// WP19 makes two of those load-bearing: "Close-up cel overrides publish cull
+    /// masks so the renderer knows exactly which deformed face parts to omit.
+    /// Export reproduces those masks", with ambiguity resolved "by priority and
+    /// stable ID, then reports". Before this field existed those five were dropped
+    /// by the command that claimed to store them, and no test could see it because
+    /// the only assertion was that the name was reachable.
+    ///
+    /// Sorted by `id` so the document's bytes do not depend on command order.
+    ///
+    /// `skip_serializing_if` is not a size optimisation: writing an empty list
+    /// would change the serialized bytes of every document written before this
+    /// field existed, and those bytes are what the frozen acceptance digests and
+    /// the determinism runner hash. An unused field is therefore invisible on
+    /// disk, which is also why no schema-version bump accompanies it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overrides: Vec<FaceCelOverride>,
     /// The imported dialogue script and its viseme cues.
     #[serde(default)]
     pub dialogue: DialogueScript,
@@ -67,6 +88,7 @@ impl Default for FaceData {
             expressions: ExpressionLibrary::new(),
             timeline: FaceTimeline::new(),
             cels: FaceCelLibrary::new(),
+            overrides: Vec::new(),
             dialogue: DialogueScript::new(),
             baseline_preset: None,
             baseline_intensity: 1.0,
@@ -84,6 +106,27 @@ impl FaceData {
         Self::default()
     }
 
+    /// Insert (or replace, by id) one override record, keeping ascending id order.
+    ///
+    /// The order is the storage contract `validate` re-checks: two command
+    /// histories that author the same set of records must produce the same bytes.
+    pub fn insert_override(&mut self, record: FaceCelOverride) {
+        match self.overrides.binary_search_by_key(&record.id, |o| o.id) {
+            Ok(at) => self.overrides[at] = record,
+            Err(at) => self.overrides.insert(at, record),
+        }
+    }
+
+    /// Drop every record authored for `key`, returning how many went.
+    pub fn remove_overrides_for_key(
+        &mut self,
+        key: &crate::schema::face_override::FaceKey,
+    ) -> usize {
+        let before = self.overrides.len();
+        self.overrides.retain(|o| &o.key != key);
+        before - self.overrides.len()
+    }
+
     /// Whether the project carries any face data at all.
     pub fn is_empty(&self) -> bool {
         self.rig.is_none()
@@ -91,6 +134,7 @@ impl FaceData {
             && self.timeline.keys.is_empty()
             && self.timeline.lanes.is_empty()
             && self.cels.is_empty()
+            && self.overrides.is_empty()
             && self.dialogue.lines.is_empty()
             && self.baseline_preset.is_none()
             && self.blinks.is_empty()
@@ -141,6 +185,39 @@ impl FaceData {
         for w in self.timeline.lanes.windows(2) {
             if w[1].priority < w[0].priority {
                 return Err("face acting lanes are not in ascending priority order".into());
+            }
+        }
+        // Cel override RECORDS are stored in ascending id order so the document's
+        // bytes do not depend on the order commands arrived in, and a duplicate id
+        // is refused rather than resolved: two records answering to one id make the
+        // spec's own tie-break ("resolves by priority and stable ID, then reports")
+        // undefined, and serde bypasses the insert helper just like it does for the
+        // lanes and the keys above.
+        for w in self.overrides.windows(2) {
+            if w[1].id < w[0].id {
+                return Err(format!(
+                    "face cel overrides are not in ascending id order at {:?}",
+                    w[1].id
+                ));
+            }
+            if w[1].id == w[0].id {
+                return Err(format!("duplicate face cel override id {:?}", w[1].id));
+            }
+        }
+        // Each record must agree with the library the solver actually indexes. A
+        // record whose key is absent (or names a different cel) would be selected
+        // by one path and drawn from another, which is the split this field exists
+        // to close.
+        for record in &self.overrides {
+            match self.cels.get(&record.key) {
+                Some(cel) if *cel == record.cel => {}
+                other => {
+                    return Err(format!(
+                    "face cel override {:?} names {:?} for key {:?} but the cel library \
+                     holds {other:?}",
+                    record.id, record.cel, record.key
+                ))
+                }
             }
         }
         // Every viseme cue must have a positive duration.
@@ -300,5 +377,117 @@ mod tests {
     fn the_timeline_version_is_preserved() {
         let data = FaceData::new();
         assert_eq!(data.timeline.version, FACE_TIMELINE_VERSION);
+    }
+
+    fn override_record(id: u64) -> crate::schema::face_override::FaceCelOverride {
+        use crate::schema::face_override::{
+            CelRef, DeformMask, FaceCelBlend, FaceCelLayer, FaceCelOverride, FaceKey,
+            OverrideId,
+        };
+        let record = FaceCelOverride {
+            id: OverrideId::from_u64(id),
+            range: (FramePos::from_f64(0.0), FramePos::from_f64(12.0)),
+            key: FaceKey::simple(id as u8, 0, 0),
+            cel: CelRef(format!("closeup_{id}")),
+            layer: FaceCelLayer::Mouth,
+            blend: FaceCelBlend::Replace,
+            cull_mask: DeformMask::ALL,
+            priority: id as i16,
+        };
+        record
+    }
+
+    /// A face carrying the given override ids, with the cel library kept in
+    /// agreement the way `add_face_cel_override` keeps it.
+    fn face_with_overrides(ids: &[u64]) -> FaceData {
+        let mut data = FaceData::new();
+        for id in ids {
+            let record = override_record(*id);
+            data.cels.insert(record.key, record.cel.clone());
+            data.insert_override(record);
+        }
+        data
+    }
+
+    #[test]
+    fn overrides_are_stored_by_id_and_not_by_arrival_order() {
+        // Two command histories producing the same SET must produce the same
+        // document, because the saved bytes are what the acceptance digests cover.
+        let ascending = face_with_overrides(&[2, 5, 9]);
+        let mut shuffled = FaceData::new();
+        for id in [9u64, 5, 2] {
+            let record = override_record(id);
+            shuffled.cels.insert(record.key, record.cel.clone());
+            shuffled.insert_override(record);
+        }
+        let ids: Vec<u64> = ascending.overrides.iter().map(|o| o.id.0).collect();
+        assert_eq!(ids, vec![2, 5, 9], "the stored list is not in ascending id order");
+        assert_eq!(
+            serde_json::to_string(&shuffled).expect("serialize shuffled"),
+            serde_json::to_string(&ascending).expect("serialize ascending"),
+            "the same override set written in a different order produced different bytes"
+        );
+        assert_eq!(ascending.validate(), Ok(()), "a well-formed override list was refused");
+    }
+
+    #[test]
+    fn an_unused_override_field_costs_no_serialized_byte() {
+        // The frozen acceptance documents and the determinism runner hash SAVED
+        // bytes, so emitting `"overrides":[]` for every face would move digests
+        // for a field nothing uses yet. Unused must mean absent on disk...
+        let empty =
+            serde_json::to_string(&FaceData::new()).expect("serialize an empty face");
+        assert!(
+            !empty.contains("overrides"),
+            "an empty override list was written into the document bytes: {empty}"
+        );
+        // ...and used must mean a record that survives the round trip WITH its
+        // mask, which is the whole reason the field exists.
+        let used = face_with_overrides(&[3]);
+        let json = serde_json::to_string(&used).expect("serialize a face with an override");
+        assert!(json.contains("\"overrides\""), "the stored override vanished: {json}");
+        let back: FaceData = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back, used, "the override did not survive a save/load cycle");
+        assert_eq!(
+            back.overrides[0].cull_mask,
+            crate::schema::face_override::DeformMask::ALL,
+            "the cull mask did not survive the round trip"
+        );
+    }
+
+    #[test]
+    fn validate_refuses_a_record_the_library_cannot_back() {
+        let mut data = face_with_overrides(&[4]);
+        data.cels.entries.clear();
+        let message = data
+            .validate()
+            .expect_err("a record whose cel the library does not hold must be refused");
+        assert!(
+            message.contains("but the cel library holds"),
+            "refused for the wrong reason: {message}"
+        );
+        assert!(
+            message.contains("closeup_4"),
+            "the refusal does not name the cel: {message}"
+        );
+    }
+
+    #[test]
+    fn validate_refuses_a_repeated_id_and_an_out_of_order_list() {
+        // Both arrive by serde, which bypasses `insert_override`.
+        let mut duplicate = face_with_overrides(&[6]);
+        let again = duplicate.overrides[0].clone();
+        duplicate.overrides.push(again);
+        let message = duplicate.validate().expect_err(
+            "two records answering to one id make the priority tie-break undefined",
+        );
+        assert!(message.contains("duplicate face cel override id"), "got: {message}");
+
+        let mut out_of_order = face_with_overrides(&[7, 8]);
+        out_of_order.overrides.swap(0, 1);
+        let message = out_of_order
+            .validate()
+            .expect_err("non-canonical override order must abort the load");
+        assert!(message.contains("ascending id order"), "got: {message}");
     }
 }

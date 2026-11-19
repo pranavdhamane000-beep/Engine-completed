@@ -434,14 +434,19 @@ pub fn remove_dialogue_line(
 
 /// Add a close-up cel override.
 ///
-/// The inverse restores the whole face container, which restores the cel
-/// library exactly (including the case where the key had no cel before).
+/// The whole record is stored, not just its name: `cels` keeps the
+/// `FaceKey -> CelRef` lookup the solver indexes, and `overrides` keeps the
+/// `range`/`layer`/`blend`/`cull_mask`/`priority` the author supplied, which is
+/// what the renderer needs in order to know which deformed parts to omit
+/// (spec WP19). The inverse restores the whole face container, so it restores
+/// both halves — including the case where the key had no cel before.
 pub fn add_face_cel_override(
     txn: &mut ProjectDocument,
     record: FaceCelOverride,
 ) -> Result<Command, CommandError> {
     let previous = txn.face.clone();
-    txn.face.cels.insert(record.key, record.cel.clone());
+    txn.face.insert_override(record.clone());
+    txn.face.cels.insert(record.key, record.cel);
     Ok(Command::RestoreFaceData { face: previous })
 }
 
@@ -455,6 +460,10 @@ pub fn remove_face_cel_override(
     }
     let previous = txn.face.clone();
     txn.face.cels.entries.remove(&key);
+    // The record and the name are one authoring act; removing only the name
+    // would leave a record pointing at a cel the library no longer holds, which
+    // `FaceData::validate` refuses.
+    txn.face.remove_overrides_for_key(&key);
     Ok(Command::RestoreFaceData { face: previous })
 }
 

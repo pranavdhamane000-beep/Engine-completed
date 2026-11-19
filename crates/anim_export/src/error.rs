@@ -97,6 +97,19 @@ pub enum ExportError {
     Io(#[from] std::io::Error),
 }
 
+impl ExportError {
+    /// The ONE place a face-cel draw failure becomes an export failure.
+    ///
+    /// `apply_face_cel` is pure CPU work on the draw list, so mapping its error
+    /// anywhere else risks the `GpuRenderFailed` mislabel this replaced. Kept as a
+    /// named function so the mapping itself has a unit test - the wording of
+    /// `FaceDraw` is guarded separately below, and a label test alone would not
+    /// catch a call site that dropped the variant.
+    pub(crate) fn face_draw(error: anim_render::RenderError) -> Self {
+        Self::FaceDraw(error.to_string())
+    }
+}
+
 pub type ExportResult<T> = Result<T, ExportError>;
 
 #[cfg(test)]
@@ -134,5 +147,23 @@ mod tests {
             !gpu.contains("face cel"),
             "the GPU label absorbed the face wording: {gpu}"
         );
+    }
+
+    /// Guards the MAPPING, not just the label. The `#36` plant showed that reverting
+    /// the call site to `GpuRenderFailed` passed the whole suite, because the export
+    /// tests assert the inner message, which survives either wrapper - so a wording
+    /// test alone cannot protect this.
+    #[test]
+    fn a_face_cel_draw_failure_keeps_the_face_draw_variant() {
+        let mapped = ExportError::face_draw(anim_render::RenderError::InvalidSnapshot(
+            "target node 7 produced no item".to_string(),
+        ));
+        match mapped {
+            ExportError::FaceDraw(message) => assert!(
+                message.contains("target node 7 produced no item"),
+                "the mapped error lost the underlying reason: {message}"
+            ),
+            other => panic!("a face-cel draw failure mapped to {other:?}, not FaceDraw"),
+        }
     }
 }

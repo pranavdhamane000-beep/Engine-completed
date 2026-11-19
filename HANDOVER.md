@@ -197,7 +197,7 @@ suite certified something unmeasured now has a check: prose-stripped count
 scans (`Remove-RustProse`) + registers with two-direction ratchets
 (`orphan_exports.txt` 97 orphans / 2549 declared / 1044 cross-crate /
 1408 internal-only · `allow_suppressions.txt` 14 across 7 files ·
-`weak_assertions.txt` 71 across 12 crates · clippy ceiling 47), paired
+`weak_assertions.txt` 71 across 12 crates · clippy ceiling 47 - THOSE ARE THE 2026-11-17/18 VALUES; the live numbers are in the register files themselves, and clippy is 44 as of 2026-11-20), paired
 self-test controls (9e/9f rewritten), a line-ending-immune WGSL layout
 oracle (`normalize_newlines` + a non-vacuity control), `schemas/` deleted
 as unenforced and its absence pinned, `MAX_SCENE_Z` exact-derivation guard,

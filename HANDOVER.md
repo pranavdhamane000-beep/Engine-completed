@@ -38,6 +38,15 @@ on the `tools/unlinked_crates_allowed.txt` allowlist from ADR-0023 item 9 — th
 condition being paid). Face cels DO exist on the CPU side — `eval_face` step 10 builds a cel key and
 `select_face_cel` returns an override key inside `FaceSolution` — but nothing carries that key to
 `DrawItem.asset` / `uv_rect`, which is exactly the seam E0 was built to make possible.
+**Slice E1a-1 landed and is certified (ADR-0028, gate row at `62895ca`):** the command
+`AddFaceCelOverride` used to store `key -> cel` and discard `id`, `range`, `layer`, `blend`,
+`cull_mask` and `priority`, and the existing test could not see it because it asserted the name
+was reachable and that undo restored a container the record had never entered. `FaceData.overrides`
+now holds the records (ascending by id, `skip_serializing_if` so no saved byte moved). **E1a-2 is
+the rest, and it is named by the spec's own file list:** the selection rule (range + priority +
+LOD), `crates/anim_render/src/face_draw.rs`, and WP19's refusal "Missing L0 cel key blocks strict
+export" — until then the mask is stored but inert, which ADR-0028 D6 records as an open boundary
+rather than a completed feature.
 Remaining open items: #14 (B/C/E acceptance content, waived),
 #32 (the planner still fabricates cue duration/loop/gain/fades — a re-baseline decision),
 and #20's disclosed residuals in ADR-0026.

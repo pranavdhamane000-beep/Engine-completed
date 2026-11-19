@@ -19,6 +19,12 @@ pub enum ExportError {
     MissingAsset(String),
     #[error("face cel resolution failed: {0}")]
     FaceCel(#[from] anim_scene::face_cel_override::CelOverrideError),
+    /// A resolved face cel could not be applied to the draw list. This is a
+    /// CPU-side extraction failure, NOT a GPU one: labelling it
+    /// `GpuRenderFailed` sends the next reader to the device, the adapter or the
+    /// shader when the document's face bindings are what's wrong.
+    #[error("face cel draw extraction failed: {0}")]
+    FaceDraw(String),
     #[error("asset hash mismatch: expected {expected}, got {actual}")]
     AssetHashMismatch { expected: String, actual: String },
     #[error("simulation preparation failed: {0}")]
@@ -92,3 +98,41 @@ pub enum ExportError {
 }
 
 pub type ExportResult<T> = Result<T, ExportError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The defect this variant exists for: a CPU-side failure applying a resolved
+    /// face cel was reported through `GpuRenderFailed`, which points the next
+    /// reader at the device, the adapter or the shader when the document's face
+    /// bindings are what is wrong. Asserting the WORDING of both variants is the
+    /// only thing that keeps the mislabel from creeping back — the call site
+    /// itself is exercised on a real adapter, so a unit test cannot guard it.
+    #[test]
+    fn a_face_cel_draw_failure_does_not_claim_to_be_a_gpu_failure() {
+        let drawn =
+            ExportError::FaceDraw("node 7 has no bound part".to_string()).to_string();
+        assert!(
+            drawn.contains("face cel"),
+            "the face-cel draw refusal must name itself, got: {drawn}"
+        );
+        for gpu_word in ["gpu", "device", "adapter", "shader"] {
+            assert!(
+                !drawn.to_lowercase().contains(gpu_word),
+                "FaceDraw's message mentions {gpu_word:?} - it would misdirect a                  reader to the GPU path: {drawn}"
+            );
+        }
+        // The pair must stay distinguishable: if both messages lost the word
+        // "face", the assertion above would pass while the mislabel returned.
+        let gpu = ExportError::GpuRenderFailed("attachment lost".to_string()).to_string();
+        assert!(
+            gpu.to_lowercase().contains("gpu"),
+            "GpuRenderFailed no longer says GPU, so the two are indistinguishable: {gpu}"
+        );
+        assert!(
+            !gpu.contains("face cel"),
+            "the GPU label absorbed the face wording: {gpu}"
+        );
+    }
+}

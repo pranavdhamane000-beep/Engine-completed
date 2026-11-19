@@ -282,7 +282,7 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
                     cel,
                     &job.project.face.parts,
                 )
-                .map_err(|e| ExportError::GpuRenderFailed(e.to_string()))?;
+                .map_err(|e| ExportError::FaceDraw(e.to_string()))?;
             }
             let rendered = renderer
                 .render_scene(&device, &queue, &frame)

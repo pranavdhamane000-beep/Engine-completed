@@ -414,8 +414,24 @@ mod tests {
 
     #[test]
     fn new_checks_the_length_invariant_instead_of_trusting_the_caller() {
-        assert!(RgbaImage::new(2, 2, vec![0u8; 15]).is_err());
-        assert!(RgbaImage::new(0, 1, vec![]).is_err());
-        assert!(RgbaImage::new(1, 1, vec![0u8; 4]).is_ok());
+        // Each refusal names its payload: `PixelLengthMismatch { expected, actual }`
+        // is the only thing a caller can act on, and a bare `is_err()` would still
+        // pass if the constructor started rejecting for the wrong reason.
+        assert!(matches!(
+            RgbaImage::new(2, 2, vec![0u8; 15]),
+            Err(AtlasError::PixelLengthMismatch { expected: 16, actual: 15, .. })
+        ));
+        assert!(matches!(RgbaImage::new(0, 1, vec![]), Err(AtlasError::ZeroSized { .. })));
+        // And the accepted side is checked for its VALUE, not its variant: a
+        // constructor that padded, truncated or dropped `pixels` on the way in
+        // would still be `Ok`.
+        let image = RgbaImage::new(1, 1, vec![7u8; 4])
+            .expect("1x1 with exactly 4 bytes holds the invariant");
+        assert_eq!((image.width, image.height), (1, 1));
+        assert_eq!(
+            image.pixels.as_slice(),
+            &[7u8; 4],
+            "the accepted image does not carry the caller's bytes through"
+        );
     }
 }

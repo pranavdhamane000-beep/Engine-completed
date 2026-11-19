@@ -16,6 +16,32 @@
 #   * an entry HERE that no longer orphaned fails the gate, so the register must
 #     be pruned and can only shrink deliberately.
 #
+# Measured 2026-11-19 with: tools/verify_release.ps1 -DeadSurfaceReport  (WP23 Slice E1a-1, face cel override records)
+#   declared pub items      2576
+#   consumed cross-crate    1106
+#   internal-only           1376
+#   orphans (this file)      94
+# WHAT MOVED since Slice E0 (2574 / 1102 / 1378 / 94, now history below):
+#   * +2 declared = exactly the two new `FaceData` methods
+#     (`insert_override`, `remove_overrides_for_key`), both called from
+#     `anim_commands`. The slice also added a `pub` STRUCT FIELD,
+#     `FaceData::overrides`, and declared did NOT go up by three - which is the
+#     third measurement of the "fields are not declared items" rule (after Slice D's
+#     unchanged trio and Slice E0's +16 that itemised its fields as absent). ADR-0028
+#     D6 leans on that: it is why this register could never have caught the defect the
+#     slice fixed, and why the boundary is written in prose instead.
+#   * +4 consumed cross-crate and -2 internal-only. Two of the four are the new
+#     methods. The other two are items that were internal-only at Slice E0 and are now
+#     named from another crate. NOT INDIVIDUALLY ATTRIBUTED, and the reason is a tooling
+#     gap worth recording rather than papering over: -DeadSurfaceReport names the ORPHAN
+#     set and the comment-only set, but not the internal/cross membership, so those two
+#     moves cannot be diffed without re-running the scan against the previous tree. The
+#     totals are what the gate enforces, they reconcile (2576 = 1106 + 1376), and the
+#     movement is in the safe direction - items gaining consumers.
+#   * orphans UNCHANGED at 94, so nothing this slice published is inert. Given ADR-0028
+#     D6 says the stored record still has no renderer consumer, that is a statement about
+#     the methods and the type, not about the mask reaching a pixel - which no count here
+#     can show.
 # Measured 2026-11-19 with: tools/verify_release.ps1 -DeadSurfaceReport  (WP23 Slice E0, artwork atlas)
 #   declared pub items      2574
 #   consumed cross-crate    1102

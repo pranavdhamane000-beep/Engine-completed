@@ -100,3 +100,17 @@ line was restored and the suite re-run. Gates: `cargo fmt --all --check` clean, 
 **47 == ceiling**, `cargo test --workspace --locked --no-fail-fast` = **1330 passed / 0 failed
 / 2 ignored** across 109 suites, reconciling as 1325 (Slice E0 certified) + 1 command test +
 4 schema tests. No golden, digest or artifact moved.
+
+**The gate then failed this slice on its own register**, which is the evidence that D6's
+blind spot is real and bounded at the same time: `tools/orphan_exports.txt` recorded
+2574 / 1102 / 1378 while the scan measured **2576 / 1106 / 1376**. The +2 declared is exactly
+the two new `FaceData` methods — `overrides` is a `pub` struct field and did **not** join the
+count, which is the third independent measurement of the fields-are-not-items rule and
+therefore direct support for D6 rather than an assumption in it. Orphans stayed at 94, so
+nothing published here is inert; that also shows the limit of the guard, because "the mask is
+inert" is a claim about a field's consumer and no count in that register can express it. Two of
+the four cross-crate gains are the new methods; the other two were internal-only at Slice E0 and
+are now named from another crate, and they are **not individually attributed** — `-DeadSurfaceReport`
+lists orphans and comment-only items but not internal/cross membership, so a diff of those two
+sets needs a second scan against the previous tree. Recorded in `tools/orphan_exports.txt` as a
+tooling gap rather than smoothed into the arithmetic.

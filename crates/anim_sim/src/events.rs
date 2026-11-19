@@ -95,16 +95,14 @@ impl TickSchedule {
                 // (t.den × rate.den)) on exact rationals, positive operands
                 // throughout, ceiling bias added to the product NUMERATOR
                 // against the product DENOMINATOR. Checked — no silent wrap.
-                let num = (time.num() as i128).checked_mul(rate_num).ok_or(
-                    SimError::TickOverflow(format!(
-                        "tick numerator overflow from {time} × rate"
-                    )),
-                )?;
-                let den = (time.den() as i128).checked_mul(rate_den).ok_or(
-                    SimError::TickOverflow(format!(
-                        "tick denominator overflow from {time} × rate"
-                    )),
-                )?;
+                let num =
+                    time.num().checked_mul(rate_num).ok_or(SimError::TickOverflow(
+                        format!("tick numerator overflow from {time} × rate"),
+                    ))?;
+                let den =
+                    time.den().checked_mul(rate_den).ok_or(SimError::TickOverflow(
+                        format!("tick denominator overflow from {time} × rate"),
+                    ))?;
                 let tick_val = num.checked_add(den - 1).ok_or(SimError::TickOverflow(
                     format!("tick ceiling bias overflow from {time} × rate"),
                 ))? / den;

@@ -59,11 +59,17 @@ param(
     [switch]$SelfTest,
     [switch]$DeadSurfaceReport,
     [switch]$DataReport,
-    [string]$TargetDir = "D:\spare\anim_engine_target"
+    [string]$TargetDir = "D:\spare\anim_engine_target",
+    [string]$PackageDir = "D:\spare\anim_engine_package"
 )
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path $PSScriptRoot -Parent
+$testTempDir = 'D:\spare\anim_engine_temp'
+New-Item -ItemType Directory -Path $testTempDir -Force | Out-Null
+$env:TEMP = $testTempDir
+$env:TMP = $testTempDir
+$env:TMPDIR = $testTempDir
 $script:Skipped = @()
 $script:Failures = 0
 
@@ -351,10 +357,11 @@ function Test-TestFaultsReleaseSafe {
 function Test-PackagingLayout {
     param(
         [string]$Root = $RepoRoot,
+        [string]$PackagePath = (Join-Path $Root "packaging\windows"),
         [switch]$BinariesOptional
     )
-    $pkgDir = Join-Path $Root "packaging\windows"
-    if (-not (Test-Path $pkgDir)) { return Write-Fail "packaging/windows does not exist" }
+    $pkgDir = $PackagePath
+    if (-not (Test-Path $pkgDir)) { return Write-Fail "package directory does not exist: $pkgDir" }
     $ok = $true
     # Docs the repo controls outright: their absence is a real defect.
     foreach ($f in @("README.txt", "LICENSE.txt")) {
@@ -373,7 +380,21 @@ function Test-PackagingLayout {
             $ok = (Write-Fail "packaging incomplete: $($absent -join ', ') absent (pass -AllowUnstagedBinaries to accept a pre-staging tree)") -and $ok
         }
     } else {
-        Write-Pass "packaging/windows complete ($($binaries.Count) binaries + docs)"
+        $manifestPath = Join-Path $pkgDir 'manifest.json'
+        try {
+            $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+            foreach ($name in @($binaries + @('README.txt', 'LICENSE.txt', 'FFMPEG-LICENSE.txt'))) {
+                $expected = $manifest.files.$name
+                $path = Join-Path $pkgDir $name
+                if (-not $expected -or -not (Test-Path -LiteralPath $path -PathType Leaf) -or
+                    (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $expected) {
+                    throw "missing or hash mismatch: $name"
+                }
+            }
+            Write-Pass "package files and manifest hashes verified at $pkgDir"
+        } catch {
+            $ok = (Write-Fail "package manifest verification failed: $_") -and $ok
+        }
     }
     return $ok
 }
@@ -1567,6 +1588,21 @@ function Invoke-SelfTest {
     $script:Failures = 0
     $null = Test-PackagingLayout -Root $t
     if ($script:Failures -eq 0) { $missed += "absent packaging binaries silently passed" }
+    $package = Join-Path $t 'packaging\windows'
+    $hashes = @{}
+    foreach ($name in @('anim_headless.exe', 'anim_app.exe', 'ffmpeg.exe', 'ffprobe.exe', 'README.txt', 'LICENSE.txt', 'FFMPEG-LICENSE.txt')) {
+        $path = Join-Path $package $name
+        Set-Content -LiteralPath $path -Value "fixture $name"
+        $hashes[$name] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+    }
+    @{ files = $hashes } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $package 'manifest.json')
+    $script:Failures = 0
+    $null = Test-PackagingLayout -Root $t
+    if ($script:Failures -ne 0) { $missed += "valid package manifest rejected" }
+    Set-Content -LiteralPath (Join-Path $package 'anim_headless.exe') -Value 'tampered'
+    $script:Failures = 0
+    $null = Test-PackagingLayout -Root $t
+    if ($script:Failures -eq 0) { $missed += "tampered package binary accepted" }
     Remove-Item -Recurse -Force $t
 
     # 7. bin target / feature coverage: an unlisted new target must fail
@@ -2199,7 +2235,7 @@ try {
     }
 
     $null = Test-SceneManifests -Root $RepoRoot
-    $null = Test-PackagingLayout -Root $RepoRoot -BinariesOptional:$AllowUnstagedBinaries
+    $null = Test-PackagingLayout -Root $RepoRoot -PackagePath $PackageDir -BinariesOptional:$AllowUnstagedBinaries
 
     # bin target coverage from cargo metadata (the authoritative list)
     Push-Location $RepoRoot

@@ -17,6 +17,8 @@ pub enum ExportError {
     InvalidSettings(String),
     #[error("missing or changed asset: {0}")]
     MissingAsset(String),
+    #[error("face cel resolution failed: {0}")]
+    FaceCel(#[from] anim_scene::face_cel_override::CelOverrideError),
     #[error("asset hash mismatch: expected {expected}, got {actual}")]
     AssetHashMismatch { expected: String, actual: String },
     #[error("simulation preparation failed: {0}")]

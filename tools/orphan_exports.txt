@@ -16,6 +16,28 @@
 #   * an entry HERE that no longer orphaned fails the gate, so the register must
 #     be pruned and can only shrink deliberately.
 #
+# Measured 2026-11-20 with: tools/verify_release.ps1 -DeadSurfaceReport (single-writer re-check of the face cel export/drawing work)
+#   declared pub items      2587
+#   consumed cross-crate    1116
+#   internal-only           1377
+#   orphans (this file)      94
+# WHY THIS BLOCK EXISTS: the block below was written from a report run BEFORE the last
+# public item of that work landed, so the gate failed against it - declared and
+# consumed-cross-crate both one low, internal-only and orphans identical. That pairing
+# says exactly one thing: a single new item that another crate names was added after the
+# measurement. It is not garbled arithmetic - the identity DECLARED = CROSS + INTERNAL +
+# ORPHANS holds for both rows (1115 + 1377 + 94 = 2586, 1116 + 1377 + 94 = 2587).
+# The lesson is the register's own rule again: measure after the last edit, not after the
+# last plan. Not verified here: that the orphan NAME set is unchanged - the count matches
+# at 94, but Test-DeadSurface compares names both ways and only a gate run proves it.
+# Measured 2026-11-20 with: tools/verify_release.ps1 -DeadSurfaceReport (face cel export and drawing)
+#   declared pub items      2586
+#   consumed cross-crate    1115
+#   internal-only           1377
+#   orphans (this file)      94
+# The orphan name set is unchanged. The resolver and its published fields now
+# have export/render consumers; the scan's identifier matching is approximate.
+#
 # Measured 2026-11-19 with: tools/verify_release.ps1 -DeadSurfaceReport  (WP23 Slice E1a-2a part 1, scene cel resolution)
 #   declared pub items      2584
 #   consumed cross-crate    1106
@@ -52,8 +74,13 @@
 #     gap worth recording rather than papering over: -DeadSurfaceReport names the ORPHAN
 #     set and the comment-only set, but not the internal/cross membership, so those two
 #     moves cannot be diffed without re-running the scan against the previous tree. The
-#     totals are what the gate enforces, they reconcile (2576 = 1106 + 1376), and the
-#     movement is in the safe direction - items gaining consumers.
+#     totals are what the gate enforces, and the identity they obey is
+#     DECLARED = CROSS + INTERNAL + ORPHANS, which holds here: 1106 + 1376 + 94 = 2576.
+#     (An earlier revision of this very block asserted "2576 = 1106 + 1376", which is
+#     wrong by the 94 orphans printed a few lines above it - arithmetic written from
+#     memory instead of performed. Corrected here because prose in this file is read as
+#     evidence by the next writer even though no gate checks it.) The movement is in the
+#     safe direction - items gaining consumers.
 #   * orphans UNCHANGED at 94, so nothing this slice published is inert. Given ADR-0028
 #     D6 says the stored record still has no renderer consumer, that is a statement about
 #     the methods and the type, not about the mask reaching a pixel - which no count here

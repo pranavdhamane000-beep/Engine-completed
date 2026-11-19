@@ -25,4 +25,6 @@
 # in anim_project tests; the remainder are style lints across anim_camera,
 # anim_character and anim_actions. T3.7 (orphan surface) owns the dead-code
 # subset.
-47
+# 2026-11-20: 44 after replacing an unnecessary Vec parameter with a slice
+# and removing two same-type casts in anim_sim/src/events.rs.
+44

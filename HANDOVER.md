@@ -42,7 +42,9 @@ condition being paid). Face cels DO exist on the CPU side — `eval_face` step 1
 `AddFaceCelOverride` used to store `key -> cel` and discard `id`, `range`, `layer`, `blend`,
 `cull_mask` and `priority`, and the existing test could not see it because it asserted the name
 was reachable and that undo restored a container the record had never entered. `FaceData.overrides`
-now holds the records (ascending by id, `skip_serializing_if` so no saved byte moved). **E1a-2 is
+now holds the records (ascending by id, `skip_serializing_if` so no saved byte moved). **UPDATE 2026-11-20:** E1a-2b/2c landed as ANOTHER session's uncommitted diff and was audited here before acceptance (backup `D:/spare/backup/incoming_facecel_on_15a868f_20261119T202312Z.patch`): the export calls `publish_face_cel` per frame and `face_draw::apply_face_cel` puts the resolved asset on the frame, both proven fail-capable by plant; workspace 1346/0/2; clippy ratcheted 47->44 for real; dead-surface consumed-cross-crate 1106->1116, which is the number ADR-0029 D6 demanded move. PARTIAL cels persist (`FaceData.parts`) and REFUSE - they do not draw. `cull_mask` still has no consumer, and `apply_face_cel`'s CPU error is mislabelled `GpuRenderFailed` (open). See STATUS item 38.
+
+**E1a-2 is
 the rest, and it is named by the spec's own file list:** the selection rule (range + priority +
 LOD), `crates/anim_render/src/face_draw.rs`, and WP19's refusal "Missing L0 cel key blocks strict
 export" — until then the mask is stored but inert, which ADR-0028 D6 records as an open boundary

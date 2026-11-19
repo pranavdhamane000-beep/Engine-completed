@@ -1,7 +1,13 @@
 # Build cache must not live inside OneDrive (multi-GB, thousands of files).
 # Machine-local absolute path; see ROADMAP.md "Build hygiene" + DECISIONS.md D-04.
 [build]
-target-dir = "C:\\Users\\Pranav\\AppData\\Local\\anim_engine_target"
+target-dir = "D:\\spare\\anim_engine_target"
+
+# Cargo-launched tests and tools use this directory for temporary files.
+[env]
+TEMP = { value = "D:\\spare\\anim_engine_temp", force = true }
+TMP = { value = "D:\\spare\\anim_engine_temp", force = true }
+TMPDIR = { value = "D:\\spare\\anim_engine_temp", force = true }
 
 [alias]
 t = "test --workspace"

@@ -41,6 +41,8 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
     resolver
         .verify_all(&job.project.assets.records.keys().copied().collect::<Vec<_>>())
         .map_err(|e| ExportError::MissingAsset(e.to_string()))?;
+    let cel_index =
+        anim_scene::face_state::CelAssetIndex::from_manifest(&job.project.assets);
     // THE #22 REFUSAL WAS REMOVED HERE on 2026-11-19. This used to return
     // "audio clips require mixer repair #22 before export" whenever a cue carried
     // a resolvable asset, which was the honest thing to do while `mix_range`
@@ -258,17 +260,30 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
                 .frame_rate
                 .frame_containing(time)
                 .map_err(|e| ExportError::SimulationFailed(e.to_string()))?;
+            let cel = anim_scene::face_state::publish_face_cel(
+                &job.project.face,
+                &cel_index,
+                position,
+            )?;
             let snapshot = SceneEvaluator::evaluate(&job.project, scene_id, position)
                 .map_err(|e| ExportError::SimulationFailed(e.to_string()))?;
             let sim_frame = anim_sim::state::extract_frame(&state)
                 .map_err(|e| ExportError::SimulationFailed(e.to_string()))?;
-            let frame = anim_render::draw_list::extract_frame(
+            let mut frame = anim_render::draw_list::extract_frame(
                 &snapshot,
                 &sim_frame,
                 renderer.previous_frame_state(),
                 anim_render::RenderQuality::Export,
             )
             .map_err(|e| ExportError::GpuRenderFailed(e.to_string()))?;
+            if let Some(cel) = &cel {
+                anim_render::face_draw::apply_face_cel(
+                    &mut frame,
+                    cel,
+                    &job.project.face.parts,
+                )
+                .map_err(|e| ExportError::GpuRenderFailed(e.to_string()))?;
+            }
             let rendered = renderer
                 .render_scene(&device, &queue, &frame)
                 .map_err(|e| ExportError::GpuRenderFailed(e.to_string()))?;

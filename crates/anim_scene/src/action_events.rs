@@ -10,7 +10,7 @@ use anim_project::schema::actions::{ActionPhaseEvent, ActionPhaseLeg, ActionTick
 ///
 /// The order is (instance, start, leg) — deterministic and independent of
 /// the order the events were produced in.
-pub fn canonical_order(events: &mut Vec<ActionPhaseEvent>) {
+pub fn canonical_order(events: &mut [ActionPhaseEvent]) {
     events.sort_by(|a, b| {
         a.instance
             .0

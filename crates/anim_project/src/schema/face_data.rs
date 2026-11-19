@@ -16,6 +16,13 @@ use crate::schema::face_rig::FaceRig;
 use crate::schema::face_timeline::FaceTimeline;
 use serde::{Deserialize, Serialize};
 
+/// A drawable face part and the bit that identifies it in an override cull mask.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FacePartBinding {
+    pub node: anim_core::NodeId,
+    pub mask_bit: u8,
+}
+
 /// All face data of one project.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FaceData {
@@ -66,6 +73,9 @@ pub struct FaceData {
     /// Same byte-neutrality rule as `overrides`: absent when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_node: Option<anim_core::NodeId>,
+    /// Authored mapping from mask bits to drawable scene nodes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<FacePartBinding>,
     /// The imported dialogue script and its viseme cues.
     #[serde(default)]
     pub dialogue: DialogueScript,
@@ -103,6 +113,7 @@ impl Default for FaceData {
             cels: FaceCelLibrary::new(),
             overrides: Vec::new(),
             target_node: None,
+            parts: Vec::new(),
             dialogue: DialogueScript::new(),
             baseline_preset: None,
             baseline_intensity: 1.0,
@@ -150,6 +161,7 @@ impl FaceData {
             && self.cels.is_empty()
             && self.overrides.is_empty()
             && self.target_node.is_none()
+            && self.parts.is_empty()
             && self.dialogue.lines.is_empty()
             && self.baseline_preset.is_none()
             && self.blinks.is_empty()
@@ -162,6 +174,19 @@ impl FaceData {
     /// rig aborts the load (spec §41 Error handling: a missing rig, an
     /// invalid channel index or a non-canonical row order aborts load).
     pub fn validate(&self) -> Result<(), String> {
+        let mut nodes = std::collections::BTreeSet::new();
+        let mut bits = std::collections::BTreeSet::new();
+        for part in &self.parts {
+            if part.mask_bit >= 32 {
+                return Err(format!(
+                    "face part mask bit {} is outside 0..32",
+                    part.mask_bit
+                ));
+            }
+            if !nodes.insert(part.node) || !bits.insert(part.mask_bit) {
+                return Err("face part nodes and mask bits must be unique".into());
+            }
+        }
         if let Some(rig) = &self.rig {
             rig.validate()?;
             // The rig's channel count bounds every channel id used by the
@@ -308,6 +333,22 @@ mod tests {
     fn an_empty_face_validates() {
         assert!(FaceData::new().is_empty());
         assert!(FaceData::new().validate().is_ok());
+    }
+
+    #[test]
+    fn face_parts_round_trip_and_reject_ambiguous_bindings() {
+        let mut face = FaceData::new();
+        face.parts
+            .push(FacePartBinding { node: anim_core::NodeId::from_u128(1), mask_bit: 3 });
+        let bytes = serde_json::to_vec(&face).expect("serialize");
+        let restored: FaceData = serde_json::from_slice(&bytes).expect("deserialize");
+        assert_eq!(restored.parts, face.parts);
+        assert_eq!(restored.validate(), Ok(()));
+        face.parts
+            .push(FacePartBinding { node: anim_core::NodeId::from_u128(2), mask_bit: 3 });
+        assert!(face.validate().expect_err("duplicate bit").contains("unique"));
+        face.parts[1].mask_bit = 32;
+        assert!(face.validate().expect_err("invalid bit").contains("outside"));
     }
 
     #[test]

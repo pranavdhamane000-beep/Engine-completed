@@ -84,6 +84,52 @@ fn pipeline_inputs() -> (SceneSnapshot, SimulationFrame, PreviousFrameState) {
     (snapshot, sim, previous)
 }
 
+#[test]
+fn face_cull_mask_removes_only_bound_parts() {
+    use anim_project::schema::face_data::FacePartBinding;
+    use anim_project::schema::face_override::{
+        CelRef, DeformMask, FaceCelBlend, FaceCelLayer, OverrideId,
+    };
+    use anim_scene::face_state::PublishedCelOverride;
+    let (mut snapshot, sim, previous) = pipeline_inputs();
+    let mut nodes = snapshot.nodes.to_vec();
+    let mut mouth = nodes[0].clone();
+    mouth.id = NodeId::from_u128(8);
+    let mut eye = nodes[0].clone();
+    eye.id = NodeId::from_u128(9);
+    nodes.extend([mouth, eye]);
+    snapshot.nodes = Arc::from(nodes);
+    let mut frame =
+        extract_frame(&snapshot, &sim, &previous, RenderQuality::Export).expect("frame");
+    let override_cel = PublishedCelOverride {
+        at: snapshot.position,
+        target: NodeId::from_u128(7),
+        record: OverrideId::from_u64(1),
+        cel: CelRef("mouth".into()),
+        asset: AssetId::from_u128(42),
+        layer: FaceCelLayer::Mouth,
+        blend: FaceCelBlend::Replace,
+        cull_mask: DeformMask(1),
+    };
+    let parts = [
+        FacePartBinding { node: NodeId::from_u128(8), mask_bit: 0 },
+        FacePartBinding { node: NodeId::from_u128(9), mask_bit: 1 },
+    ];
+    let mut invalid = frame.clone();
+    let mut bad_cel = override_cel.clone();
+    bad_cel.cull_mask = DeformMask(4);
+    let before = invalid.clone();
+    let error = anim_render::face_draw::apply_face_cel(&mut invalid, &bad_cel, &parts)
+        .expect_err("unbound cull bit must be refused");
+    assert!(error.to_string().contains("unbound bits"));
+    assert_eq!(invalid, before, "a refusal must leave the frame unchanged");
+    anim_render::face_draw::apply_face_cel(&mut frame, &override_cel, &parts)
+        .expect("partial override");
+    assert!(!frame.items.iter().any(|item| item.entity == NodeId::from_u128(8)));
+    assert!(frame.items.iter().any(|item| item.entity == NodeId::from_u128(9)));
+    assert!(frame.items.iter().any(|item| item.asset == Some(AssetId::from_u128(42))));
+}
+
 /// Fact 1, CPU side: extracted items NEVER reach the velocity-writing
 /// MRT pass, never carry an alpha-test-capable mode - while at the
 /// same time the CPU honestly flags velocity_valid on the mover. The

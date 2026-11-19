@@ -1,3 +1,7 @@
+**2026-11-20 E1a-2c update:** Full-face Replace with ALL mask now substitutes the resolved image on the existing drawable and is verified through published pixels with an override-free control. Partial layers, cross-fades, other masks, and absent drawable targets refuse; deformed face rendering and solver-derived L0 selection remain open.
+
+**2026-11-20 update — E1a-2b:** Production export invokes publication at each rendered scene position. Resolution failures retain their typed scene error under `ExportError::FaceCel`. A resolved override is also refused as `FaceCelDrawingUnavailable`: drawing is still E1a-2c, and accepting the export would silently omit authored artwork. Frames outside override ranges remain exportable. The CLI integration test covers a later-frame missing cel, an out-of-range successful export, a resolved but undrawable cel, and preservation of an existing destination after both refusals. This is not the solver-derived L0 key check or face rendering.
+
 # ADR-0029 — A close-up cel resolves in the scene layer, by range and priority, and refuses instead of guessing
 
 Date: 2026-11-19
@@ -97,3 +101,26 @@ at the source, ceiling not raised), **workspace 1342 passed / 0 failed / 2 ignor
 across 110 suites (= 1330 from the certified E1a-1 row + 12). No golden, digest or
 artifact movement: this is additive data resolution, and the suite that would notice
 pixels is the one that does not call `extract_frame` at all.
+
+## Update — 2026-11-20 (D6 discharged for the export path, by audit rather than by claim)
+
+D6 required one thing of the next increment: **move consumed-cross-crate up from 1106 or
+the wiring is not real.** It moved to **1116**, and the dead-surface header that recorded
+2586 / 1115 was itself one item stale against the live scan (2587 / 1116 / 1377 / 94) —
+the register's identity being `declared = cross + internal + orphans`, which an earlier
+block in `tools/orphan_exports.txt` stated incorrectly and which is corrected there.
+
+`export` now calls `publish_face_cel` per rendered frame and propagates the refusal
+typed, and `anim_render::face_draw::apply_face_cel` puts the resolved asset on the frame.
+Both halves were **planted before being believed**: swallowing the `?` into
+`unwrap_or(None)` and reducing `apply_face_cel` to an early `Ok(())` made
+`export_checks_face_cels_at_each_rendered_frame` and
+`full_face_override_reaches_exported_pixels` fail at `export_pipeline.rs:70` and `:999`
+respectively; both files were restored byte-for-byte and both tests pass.
+
+Still true from D5 and D6: **`cull_mask` has no consumer.** What landed is persistence
+(`FaceData.parts`) plus a refusal — a test asserts `partial face drawing is not
+implemented` — so partial, cull-masked replacement is representable and blocked, not
+drawn. One defect found by reading the diff and deliberately left unfixed inside the
+audit: a CPU failure from `apply_face_cel` is mapped to
+`ExportError::GpuRenderFailed`, misattributing it to the GPU.

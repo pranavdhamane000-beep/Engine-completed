@@ -23,6 +23,7 @@ pub mod camera;
 pub mod device;
 pub mod draw_list;
 pub mod error;
+pub mod face_draw;
 pub mod gpu_arena;
 pub mod graph;
 pub mod instance;

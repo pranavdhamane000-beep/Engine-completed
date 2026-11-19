@@ -3,6 +3,93 @@ use std::path::Path;
 use std::process::Command;
 
 #[test]
+fn export_checks_face_cels_at_each_rendered_frame() {
+    use anim_core::FramePos;
+    use anim_project::schema::face_override::{
+        CelRef, DeformMask, FaceCelBlend, FaceCelLayer, FaceCelOverride, FaceKey,
+        OverrideId,
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let directory = tempfile::tempdir().expect("directory");
+    let project = animated_fixture(directory.path());
+    let destination = directory.path().join("face.mov");
+    let mut doc = anim_project::load_document(&project).expect("fixture");
+    let scene = doc.scenes.values().next().expect("scene");
+    doc.face.target_node = Some(*scene.nodes.keys().next().expect("node"));
+    let mut record = FaceCelOverride {
+        id: OverrideId::from_u64(42),
+        range: (FramePos::from_f64(2.0), FramePos::from_f64(2.0)),
+        key: FaceKey::simple(1, 0, 0),
+        cel: CelRef("missing-closeup.png".into()),
+        layer: FaceCelLayer::Mouth,
+        blend: FaceCelBlend::Replace,
+        cull_mask: DeformMask::ALL,
+        priority: 1,
+    };
+    let run = |doc: &anim_project::ProjectDocument, frames: &str| {
+        std::fs::write(&project, anim_project::canonical_json(doc).expect("serialize"))
+            .expect("write project");
+        Command::new(env!("CARGO_BIN_EXE_anim_headless"))
+            .current_dir(&root)
+            .args(["export", "--project"])
+            .arg(&project)
+            .arg("--output")
+            .arg(&destination)
+            .args([
+                "--frames",
+                frames,
+                "--fps",
+                "24/1",
+                "--width",
+                "64",
+                "--height",
+                "48",
+                "--codec",
+                "prores-mov",
+                "--quality",
+                "high",
+                "--alpha",
+                "keep",
+                "--audio",
+                "none",
+                "--overwrite",
+            ])
+            .output()
+            .expect("run export")
+    };
+    doc.face.cels.insert(record.key, record.cel.clone());
+    doc.face.insert_override(record.clone());
+    let outside = run(&doc, "0..2");
+    assert!(
+        outside.status.success(),
+        "outside range: {}",
+        String::from_utf8_lossy(&outside.stderr)
+    );
+    let original = std::fs::read(&destination).expect("published output");
+    let missing = run(&doc, "0..3");
+    assert!(!missing.status.success(), "missing cel accepted");
+    assert!(
+        String::from_utf8_lossy(&missing.stderr).contains("missing-closeup.png"),
+        "wrong refusal: {}",
+        String::from_utf8_lossy(&missing.stderr)
+    );
+    assert_eq!(std::fs::read(&destination).expect("old output"), original);
+
+    record.cel = CelRef("white.png".into());
+    doc.face.cels.insert(record.key, record.cel.clone());
+    doc.face.insert_override(record);
+    let resolved = run(&doc, "0..3");
+    assert!(!resolved.status.success(), "undrawn cel was published");
+    assert!(
+        String::from_utf8_lossy(&resolved.stderr)
+            .contains("partial face drawing is not implemented"),
+        "wrong refusal: {}",
+        String::from_utf8_lossy(&resolved.stderr)
+    );
+    assert_eq!(std::fs::read(&destination).expect("old output"), original);
+}
+
+#[test]
 fn eight_frame_export_publishes_video_and_exact_pcm() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let directory = tempfile::tempdir().expect("output directory");
@@ -876,6 +963,66 @@ fn artwork_from_a_png_reaches_the_exported_pixels() {
         control.red < 5 && control.green < 5 && control.blue < 5,
         "the flat-quad fixture produced card colours ({control:?}) - the negative \
          control is not controlling anything"
+    );
+}
+
+#[test]
+fn full_face_override_reaches_exported_pixels() {
+    use anim_project::schema::face_override::{
+        CelRef, DeformMask, FaceCelBlend, FaceCelLayer, FaceCelOverride, FaceKey,
+        OverrideId,
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let directory = tempfile::tempdir().expect("directory");
+    let project = artwork_fixture(directory.path());
+    let mut doc = anim_project::load_document(&project).expect("fixture");
+    let scene = doc.scenes.values_mut().next().expect("scene");
+    let (id, node) =
+        scene.nodes.iter_mut().find(|(_, n)| n.parent.is_none()).expect("root");
+    node.asset = Some(anim_core::AssetId::from_u128(1));
+    doc.face.target_node = Some(*id);
+    let record = FaceCelOverride {
+        id: OverrideId::from_u64(1),
+        range: (anim_core::FramePos::from_f64(0.0), anim_core::FramePos::from_f64(1.0)),
+        key: FaceKey::simple(1, 0, 0),
+        cel: CelRef("testcard.png".into()),
+        layer: FaceCelLayer::Full,
+        blend: FaceCelBlend::Replace,
+        cull_mask: DeformMask::ALL,
+        priority: 1,
+    };
+    doc.face.cels.insert(record.key, record.cel.clone());
+    doc.face.insert_override(record.clone());
+    std::fs::write(&project, anim_project::canonical_json(&doc).expect("serialize"))
+        .expect("save");
+    let card = count_card_colours(&root, &project, directory.path(), "face-card");
+    assert!(
+        card.red > 20 && card.green > 20 && card.blue > 20,
+        "override artwork missing: {card:?}"
+    );
+    let mut partial = record;
+    partial.layer = FaceCelLayer::Mouth;
+    partial.cull_mask = DeformMask(1);
+    doc.face.parts.push(anim_project::schema::face_data::FacePartBinding {
+        node: doc.face.target_node.expect("face target"),
+        mask_bit: 0,
+    });
+    doc.face.insert_override(partial);
+    std::fs::write(&project, anim_project::canonical_json(&doc).expect("serialize"))
+        .expect("save partial override");
+    let partial_card =
+        count_card_colours(&root, &project, directory.path(), "face-partial");
+    assert!(
+        partial_card.red > 20 && partial_card.green > 20 && partial_card.blue > 20,
+        "partial override artwork missing: {partial_card:?}"
+    );
+    doc.face.overrides.clear();
+    std::fs::write(&project, anim_project::canonical_json(&doc).expect("serialize"))
+        .expect("save");
+    let control = count_card_colours(&root, &project, directory.path(), "face-control");
+    assert!(
+        control.red < 5 && control.green < 5 && control.blue < 5,
+        "control unexpectedly shows override: {control:?}"
     );
 }
 

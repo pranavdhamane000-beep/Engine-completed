@@ -162,14 +162,22 @@ fn determinism_two_fresh_processes_agree() {
     assert_eq!(a.engine.readback_slots, 4);
     assert!(
         !a.engine.readback_exercised,
-        "readback is reported as exercised - re-read ADR-0023 §9 before believing the \
-         §20.7 slot-equivalence claim"
+        "readback is reported as exercised - this runner folds no GPU artifact, so \
+         re-read ADR-0026 before believing the §20.7 slot-equivalence claim"
     );
 }
 
-/// Cadence-equivalence variant (§20.7): different cadence / audio chunk /
-/// readback slots must produce IDENTICAL hashes. This is the claim that was
-/// structural before #12, because nothing read the parameters.
+/// Cadence- and chunk-equivalence variant (§20.7): different cadence and audio
+/// chunk size must produce IDENTICAL hashes. This is the claim that was structural
+/// before #12, because nothing read the parameters.
+///
+/// The slot count rides along in this variant but must NOT be read as proving
+/// slot-equivalence: nothing in this runner consumes it, so identical hashes here
+/// are what an ignored input always produces. Slot-equivalence is a claim about the
+/// export path and is asserted there - the ring capacity is a live `ExportSettings`
+/// field, echoed in `ExportReport`, byte-invariant across 1/3/8 and refused at 0
+/// (ADR-0026). The `readback_exercised: false` assertion in the report test is what
+/// stops this test from quietly upgrading itself into evidence it does not hold.
 #[test]
 fn determinism_cadence_variant_produces_identical_hashes() {
     let temp = tempfile::tempdir().expect("tempdir");

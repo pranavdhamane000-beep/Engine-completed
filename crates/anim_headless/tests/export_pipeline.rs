@@ -728,6 +728,114 @@ fn a_cue_with_a_real_asset_mixes_into_the_container() {
 /// The same 1x1 PNG trick as `animated_fixture`, but this object is a real
 /// 48 kHz stereo PCM WAV whose samples ramp, and the scene gains a Cue-kind event
 /// bound to it at frame 0.
+/// spec 20.7's slot-equivalence property, enforced where a readback ring actually
+/// exists. Byte-identical output is NOT sufficient on its own - an ignored tunable
+/// produces identical bytes too - which is why this test also reads the number back
+/// out of the report, and why `export_refuses_zero_readback_slots` exists.
+#[test]
+fn export_slot_count_cannot_change_the_artifact() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let directory = tempfile::tempdir().expect("directory");
+    let project = animated_fixture(directory.path());
+    let mut published: Vec<Vec<u8>> = Vec::new();
+    let mut echoed: Vec<u64> = Vec::new();
+    for slots in ["1", "3", "8"] {
+        let destination = directory.path().join(format!("slots_{slots}.mov"));
+        let output = Command::new(env!("CARGO_BIN_EXE_anim_headless"))
+            .current_dir(&root)
+            .args(["export", "--project"])
+            .arg(&project)
+            .arg("--output")
+            .arg(&destination)
+            .args([
+                "--frames",
+                "0..3",
+                "--width",
+                "64",
+                "--height",
+                "48",
+                "--codec",
+                "prores-mov",
+                "--alpha",
+                "keep",
+                "--audio",
+                "pcm",
+                "--readback-slots",
+                slots,
+                "--timeout",
+                "120",
+                "--overwrite",
+            ])
+            .output()
+            .expect("run production binary");
+        assert!(
+            output.status.success(),
+            "--readback-slots {slots}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let line = stdout
+            .lines()
+            .rev()
+            .find(|l| l.trim_start().starts_with('{'))
+            .expect("one JSON ExportReport line");
+        let report: serde_json::Value = serde_json::from_str(line).expect("report JSON");
+        echoed.push(report["readback_slots"].as_u64().expect("readback_slots echoed"));
+        published.push(std::fs::read(&destination).expect("artifact"));
+    }
+    assert_eq!(echoed, vec![1, 3, 8], "the report must echo the slots it was given");
+    assert_eq!(published[0], published[1], "1 slot and 3 slots published differently");
+    assert_eq!(published[1], published[2], "3 slots and 8 slots published differently");
+}
+
+/// The other half of the proof that the tunable is live: a value that cannot build
+/// a ring is refused by name instead of being accepted and quietly defaulted. This
+/// is what distinguishes consumption from decoration.
+#[test]
+fn export_refuses_zero_readback_slots() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let directory = tempfile::tempdir().expect("directory");
+    let project = animated_fixture(directory.path());
+    let output = Command::new(env!("CARGO_BIN_EXE_anim_headless"))
+        .current_dir(&root)
+        .args(["export", "--project"])
+        .arg(&project)
+        .args(["--output"])
+        .arg(directory.path().join("zero_slots.mov"))
+        .args([
+            "--frames",
+            "0..2",
+            "--width",
+            "64",
+            "--height",
+            "48",
+            "--codec",
+            "prores-mov",
+            "--alpha",
+            "keep",
+            "--readback-slots",
+            "0",
+            "--timeout",
+            "120",
+            "--overwrite",
+        ])
+        .output()
+        .expect("run production binary");
+    let stderr = String::from_utf8_lossy(&output.stderr).to_lowercase();
+    assert!(
+        !output.status.success(),
+        "a ring with zero capacity cannot be built, so the export must refuse: {stderr}"
+    );
+    assert!(
+        stderr.contains("readback slots"),
+        "the refusal must name the setting, got: {stderr}"
+    );
+    assert!(
+        !directory.path().join("zero_slots.mov").exists(),
+        "a refused export must publish nothing"
+    );
+}
+
 fn audio_bearing_fixture(root: &Path) -> std::path::PathBuf {
     let path = animated_fixture(root);
     let mut document = anim_project::load_document(&path).expect("load fixture");

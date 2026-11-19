@@ -62,6 +62,12 @@ pub enum Command {
         #[arg(long, default_value = "none")]
         audio: String,
 
+        /// Concurrent GPU readback slots (default 3). A tunable, not a knob that
+        /// changes the answer: two exports of the same scene at different slot
+        /// counts must publish identical bytes.
+        #[arg(long, default_value_t = 3)]
+        readback_slots: u32,
+
         /// Overwrite existing file
         #[arg(long)]
         overwrite: bool,
@@ -114,11 +120,24 @@ impl Cli {
                 alpha,
                 background,
                 audio,
+                readback_slots,
                 overwrite,
                 timeout,
             } => run_export(
-                project, output, frames, fps, width, height, codec, quality, alpha,
-                background, audio, overwrite, timeout,
+                project,
+                output,
+                frames,
+                fps,
+                width,
+                height,
+                codec,
+                quality,
+                alpha,
+                background,
+                audio,
+                readback_slots,
+                overwrite,
+                timeout,
             ),
             Command::Determinism {
                 scene,
@@ -145,6 +164,7 @@ fn run_export(
     alpha: String,
     background: Option<String>,
     audio: String,
+    readback_slots: u32,
     overwrite: bool,
     timeout: u64,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -201,6 +221,7 @@ fn run_export(
             })
             .transpose()?,
         chunk_samples: 1024,
+        readback_slots,
     };
 
     if timeout == 0 {
@@ -368,10 +389,7 @@ fn run_determinism(
             "claimed_events": artifacts.claimed.events,
             "readback_slots": artifacts.readback_slots,
             "readback_exercised": false,
-            "readback_note": "no production adapter helper exists with a typed \
-                              no-adapter refusal, and anim_export::ReadbackRing::new \
-                              needs a &wgpu::Device; the slot count is echoed, not \
-                              consumed - see ADR-0023 §9",
+            "readback_note": "this runner folds no GPU artifact, so the slot count is echoed \n                              and NOT consumed here; the spec 20.7 slot-equivalence property is \n                              enforced on the export path, where a ReadbackRing is actually built \n                              from settings.readback_slots - see ADR-0026 and the tests \n                              export_slot_count_cannot_change_the_artifact and \n                              export_refuses_zero_readback_slots. ADR-0023 9's original reason for \n                              not wiring this here (no typed no-adapter refusal in production) was \n                              removed by ADR-0024 D4; the runner still has no reason to render, \n                              which is a scoping choice, not a missing capability"
         },
     });
 

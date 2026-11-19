@@ -130,12 +130,18 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
     let mut renderer = anim_render::create_renderer(&device, &queue, &config)
         .map_err(|e| ExportError::GpuRenderFailed(e.to_string()))?;
     renderer.set_post_requests(&post_requests);
+    // The slot count is a LIVE input (task #20). It used to be the literal 3
+    // below, while `--readback-slots` existed only on the `determinism`
+    // subcommand, where nothing read it and the report said so honestly
+    // (`readback_exercised: false`). Whether a ring holds 1 frame or 8 must not
+    // change a published byte - that is the spec 20.7 equivalence property, and
+    // `export_slot_count_cannot_change_the_artifact` is what proves it here.
     let readback = crate::ReadbackRing::new(
         &device,
         settings.width,
         settings.height,
         config.output_format,
-        3,
+        settings.readback_slots as usize,
     )?;
     stage(job, PipelineStage::StartingEncoder)?;
     let mut video_settings = settings.clone();
@@ -291,6 +297,7 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
         settings_hash: job.manifest.settings_hash.clone(),
         output_hash,
         ffmpeg_version: tools.ffmpeg_version,
+        readback_slots: settings.readback_slots,
         adapter: adapter_summary,
     })
 }

@@ -190,6 +190,7 @@ fn full_session_ink_undo_redo_transport_export() {
         overwrite: false,
         background_color: None,
         chunk_samples: 1024,
+        readback_slots: 3,
     };
     let export_result = session.request_export(settings);
     if let Err(ref e) = export_result {

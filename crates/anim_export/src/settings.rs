@@ -91,6 +91,18 @@ pub struct ExportSettings {
     pub background_color: Option<[u8; 4]>,
     /// Chunk samples for audio (default 1024)
     pub chunk_samples: u32,
+    /// How many concurrent readback slots the render loop may hold (spec 20.7
+    /// lists this as a tunable that must not change the artifact). Landed here
+    /// because `anim_export::execution` is the only production code that owns a
+    /// `ReadbackRing`; until now the ring's capacity was a literal 3 in the
+    /// middle of the export path and the CLI flag existed only on `determinism`,
+    /// where nothing consumed it (task #20).
+    #[serde(default = "default_readback_slots")]
+    pub readback_slots: u32,
+}
+
+pub(crate) fn default_readback_slots() -> u32 {
+    3
 }
 
 impl Default for ExportSettings {
@@ -109,6 +121,7 @@ impl Default for ExportSettings {
             overwrite: false,
             background_color: None,
             chunk_samples: 1024,
+            readback_slots: default_readback_slots(),
         }
     }
 }
@@ -205,6 +218,15 @@ impl ExportSettings {
         // Dimensions
         if self.width == 0 || self.height == 0 {
             return Err(ExportError::InvalidSettings("zero dimensions".into()));
+        }
+        // A ring with no slots cannot be constructed, and the claim being made
+        // here is that this tunable is LIVE - refusing 0 is what distinguishes a
+        // consumed parameter from one that is merely accepted (task #20).
+        if self.readback_slots == 0 {
+            return Err(ExportError::InvalidSettings(
+                "readback slots must be nonzero; a ring with no capacity cannot                  be constructed"
+                    .into(),
+            ));
         }
         if self.width > 8192
             || self.height > 8192

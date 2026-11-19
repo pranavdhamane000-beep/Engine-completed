@@ -278,7 +278,8 @@ function Test-DeterminismReports {
     if ($R1.engine.readback_exercised) {
         return , @($false, "engine.readback_exercised is true - ADR-0023 §9 records the " +
             "readback slot count as echoed but NOT consumed; a real GPU readback needs " +
-            "its own gate step and its own equivalence evidence, not this line")
+            "its own gate step and its own equivalence evidence, not this line. The " +
+            "property itself is proven on the export path (ADR-0026)")
     }
     return , @($true, "identical on 6 artifacts and 10 echo fields")
 }
@@ -1524,7 +1525,9 @@ function Invoke-SelfTest {
     $detRb = $det -replace '"readback_exercised":false', '"readback_exercised":true'
     if ($detRb -eq $det) { $missed += "determinism control (v): the readback_exercised plant did not apply" }
     $r = Test-DeterminismReports -R1 (ConvertFrom-Json $detRb) -R2 (ConvertFrom-Json $detRb)
-    if ($r[0]) { $missed += "readback_exercised=true was accepted - the slot count is echoed, NOT consumed (ADR-0023 §9)" }
+    if ($r[0]) { $missed += "readback_exercised=true was accepted - this runner echoes the slot count and " +
+        "does not consume it; the §20.7 slot-equivalence property lives on the export " +
+        "path (ADR-0023 9, scoped by ADR-0026)" }
 
     # 4. test-faults smuggled into a default feature list
     $t = New-TempRepo
@@ -2116,8 +2119,11 @@ try {
                         "measuring $($r1.engine.measured_nodes) nodes / " +
                         "$($r1.engine.measured_tracks) tracks / " +
                         "$($r1.engine.measured_events) events (was: BLAKE3 over frame " +
-                        "indices, ADR-0023 §7 -> §9). RESIDUAL: readback slots are echoed, " +
-                        "not consumed - the §20.7 slot-equivalence claim stays unverified.")
+                        "indices, ADR-0023 §7 -> §9). SCOPED: this runner echoes readback " +
+                        "slots and does not consume them; the §20.7 slot-equivalence " +
+                        "property is proven on the export path instead (ADR-0026: the " +
+                        "ring capacity is a live input, echoed in ExportReport, " +
+                        "byte-invariant across 1/3/8, and refused at 0).")
                 }
             }
         }

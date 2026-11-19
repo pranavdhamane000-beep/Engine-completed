@@ -53,6 +53,7 @@ mod faults_enabled {
             overwrite: true,
             background_color: None,
             chunk_samples: 1024,
+            readback_slots: 3,
         }
     }
 

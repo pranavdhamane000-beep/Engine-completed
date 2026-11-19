@@ -131,6 +131,11 @@ pub struct ExportReport {
     pub settings_hash: String,
     pub output_hash: String,
     pub ffmpeg_version: String,
+    /// The ring capacity THIS run actually built. An invariance test alone cannot
+    /// tell a consumed tunable from an ignored one - identical bytes are what BOTH
+    /// produce - so the artifact states the number it used and
+    /// `export_refuses_zero_readback_slots` proves the value reached the ring.
+    pub readback_slots: u32,
     /// Which device drew the frames, as `"<DeviceType>: <name>"`. The report used
     /// to be silent about it, which meant an export produced on the integrated
     /// GPU was indistinguishable from one produced on the discrete card. The

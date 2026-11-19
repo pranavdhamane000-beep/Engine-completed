@@ -19,6 +19,10 @@ pub mod components;
 pub mod error;
 pub mod evaluator;
 pub mod events;
+/// Range/priority resolution for authored close-up cel overrides (spec §41).
+pub mod face_cel_override;
+/// Cel-name → asset resolution and the per-frame published cel.
+pub mod face_state;
 pub mod hierarchy;
 pub mod properties;
 pub mod snapshot;

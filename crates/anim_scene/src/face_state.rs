@@ -1,0 +1,118 @@
+//! The scene-layer publication of a resolved close-up cel (spec §41's
+//! `anim_scene/src/face_state.rs`, deferred by ADR-0017 and landed here).
+//!
+//! One step above [`crate::face_cel_override`]: after the covering record is
+//! chosen, its `CelRef` — a string, because that is what the spec's cel identity
+//! is — has to become an `AssetId` the renderer can sample from the atlas. That
+//! resolution is where the authored document can be wrong in ways a range check
+//! cannot see (name absent, name shared by two assets, name pointing at a WAV),
+//! and every one of those is a typed refusal naming what it found.
+//!
+//! Resolution goes through `AssetManifestEntry::display_name`, which the asset
+//! layer documents as "Display metadata only — NEVER used for storage paths".
+//! That is the only human-authored string identity a `CelRef` can match, so the
+//! alternative is not a better lookup but no lookup at all; what makes it safe is
+//! [`CelOverrideError::CelNameCollision`], which refuses rather than picking one.
+
+use crate::face_cel_override::{select_covering, CelOverrideError};
+use anim_assets::{AssetKind, AssetManifest};
+use anim_core::{AssetId, FramePos, NodeId};
+use anim_project::schema::face_data::FaceData;
+use anim_project::schema::face_override::{
+    CelRef, DeformMask, FaceCelBlend, FaceCelLayer, OverrideId,
+};
+use std::collections::BTreeMap;
+
+/// Cel-name → asset lookup, built once per run from the asset manifest.
+///
+/// Values are vectors on purpose: a name is allowed to collide, and the collision
+/// has to be reported rather than resolved by whichever `AssetId` sorts first.
+/// The manifest is a `BTreeMap` keyed by `AssetId`, so each vector is already in
+/// ascending id order and the refusal that prints it is deterministic.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CelAssetIndex {
+    by_name: BTreeMap<String, Vec<(AssetId, AssetKind)>>,
+}
+
+impl CelAssetIndex {
+    /// Index every manifest entry by its display name.
+    pub fn from_manifest(manifest: &AssetManifest) -> Self {
+        let mut by_name: BTreeMap<String, Vec<(AssetId, AssetKind)>> = BTreeMap::new();
+        for (id, entry) in manifest.records.iter() {
+            by_name.entry(entry.display_name.clone()).or_default().push((*id, entry.kind));
+        }
+        Self { by_name }
+    }
+
+    fn lookup(&self, cel: &CelRef) -> &[(AssetId, AssetKind)] {
+        self.by_name.get(cel.0.as_str()).map(Vec::as_slice).unwrap_or(&[])
+    }
+}
+
+/// What the renderer is told to draw for one frame of one face.
+///
+/// `source` is kept so a refusal or a review note can point back at the exact
+/// authored record, and `cull_mask` is kept because publishing a mask that
+/// ADR-0028 went to the trouble of storing and then dropping it at the next layer
+/// would repeat the defect that ADR recorded.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PublishedCelOverride {
+    /// The frame this was resolved for.
+    pub at: FramePos,
+    /// The scene node the cel replaces artwork on.
+    pub target: NodeId,
+    /// The authored record that won.
+    pub record: OverrideId,
+    /// The cel name as authored, retained beside the resolved id.
+    pub cel: CelRef,
+    /// The image asset to sample.
+    pub asset: AssetId,
+    pub layer: FaceCelLayer,
+    pub blend: FaceCelBlend,
+    pub cull_mask: DeformMask,
+}
+
+/// Resolve the close-up cel for one frame, or explain why there isn't one.
+///
+/// `Ok(None)` is the ordinary path: no authored record covers this frame, so the
+/// node draws its own artwork. Every `Err` is a document the author believes is
+/// finished and the engine cannot draw.
+pub fn publish_face_cel(
+    face: &FaceData,
+    index: &CelAssetIndex,
+    at: FramePos,
+) -> Result<Option<PublishedCelOverride>, CelOverrideError> {
+    let Some(record) = select_covering(&face.overrides, at)? else {
+        return Ok(None);
+    };
+    let target =
+        face.target_node.ok_or(CelOverrideError::NoTargetNode { record: record.id })?;
+    let (asset, kind) = match index.lookup(&record.cel) {
+        [] => {
+            return Err(CelOverrideError::CelUnresolved {
+                record: record.id,
+                cel: record.cel.clone(),
+            })
+        }
+        [(asset, kind)] => (*asset, *kind),
+        many => {
+            return Err(CelOverrideError::CelNameCollision {
+                cel: record.cel.clone(),
+                ids: many.iter().map(|(id, _)| *id).collect(),
+            })
+        }
+    };
+    if kind != AssetKind::Image {
+        return Err(CelOverrideError::CelNotImage { cel: record.cel.clone(), asset, kind });
+    }
+    Ok(Some(PublishedCelOverride {
+        at,
+        target,
+        record: record.id,
+        cel: record.cel.clone(),
+        asset,
+        layer: record.layer,
+        blend: record.blend.clone(),
+        cull_mask: record.cull_mask,
+    }))
+}

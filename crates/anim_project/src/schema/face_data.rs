@@ -53,6 +53,19 @@ pub struct FaceData {
     /// disk, which is also why no schema-version bump accompanies it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub overrides: Vec<FaceCelOverride>,
+    /// Which scene node the close-up cels are artwork FOR.
+    ///
+    /// `FaceData` is project-level — one face per document — while a cel has to
+    /// land on one drawable node, and nothing in the model connected the two:
+    /// `EvaluatedNode` carries a transform, an opacity and an asset, and a
+    /// `FaceCelOverride` carries a `layer` (Brow/Mouth/…) that names a face part,
+    /// not a node. Without this link a resolved cel has nowhere to draw, so the
+    /// export could only ever guess. `None` means the project has no close-up
+    /// target and an authored override is then a refusal rather than a no-op.
+    ///
+    /// Same byte-neutrality rule as `overrides`: absent when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_node: Option<anim_core::NodeId>,
     /// The imported dialogue script and its viseme cues.
     #[serde(default)]
     pub dialogue: DialogueScript,
@@ -89,6 +102,7 @@ impl Default for FaceData {
             timeline: FaceTimeline::new(),
             cels: FaceCelLibrary::new(),
             overrides: Vec::new(),
+            target_node: None,
             dialogue: DialogueScript::new(),
             baseline_preset: None,
             baseline_intensity: 1.0,
@@ -135,6 +149,7 @@ impl FaceData {
             && self.timeline.lanes.is_empty()
             && self.cels.is_empty()
             && self.overrides.is_empty()
+            && self.target_node.is_none()
             && self.dialogue.lines.is_empty()
             && self.baseline_preset.is_none()
             && self.blinks.is_empty()

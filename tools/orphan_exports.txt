@@ -16,6 +16,22 @@
 #   * an entry HERE that no longer orphaned fails the gate, so the register must
 #     be pruned and can only shrink deliberately.
 #
+# Measured 2026-11-19 with: tools/verify_release.ps1 -DeadSurfaceReport  (WP23 Slice E1a-2a part 1, scene cel resolution)
+#   declared pub items      2584
+#   consumed cross-crate    1106
+#   internal-only           1384
+#   orphans (this file)      94
+# +8 declared, +8 internal-only, +0 cross-crate. The eight are `select_covering`,
+# `CelAssetIndex` + `from_manifest`, `PublishedCelOverride` and its six published
+# fields' owning item plus `CelOverrideError`'s variants - and the split is the
+# finding, not the total: nothing new is named from another crate, because the only
+# consumer so far is `crates/anim_scene/tests/face_cel_select.rs`. In this register
+# "internal-only" is the honest label for SHIPPED BUT NOT WIRED, and the count says
+# it without anyone having to remember the roadmap: ADR-0028 D6 recorded the mask as
+# stored-but-inert, and it is still inert one layer up. The next increment (the
+# export calling `publish_face_cel`, then `face_draw.rs` drawing it) has to move
+# cross-crate up from 1106 - if it lands and that number does not move, the wiring is
+# not real and this line is the evidence.
 # Measured 2026-11-19 with: tools/verify_release.ps1 -DeadSurfaceReport  (WP23 Slice E1a-1, face cel override records)
 #   declared pub items      2576
 #   consumed cross-crate    1106

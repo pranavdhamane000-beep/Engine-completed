@@ -30,3 +30,4 @@
 | [0026](0026_readback_slots_consumed.md) | WP23 Slice D readback-slot ring capacity as a live input (#20) | 2026-11-19 |
 | [0027](0027_artwork_atlas_substrate.md) | WP23 Slice E0 artwork atlas: the renderer samples for the first time | 2026-11-19 |
 | [0028](0028_face_cel_override_records.md) | WP23 Slice E1a-1 face cel override records keep their fields | 2026-11-19 |
+| [0029](0029_face_cel_resolution.md) | WP23 Slice E1a-2a scene-layer cel resolution (range/priority, refusal over guessing) | 2026-11-19 |

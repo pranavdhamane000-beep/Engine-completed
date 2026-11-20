@@ -56,6 +56,16 @@ pub enum FaceError {
     #[error("ambiguous face cel override {id:?}")]
     AmbiguousOverride { id: OverrideId },
 
+    /// A checkpointed face stream refuses to seed this stage (#29-R2,
+    /// spec §41:2470). Either the signature disagrees with its own key
+    /// material (re-keyed or corrupted epoch) or the snapshot belongs to
+    /// ANOTHER character. Either way the caller must replay forward from a
+    /// position that verifies — the sentence's mandated response — rather
+    /// than resume a stream whose draws no longer describe the blink
+    /// sequence about to continue from it.
+    #[error("blink stream mismatch on checkpoint restore: {reason}")]
+    StreamMismatch { reason: &'static str },
+
     /// The face state contains a non-finite value.
     #[error("non-finite face state in {context}")]
     NonFiniteState { context: String },

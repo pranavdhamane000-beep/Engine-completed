@@ -8,7 +8,9 @@
 
 use crate::clock::SimTick;
 use crate::error::{SimError, SimResult};
-use crate::state::{Particle, SimState, Spring, SpringBody, SIM_ALGORITHM_VERSION};
+use crate::state::{
+    FaceStreamState, Particle, SimState, Spring, SpringBody, SIM_ALGORITHM_VERSION,
+};
 use anim_assets::ContentHash;
 use anim_core::domain_hash;
 use std::collections::BTreeMap;
@@ -53,6 +55,9 @@ pub struct Checkpoint {
     pub event_cursor: u64,
     /// Gravity at capture (f32 bit patterns).
     pub gravity: [u32; 3],
+    /// The face stream position at capture (#29-R2); `None` for every
+    /// pre-R2 and face-less drive, encoding ZERO payload bytes for it.
+    pub face: Option<FaceStreamState>,
 }
 
 /// Encode a SimState into the canonical byte sequence for hashing/checkpointing.
@@ -157,6 +162,50 @@ pub fn encode_state(state: &SimState) -> Vec<u8> {
         buf.extend_from_slice(&v.to_bits().to_le_bytes());
     }
 
+    // #29-R2 GATED APPEND (ADR-0032): the face-stream block exists ONLY when
+    // this drive carries a face stream. Pre-R2 payloads end after gravity, so
+    // for every face-less state the bytes — and with them the §20.7 pins and
+    // the G4 seek-path digests — are unchanged. This is a RULE, not an
+    // accident: an unconditional presence byte here would move every pinned
+    // hash in the repo (the cross_process test is the canary that says so
+    // within seconds). The 0xF1 marker labels the block for any future
+    // reader; nothing decodes this stream today (verification RE-ENCODES from
+    // typed fields), so there is no length discipline to satisfy — a fact
+    // ADR-0032 records as the known limitation if Checkpoint is ever
+    // persisted.
+    if let Some(face) = &state.face {
+        buf.push(0xF1);
+        buf.extend_from_slice(&face.version.to_le_bytes());
+        buf.extend_from_slice(&face.character_id.to_le_bytes());
+        buf.extend_from_slice(&face.epoch.to_le_bytes());
+        buf.extend_from_slice(&face.draws.to_le_bytes());
+        buf.extend_from_slice(&face.rate_multiplier.to_bits().to_le_bytes());
+        buf.extend_from_slice(&face.next_start.frame().to_le_bytes());
+        buf.extend_from_slice(&face.next_start.subframe().num().to_le_bytes());
+        buf.extend_from_slice(&face.next_start.subframe().den().to_le_bytes());
+        buf.push(face.lod);
+        match &face.active {
+            None => buf.push(0),
+            Some(ev) => {
+                buf.push(1);
+                buf.extend_from_slice(&ev.start.frame().to_le_bytes());
+                buf.extend_from_slice(&ev.start.subframe().num().to_le_bytes());
+                buf.extend_from_slice(&ev.start.subframe().den().to_le_bytes());
+                let kind = match ev.kind {
+                    anim_project::schema::face_blink::BlinkKind::Full => 0u8,
+                    anim_project::schema::face_blink::BlinkKind::Half => 1,
+                    anim_project::schema::face_blink::BlinkKind::Micro => 2,
+                };
+                buf.push(kind);
+                buf.extend_from_slice(&ev.amplitude.to_bits().to_le_bytes());
+                for v in [ev.close_frames, ev.hold_frames, ev.open_frames] {
+                    buf.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+        }
+        buf.extend_from_slice(&face.stream_signature.to_le_bytes());
+    }
+
     buf
 }
 
@@ -184,6 +233,7 @@ pub fn capture_checkpoint(state: &SimState) -> SimResult<Checkpoint> {
         next_ordinal: state.next_ordinal.clone(),
         event_cursor: state.event_cursor,
         gravity: state.gravity.map(|v| v.to_bits()),
+        face: state.face.clone(),
     })
 }
 
@@ -191,6 +241,20 @@ pub fn capture_checkpoint(state: &SimState) -> SimResult<Checkpoint> {
 /// detection: recomputes from the FIELDS and compares against the
 /// capture-time hash stored IN the checkpoint).
 pub fn verify_checkpoint(chk: &Checkpoint) -> SimResult<()> {
+    // §41:2470 ("Blink stream mismatch forces checkpoint replay") lands
+    // HERE, at the one gate every consumer already passes through —
+    // restore, the cache, and seek's corrupted-suffix discards. A face
+    // block whose signature disagrees with its own key material fails
+    // BEFORE its state can be trusted; the holder then replays from a
+    // position that does verify, which is what the sentence obliges.
+    if let Some(face) = &chk.face {
+        if !face.verify_blink_stream() {
+            return Err(SimError::BlinkStreamMismatch {
+                tick: chk.tick.0,
+                epoch: face.epoch,
+            });
+        }
+    }
     // Reconstruct a minimal SimState for hashing — the hash deliberately
     // EXCLUDES the clock (it is configuration, not evolving state; the
     // clock is revalidated from context at restore). Only the evolve-
@@ -215,6 +279,7 @@ pub fn verify_checkpoint(chk: &Checkpoint) -> SimResult<()> {
             f32::from_bits(chk.gravity[1]),
             f32::from_bits(chk.gravity[2]),
         ],
+        face: chk.face.clone(),
     };
     let actual = encode_state_hash(&state)?;
     if chk.hash != actual {
@@ -276,6 +341,7 @@ pub fn restore_checkpoint(
             f32::from_bits(chk.gravity[1]),
             f32::from_bits(chk.gravity[2]),
         ],
+        face: chk.face.clone(),
     })
 }
 

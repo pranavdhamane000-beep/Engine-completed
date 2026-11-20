@@ -284,6 +284,14 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
                 }
                 None => None,
             };
+            // #29-R2: the solved stream position rides the sim state, so any
+            // checkpoint taken from this state (and, for face-bearing scenes,
+            // any canonical-hash fold of it) covers the blink stream. The
+            // stamp costs one small clone per frame and changes NOTHING for
+            // face-less drives - they never enter this branch.
+            if let Some(out) = &face_out {
+                state.face = Some(out.stream.clone());
+            }
             if job.face_strict {
                 if let (Some(cel), Some(out)) = (&cel, &face_out) {
                     crate::face_gate::check_strict(

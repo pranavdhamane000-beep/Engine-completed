@@ -13,7 +13,7 @@
 //! `FaceSolution`; nothing here touches `SimState`, so every §20.7 hash is
 //! unmoved by construction (`checkpoint::encode_state` is a fixed field list).
 
-use super::{eval_face, FaceContext, FaceResult, FaceSolution, FaceSolverState};
+use super::{eval_face, FaceContext, FaceLod, FaceResult, FaceSolution, FaceSolverState};
 use anim_core::FramePos;
 use anim_project::schema::face_data::FaceData;
 use anim_project::schema::face_rig::FaceRig;
@@ -55,6 +55,68 @@ impl FaceSolveStage {
     /// handing out a different rig here would mis-index every zone sum.
     pub fn rig(&self) -> &FaceRig {
         &self.rig
+    }
+
+    /// Snapshot the stage's stream position into the sim-owned plain-data
+    /// block (spec §41 line 2429: seed, epoch and consumed draws are what a
+    /// checkpoint must carry). The signature is computed from the SAME key
+    /// material being stored — not copied from a cache — so a restore
+    /// verifies the epoch↔signature RELATIONSHIP, which is the only thing
+    /// that can actually be corrupted.
+    pub fn snapshot(&self) -> anim_sim::state::FaceStreamState {
+        anim_sim::state::FaceStreamState {
+            version: anim_sim::state::FaceStreamState::VERSION,
+            character_id: self.context.character_id,
+            epoch: self.state.blink.epoch,
+            draws: self.state.blink.draws,
+            active: self.state.blink.active.clone(),
+            rate_multiplier: self.state.blink.rate_multiplier,
+            next_start: self.state.blink.next_start,
+            lod: self.state.lod as u8,
+            stream_signature: anim_project::schema::face_blink::blink_stream_signature(
+                self.context.character_id,
+                self.state.blink.epoch,
+            ),
+        }
+    }
+
+    /// Seed the stage from a checkpointed stream. Both refusal paths return
+    /// `StreamMismatch` — spec §41 line 2470's "mismatch forces checkpoint
+    /// replay" resolves in the CALLER as a fresh forward solve (which the
+    /// `solve_at` reset rule already performs); what must never happen is a
+    /// silent resume from a stream position the checkpoint cannot vouch for.
+    pub fn restore(&mut self, stream: &anim_sim::state::FaceStreamState) -> FaceResult<()> {
+        use super::FaceError;
+        use anim_project::schema::face_blink::blink_stream_signature;
+        if stream.character_id != self.context.character_id {
+            return Err(FaceError::StreamMismatch {
+                reason:
+                    "the snapshot belongs to a different character than this stage solves",
+            });
+        }
+        let expected = blink_stream_signature(stream.character_id, stream.epoch);
+        if expected != stream.stream_signature {
+            return Err(FaceError::StreamMismatch {
+                reason: "the stored signature disagrees with (character_id, epoch) - \
+                         re-keyed or corrupted",
+            });
+        }
+        self.state.blink.epoch = stream.epoch;
+        self.state.blink.draws = stream.draws;
+        self.state.blink.active = stream.active.clone();
+        self.state.blink.rate_multiplier = stream.rate_multiplier;
+        self.state.blink.next_start = stream.next_start;
+        self.state.lod = match stream.lod {
+            0 => FaceLod::L0,
+            1 => FaceLod::L1,
+            2 => FaceLod::L2,
+            _ => FaceLod::L3,
+        };
+        // The next position opens a FORWARD run from the restored draws
+        // count; `last` resets so the repeated/backward rule does not
+        // discard the stream position we just installed.
+        self.last = None;
+        Ok(())
     }
 
     /// Solve one frame position, advancing the shared solver state.

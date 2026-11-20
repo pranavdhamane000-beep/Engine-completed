@@ -70,6 +70,12 @@ pub struct FaceSolveOutput {
     /// before the cel path culls. Identity or empty by default - an
     /// unbound/weightless face plans nothing.
     pub deform: anim_scene::face_deform::FaceDeformPacket,
+    /// The stream position AFTER this solve (#29-R2). The driver stamps it
+    /// into `SimState.face`, which is how a checkpoint — and, for
+    /// face-bearing scenes, the §20.7 fold — comes to cover the blink
+    /// stream, and how `restore` can hand it back. Face-less drives never
+    /// see this type at all: their state encodes zero extra bytes.
+    pub stream: anim_sim::state::FaceStreamState,
 }
 
 pub trait FaceOracle {

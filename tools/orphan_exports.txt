@@ -16,6 +16,18 @@
 #   * an entry HERE that no longer orphaned fails the gate, so the register must
 #     be pruned and can only shrink deliberately.
 #
+# Measured 2026-11-21 with: tools/verify_release.ps1 -DeadSurfaceReport (WP23 Slice E2a, #29-R2 face-stream checkpoint)
+#   declared pub items      2614
+#   consumed cross-crate    1144
+#   internal-only           1376
+#   orphans (this file)      94
+# +5 declared, +5 cross-crate (FaceStreamState + snapshot/restore named by
+# anim_character and anim_headless across the ADR-0030 seam), internal-only and
+# orphans unmoved. The checkpoint block encodes ONLY when a face stream is
+# present; the seven G4 pinned hashes, the §20.7 digest pins and every golden
+# sat GREEN UNCHANGED through the gated append (cross_process was the seconds-
+# long canary for exactly this rule - ADR-0032 D1). ADR-0031's block above
+# records its own identity; this one's: 1144 + 1376 + 94 = 2614.
 # Measured 2026-11-21 with: tools/verify_release.ps1 -DeadSurfaceReport (WP23 Slice E1d, #29-R4 face-deform draw packet)
 #   declared pub items      2609
 #   consumed cross-crate    1139

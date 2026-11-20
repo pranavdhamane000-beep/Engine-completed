@@ -30,6 +30,13 @@ pub enum SimError {
          refusing to replay state produced by a different simulation version"
     )]
     CheckpointVersionMismatch { tick: i64, field: &'static str, found: u32, expected: u32 },
+    #[error(
+        "blink stream mismatch in the face checkpoint at tick {tick} (epoch {epoch}): \
+         the stored signature disagrees with blink_stream_signature(character_id, epoch), \
+         so this snapshot's key material was re-keyed or corrupted - spec §41 forces \
+         checkpoint replay from a position that verifies instead"
+    )]
+    BlinkStreamMismatch { tick: i64, epoch: u32 },
     #[error("unsupported random algorithm version: {0}")]
     UnsupportedRandomAlgorithm(u32),
     #[error("invalid random lane {0} (must be 0..=3)")]

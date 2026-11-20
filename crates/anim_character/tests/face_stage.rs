@@ -139,3 +139,91 @@ fn the_stage_delegates_to_eval_face_exactly() {
         );
     }
 }
+
+/// #29-R2, spec §41:2429's promise in one test: a stream restored from a
+/// mid-run snapshot continues EXACTLY as the uninterrupted run — blinks and
+/// all. The dense profile is load-bearing: without an actual blink firing,
+/// "continuity" would be a claim about a stream that never moved, which is
+/// the vacuity the assert below refuses.
+#[test]
+fn a_restored_stream_continues_exactly_where_the_snapshot_left_it() {
+    use anim_project::schema::face_blink::BlinkProfile;
+    let mut doc = face_document(true);
+    doc.face.blink_profile = BlinkProfile {
+        base_interval_frames: 4.0,
+        interval_jitter: 0.0,
+        close_frames: 1,
+        hold_frames: 0,
+        open_frames: 1,
+        first_delay_frames: 2,
+    };
+    let mut a = FaceSolveStage::from_face_data(&doc.face).expect("stage a");
+    let mut continuous = Vec::new();
+    let mut snapshot_at_five = None;
+    for frame in 0..12i64 {
+        let at = FramePos::from_f64(frame as f64);
+        let s = a.solve_at(at).expect("solve a");
+        if frame == 5 {
+            snapshot_at_five = Some(a.snapshot());
+        }
+        continuous.push(s);
+    }
+    assert!(
+        continuous.iter().any(|s| s.blink.active.is_some()),
+        "the dense profile never blinked - the continuity claim below is vacuous"
+    );
+    let snap = snapshot_at_five.expect("snapshot at frame 5");
+    assert!(
+        snap.draws > 0,
+        "the snapshot predates any blink draw - restore proves nothing"
+    );
+
+    let mut b = FaceSolveStage::from_face_data(&doc.face).expect("stage b");
+    b.restore(&snap).expect("a self-consistent snapshot restores");
+    assert_eq!(
+        b.snapshot(),
+        snap,
+        "restore must actually SEED the stream - continuity alone cannot tell a \n         seeded stage from a regenerating one, because advance_blink replays \n         deterministically either way (§41:2429 checkpoints the position for a \n         reason)"
+    );
+    for frame in 6..12i64 {
+        let at = FramePos::from_f64(frame as f64);
+        let sb = b.solve_at(at).expect("solve b");
+        assert_eq!(
+            sb, continuous[frame as usize],
+            "frame {frame} diverged after restore - a checkpointed stream must \
+             replay tail-identical, that is the whole §41:2429 promise"
+        );
+    }
+}
+
+#[test]
+fn restore_refuses_a_rekeyed_epoch_and_a_foreign_character() {
+    let doc = face_document(true);
+    let mut stage = FaceSolveStage::from_face_data(&doc.face).expect("stage");
+    stage.solve_at(FramePos::from_f64(0.0)).expect("solve");
+    let snap = stage.snapshot();
+
+    let mut rekeyed = snap.clone();
+    rekeyed.epoch = snap.epoch ^ 0b1010; // signature no longer describes the epoch
+    let err = stage
+        .restore(&rekeyed)
+        .expect_err("a re-keyed epoch must refuse to seed the stream");
+    assert!(
+        err.to_string().contains("blink stream mismatch"),
+        "the refusal must name the §41:2470 condition, got: {err}"
+    );
+
+    let mut foreign = snap.clone();
+    foreign.character_id = 4242;
+    // Re-signed for its OWN key material, so only the character check can
+    // catch it - the stream is internally consistent but belongs elsewhere.
+    foreign.stream_signature =
+        anim_project::schema::face_blink::blink_stream_signature(4242, foreign.epoch);
+    let err = stage
+        .restore(&foreign)
+        .expect_err("a foreign character's stream must refuse to seed");
+    assert!(
+        err.to_string().contains("different character"),
+        "the character refusal must say so, got: {err}"
+    );
+}

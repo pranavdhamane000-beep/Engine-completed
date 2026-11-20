@@ -325,6 +325,7 @@ impl anim_export::FaceOracle for StageOracle {
                 cel_key_resolved: solution.override_key.is_some(),
             },
             deform,
+            stream: self.stage.snapshot(),
         })
     }
 }

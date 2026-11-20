@@ -59,6 +59,7 @@ param(
     [switch]$SelfTest,
     [switch]$DeadSurfaceReport,
     [switch]$DataReport,
+    [switch]$PackagingReport,
     [string]$TargetDir = "D:\spare\anim_engine_target",
     [string]$PackageDir = "D:\spare\anim_engine_package"
 )
@@ -418,6 +419,166 @@ function Test-ClippyCeiling {
     }
     Write-Pass "clippy warnings $Measured == ceiling $ceiling"
     return $true
+}
+
+function Get-PackageCertifyCommit {
+    param([string]$Root)
+    try {
+        $git = Invoke-Logged -FilePath 'git' -Arguments @('-C', $Root, 'rev-parse', '--verify', 'HEAD')
+        $ids = @($git.Lines | Where-Object { $_ -match '^[0-9a-f]{40}$' })
+        if ($git.Exit -eq 0 -and $ids.Count -eq 1) { return $ids[0] }
+    } catch {
+        # The provenance check reports failed native command launches as well.
+    }
+    return '<HEAD unavailable>'
+}
+
+function Test-PackageProvenance {
+    <#
+        ORDERING PROOF (required change R1, restated for the in-run-staging
+        design of 2026-11-20 - the ordering is not merely "after the build"):
+        inside one full-gate run the steps land in this order:
+          [1] release build (cargo build --workspace --locked --release)
+          [2] release test suite - the LAST step that can invoke rustc/link.
+              Measured 2026-11-20 (issue #43): `cargo test --release --no-run`
+              alone rewrites target/release/anim_headless.exe at COMPILE time
+              (new hash, +2,048 bytes), so any claim about the release binary's
+              bytes is only meaningful after this point, never across runs.
+          [3] determinism + long export launch that same path (they run on the
+              [2]-rebuilt binary - #43 measured the two build contexts to be
+              export-equivalent: identical artifact sha256 AND identical report
+              line with the output path held constant)
+          [4] in-run staging (Stage-PackageInRun -> packaging/windows/layout.ps1)
+              copies the [2]/[3] bytes into a FRESH GUID-named directory
+          [5] Test-PackagingLayout hashes the staged files against the manifest
+              layout.ps1 wrote in [4]
+          [6] this function, comparing the staged package against the release
+              directory and the run's own HEAD fingerprint.
+        No cargo build step runs between [2] and [6]. If a future edit moves any
+        build step after [4], or adds an entry point that reaches this function
+        without [1]-[4] having run in the SAME process, the byte comparison
+        silently degrades to "matches whatever is in target/release now" -
+        which is exactly the defect class #38 found. Keep the order.
+
+        CROSS-RUN RESIDUAL (required change R3): provenance binds
+        package -> build dir AT COMPARISON TIME. A package certified in run N is
+        only re-certifiable in run N+1 if nothing rebuilt between them - and on
+        this machine rebuilds of identical source produce DIFFERENT bytes (five
+        distinct hashes from commit f9cbaf7 on 2026-11-20), so "same bytes later"
+        is not a goal that can be met. Provenance therefore means "bytes
+        produced by THIS run", and that is why layout.ps1 refusing an existing
+        -OutDir is load-bearing, not fussiness. A -PackagingReport run against a
+        directory staged earlier checks the recorded commit and dirty flag, but
+        its byte pairs against the live release dir are a point-in-time claim
+        about the CURRENT directory contents, not about the staging moment.
+        The same qualification applies to Test-PackagingLayout's
+        file-vs-manifest hashes: sound inside one run, noise across runs.
+    #>
+    param(
+        [string]$Root = $RepoRoot,
+        [string]$PackagePath = $PackageDir,
+        [string]$ReleaseDir = (Join-Path $TargetDir 'release'),
+        [string]$CertifyCommit = '',
+        [switch]$WarnOnly
+    )
+    $problems = @()
+    $evidence = @()
+    $manifestPath = Join-Path $PackagePath 'manifest.json'
+    try {
+        if (-not (Test-Path -LiteralPath $manifestPath -ErrorAction Stop)) { return $true }
+        $json = Get-Content -LiteralPath $manifestPath -Raw -ErrorAction Stop
+        $m = ConvertFrom-Json -InputObject $json -ErrorAction Stop
+        if ($m -isnot [pscustomobject] -or $json.TrimStart()[0] -ne '{') {
+            throw 'expected a JSON object'
+        }
+        if ([string]::IsNullOrWhiteSpace($CertifyCommit)) {
+            $CertifyCommit = Get-PackageCertifyCommit -Root $Root
+        }
+        $recorded = '<missing>'
+        if (Test-FieldPresent -Object $m -Name 'engine_commit') {
+            $recorded = [string]$m.engine_commit
+            if ([string]::IsNullOrWhiteSpace($recorded)) { $recorded = '<empty>' }
+        }
+        if ($CertifyCommit -notmatch '^[0-9a-f]{40}$' -or $recorded -ne $CertifyCommit) {
+            $problems += "manifest engine_commit=$recorded, certified commit=$CertifyCommit"
+        }
+        if (-not (Test-FieldPresent -Object $m -Name 'source_dirty')) {
+            $problems += 'manifest records no source_dirty'
+        } elseif ($m.source_dirty -isnot [bool]) {
+            $problems += 'manifest source_dirty must be a JSON boolean'
+        } elseif ($m.source_dirty) {
+            $problems += 'staged from a dirty tree'
+        }
+        foreach ($name in @('anim_headless.exe', 'anim_app.exe')) {
+            $staged = Join-Path $PackagePath $name
+            $built = Join-Path $ReleaseDir $name
+            try {
+                foreach ($path in @($staged, $built)) {
+                    if (-not (Test-Path -LiteralPath $path -PathType Leaf -ErrorAction Stop)) {
+                        throw "required executable missing at $path"
+                    }
+                }
+                $a = (Get-FileHash -LiteralPath $staged -Algorithm SHA256 -ErrorAction Stop).Hash
+                $b = (Get-FileHash -LiteralPath $built -Algorithm SHA256 -ErrorAction Stop).Hash
+                $pair = "$name SHA256 staged=$a release=$b"
+                if ($a -ne $b) { $problems += $pair } else { $evidence += $pair }
+            } catch {
+                $problems += "cannot compare $name ($($_.Exception.Message))"
+            }
+        }
+    } catch {
+        $problems += "cannot verify $manifestPath ($($_.Exception.Message))"
+    }
+    if ($problems.Count -eq 0) {
+        Write-Pass "package provenance commit=$CertifyCommit release=$ReleaseDir $($evidence -join ', ')"
+        return $true
+    }
+    foreach ($problem in $problems) {
+        $reason = "package provenance: $problem"
+        if ($WarnOnly) {
+            Write-Warn $reason
+            $script:Skipped += $reason
+        } else {
+            $null = Write-Fail $reason
+        }
+    }
+    return [bool]$WarnOnly
+}
+
+function Stage-PackageInRun {
+    <#
+        Step [4] of the ordering proof in Test-PackageProvenance's header: the
+        release suite is measured to rewrite target/release/anim_headless.exe
+        (issue #43), so staging that happens BEFORE the gate cannot certify the
+        bytes the gate then runs on. Staging has to happen inside the certified
+        run, after every build step, into a directory that did not exist before
+        this call - layout.ps1 refuses an existing -OutDir, so each run gets a
+        fresh GUID-named sibling of -PackageDir and the byte comparison is
+        within-run by construction. Returns the staged directory, or $null
+        after recording the failure.
+    #>
+    param(
+        [string]$Root = $RepoRoot,
+        [string]$ReleaseTarget = $TargetDir,
+        [string]$BasePackageDir = $PackageDir
+    )
+    $out = Join-Path (Split-Path $BasePackageDir -Parent) ('anim_engine_package_run_' + [guid]::NewGuid().ToString('N'))
+    $layout = Join-Path $Root 'packaging\windows\layout.ps1'
+    $log = Join-Path $ReleaseTarget 'verify_staging.log'
+    $r = Invoke-Logged -FilePath 'powershell.exe' -Arguments @(
+        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $layout,
+        '-TargetDir', $ReleaseTarget, '-OutDir', $out
+    ) -LogPath $log
+    if ($r.Exit -ne 0) {
+        $null = Write-Fail "in-run staging failed (exit $($r.Exit)); see $log"
+        return $null
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $out 'manifest.json') -PathType Leaf)) {
+        $null = Write-Fail "in-run staging exited 0 but wrote no manifest.json in $out"
+        return $null
+    }
+    Write-Pass "package staged in-run from this run's release bytes at $out"
+    return $out
 }
 
 function Get-BinTargetsFromMetadata {
@@ -1605,6 +1766,173 @@ function Invoke-SelfTest {
     if ($script:Failures -eq 0) { $missed += "tampered package binary accepted" }
     Remove-Item -Recurse -Force $t
 
+    # 6b. package provenance, controls C1-C8 (spec: Test-PackageProvenance-plan
+    #     section 3). A fresh fixture per case; the scoped Git stub counts
+    #     attempted reads even if a future implementation discards their
+    #     result. Each strict negative mutates exactly one input from C1 and
+    #     requires exactly one failure; C3 requires the specific waiver; C8
+    #     checks for silent success on all streams.
+    foreach ($case in @('C1','C2','C3','C4','C5','C6','C7','C8')) {
+        $t = New-TempRepo
+        $savedFailures = $script:Failures
+        $savedSkipped = $script:Skipped
+        try {
+            $script:Failures = 0
+            $script:Skipped = @()
+            $commit = '1' * 40
+            $pkg = Join-Path $t 'package'
+            $rel = Join-Path $t 'release'
+            $null = [IO.Directory]::CreateDirectory($pkg)
+            $null = [IO.Directory]::CreateDirectory($rel)
+            foreach ($file in @('anim_headless.exe','anim_app.exe')) {
+                $bytes = [Text.Encoding]::ASCII.GetBytes($file)
+                [IO.File]::WriteAllBytes((Join-Path $rel $file), $bytes)
+                if ($case -eq 'C7' -and $file -eq 'anim_headless.exe') {
+                    $bytes[0] = $bytes[0] -bxor 1
+                }
+                [IO.File]::WriteAllBytes((Join-Path $pkg $file), $bytes)
+            }
+            $manifest = @{ engine_commit = $commit; source_dirty = $false }
+            switch ($case) {
+                'C2' { $manifest.engine_commit = '2' * 40 }
+                'C3' { $manifest.engine_commit = '2' * 40 }
+                'C4' { $manifest.source_dirty = $true }
+                'C5' { $null = $manifest.Remove('source_dirty') }
+                'C6' { $null = $manifest.Remove('engine_commit') }
+            }
+            if ($case -ne 'C8') {
+                $manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $pkg 'manifest.json') -Encoding utf8
+            }
+            $call = @{
+                Root = $t
+                PackagePath = $pkg
+                ReleaseDir = $rel
+                CertifyCommit = $commit
+                WarnOnly = ($case -eq 'C3')
+            }
+            $probe = @{ Reads = 0 }
+            $output = @(& {
+                function Get-PackageCertifyCommit { param($Root) $probe.Reads++; return '<unexpected read>' }
+                Test-PackageProvenance @call
+            } *>&1)
+            $returns = @($output | Where-Object { $_ -is [bool] })
+            $expectPass = $case -in @('C1','C3','C8')
+            $expectFailures = [int](-not $expectPass)
+            $expectWaivers = [int]($case -eq 'C3')
+            if ($returns.Count -ne 1 -or $returns[0] -ne $expectPass -or
+                $probe.Reads -ne 0 -or $script:Failures -ne $expectFailures -or
+                $script:Skipped.Count -ne $expectWaivers) {
+                $missed += "package provenance $case returned unexpected result, counts, or Git reads: $output"
+            }
+            if ($case -eq 'C3' -and ($script:Skipped -join ' ') -notlike '*engine_commit=*') {
+                $missed += 'package provenance C3 did not name the waived commit mismatch'
+            }
+            if ($case -eq 'C8' -and $output.Count -ne 1) {
+                $missed += 'package provenance C8 produced output besides the success boolean'
+            }
+        } finally {
+            $script:Failures = $savedFailures
+            $script:Skipped = $savedSkipped
+            # Only remove the immediate vr_selftest_* child returned by New-TempRepo.
+            $fixture = [IO.Path]::GetFullPath($t)
+            $parent = [IO.Path]::GetDirectoryName($fixture)
+            if ($parent -ne [IO.Path]::GetTempPath().TrimEnd('\') -or
+                [IO.Path]::GetFileName($fixture) -notmatch '^vr_selftest_[a-f0-9]{8}$') {
+                throw "unexpected fixture path $fixture"
+            }
+            Remove-Item -LiteralPath $fixture -Recurse -Force
+        }
+    }
+
+    # 6c. the prose list that used to live at the bottom of the spec's section 3,
+    #     now named controls (required nit N2): parse failure, empty
+    #     engine_commit, a missing executable on each side, and a live HEAD
+    #     lookup in a directory outside Git. Each strict case must return one
+    #     false and record exactly one failure; the SAME case rerun with
+    #     -WarnOnly must return true and append exactly its own reason. C13 also
+    #     pins the plan's rule that an unavailable launch fingerprint fails on a
+    #     valid package even if a later live lookup would succeed.
+    foreach ($case in @('C9','C10','C11','C12','C13')) {
+        $t = New-TempRepo
+        $savedFailures = $script:Failures
+        $savedSkipped = $script:Skipped
+        try {
+            $commit = '1' * 40
+            $pkg = Join-Path $t 'package'
+            $rel = Join-Path $t 'release'
+            $null = [IO.Directory]::CreateDirectory($pkg)
+            $null = [IO.Directory]::CreateDirectory($rel)
+            foreach ($file in @('anim_headless.exe','anim_app.exe')) {
+                $bytes = [Text.Encoding]::ASCII.GetBytes($file)
+                [IO.File]::WriteAllBytes((Join-Path $rel $file), $bytes)
+                [IO.File]::WriteAllBytes((Join-Path $pkg $file), $bytes)
+            }
+            @{ engine_commit = $commit; source_dirty = $false } |
+                ConvertTo-Json | Set-Content -LiteralPath (Join-Path $pkg 'manifest.json') -Encoding utf8
+            switch ($case) {
+                'C9'  { Set-Content -LiteralPath (Join-Path $pkg 'manifest.json') -Value 'not json at all' -Encoding utf8 }
+                'C10' { @{ engine_commit = ''; source_dirty = $false } |
+                            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $pkg 'manifest.json') -Encoding utf8 }
+                'C11' { Remove-Item -LiteralPath (Join-Path $pkg 'anim_headless.exe') -Force }
+                'C12' { Remove-Item -LiteralPath (Join-Path $rel 'anim_headless.exe') -Force }
+            }
+            $commitArg = if ($case -eq 'C13') { Get-PackageCertifyCommit -Root $t } else { $commit }
+            if ($case -eq 'C13' -and $commitArg -ne '<HEAD unavailable>') {
+                $missed += "package provenance C13: a live HEAD lookup outside a Git directory returned '$commitArg' instead of the unavailable sentinel"
+            }
+            $script:Failures = 0
+            $script:Skipped = @()
+            $strict = Test-PackageProvenance -Root $t -PackagePath $pkg -ReleaseDir $rel -CertifyCommit $commitArg
+            if ($strict -ne $false -or $script:Failures -ne 1 -or $script:Skipped.Count -ne 0) {
+                $missed += "package provenance $case strict pass returned $strict with $($script:Failures) failure(s), expected exactly one"
+            }
+            $script:Failures = 0
+            $script:Skipped = @()
+            $waived = Test-PackageProvenance -Root $t -PackagePath $pkg -ReleaseDir $rel -CertifyCommit $commitArg -WarnOnly
+            if ($waived -ne $true -or $script:Failures -ne 0 -or $script:Skipped.Count -ne 1) {
+                $missed += "package provenance $case waiver pass returned $waived with $($script:Skipped.Count) skipped reason(s), expected true with exactly one"
+            }
+            if (($script:Skipped -join ' ') -notlike 'package provenance:*') {
+                $missed += "package provenance $case waiver did not name its reason: '$($script:Skipped -join '; ')'"
+            }
+        } finally {
+            $script:Failures = $savedFailures
+            $script:Skipped = $savedSkipped
+            $fixture = [IO.Path]::GetFullPath($t)
+            $parent = [IO.Path]::GetDirectoryName($fixture)
+            if ($parent -ne [IO.Path]::GetTempPath().TrimEnd('\') -or
+                [IO.Path]::GetFileName($fixture) -notmatch '^vr_selftest_[a-f0-9]{8}$') {
+                throw "unexpected fixture path $fixture"
+            }
+            Remove-Item -LiteralPath $fixture -Recurse -Force
+        }
+    }
+
+    # 6d. C14: the in-run staging WIRING, not just the checker. Same defect
+    #     class Test-BinTargetCoverage guards for the probes: a claim about
+    #     what the gate RUNS must not live only in a comment, because deleting
+    #     the step would leave every unit control above still green while the
+    #     full gate silently stopped staging (which is how -SkipLongExport
+    #     stayed inert once). MEASURED LIMIT, found by planting this very
+    #     control: a bare substring search is fooled by the call's own text
+    #     surviving in a comment - commenting the stage call out kept C14
+    #     green. So every pattern below must match the ACTIVE CALL FORM at the
+    #     start of a line. These are tripwires against accidental deletion, not
+    #     defences against deliberate forgery; the behavioural guarantee stays
+    #     the full-gate in-run staging line plus the strict provenance check.
+    #     (The older Test-BinTargetCoverage guards share the comment loophole;
+    #     named as a residual rather than silently left alone.)
+    $vrText = Get-Content -LiteralPath $PSCommandPath -Raw
+    if ($vrText -notmatch "(?m)^\s*\`$runPackageDir\s*=\s*Stage-PackageInRun -Root") {
+        $missed += "the gate no longer has an active Stage-PackageInRun assignment - in-run staging was deleted or commented out while its unit controls C1-C13 stayed green"
+    }
+    if ($vrText -notmatch "(?m)^\s*\`$null = Test-PackageProvenance -Root") {
+        $missed += "the gate no longer has an active Test-PackageProvenance call - provenance wiring was removed"
+    }
+    if ($vrText -notmatch "'packaging\\windows\\layout\.ps1'") {
+        $missed += "Stage-PackageInRun no longer names packaging\\windows\\layout.ps1 - the stager was repointed and C1-C13 cannot see it"
+    }
+
     # 7. bin target / feature coverage: an unlisted new target must fail
     $script:Failures = 0
     $null = Test-BinTargetCoverage -BinTargets @("wp00_gpu", "brand_new_bin")
@@ -2015,7 +2343,17 @@ function Invoke-SelfTest {
 
 if ($SelfTest) {
     $ok = Invoke-SelfTest
-    if (-not $ok) { Pop-Location -ErrorAction SilentlyContinue; exit 1 }
+    # A leaking control can make $ok an ARRAY (measured 2026-11-20: a bare
+    # [hashtable].Remove() in the C5/C6 arms pushed extra elements in, a
+    # planted C1 defect printed SELF-TEST DEFECT, and -SelfTest still exited
+    # 0 - a non-empty array coerces to $true, so `-not $ok` skipped the exit).
+    # Judge by BOTH the single returned verdict and the failure count that the
+    # final Write-Fail always increments.
+    $okList = @($ok)
+    if ($okList.Count -ne 1 -or $okList[0] -ne $true -or $script:Failures -gt 0) {
+        Pop-Location -ErrorAction SilentlyContinue
+        exit 1
+    }
     exit 0
 }
 
@@ -2053,11 +2391,31 @@ if ($DataReport) {
     exit 0
 }
 
+# Resolve HEAD ONCE for every entry point below so the provenance checks and
+# the printed fingerprint cannot disagree with each other.
+$script:CertifyCommit = Get-PackageCertifyCommit -Root $RepoRoot
+
+if ($PackagingReport) {
+    # Staging copies files. This fast report checks a package WITHOUT starting
+    # Cargo; provenance adds four executable hashes and the one Git read above.
+    # What the byte pairs mean across runs: Test-PackageProvenance's header.
+    $releaseDir = Join-Path $TargetDir 'release'
+    Write-Status "Repo: $RepoRoot"
+    Write-Status "Package: $PackageDir"
+    Write-Status "Release: $releaseDir"
+    Write-Status "Certified commit: $script:CertifyCommit"
+    $null = Test-PackagingLayout -Root $RepoRoot -PackagePath $PackageDir -BinariesOptional:$AllowUnstagedBinaries
+    $null = Test-PackageProvenance -Root $RepoRoot -PackagePath $PackageDir -ReleaseDir $releaseDir -CertifyCommit $script:CertifyCommit -WarnOnly:$AllowUnstagedBinaries
+    if ($script:Failures -gt 0) { exit 1 }
+    exit 0
+}
+
 Push-Location $RepoRoot
 try {
     Write-Status "=== verify_release.ps1 - spec 20.12 release gate ==="
     Write-Status "Repo: $RepoRoot"
     Write-Status "Target dir: $TargetDir"
+    Write-Status "Certified commit: $script:CertifyCommit"
     $env:CARGO_TARGET_DIR = $TargetDir
 
     $null = Test-CargoLock
@@ -2235,7 +2593,26 @@ try {
     }
 
     $null = Test-SceneManifests -Root $RepoRoot
-    $null = Test-PackagingLayout -Root $RepoRoot -PackagePath $PackageDir -BinariesOptional:$AllowUnstagedBinaries
+    if ($AllowUnstagedBinaries) {
+        # Routine flow: nothing is staged, so both checks point at -PackageDir
+        # as it exists and every provenance problem becomes a NAMED waiver.
+        # On a stale directory those waivers are the #38 finding surfacing as
+        # numbers, not a regression; the byte pairs there are cross-run noise
+        # by construction (see Test-PackageProvenance's header).
+        $null = Test-PackagingLayout -Root $RepoRoot -PackagePath $PackageDir -BinariesOptional
+        $null = Test-PackageProvenance -Root $RepoRoot -PackagePath $PackageDir -ReleaseDir (Join-Path $TargetDir 'release') -CertifyCommit $script:CertifyCommit -WarnOnly
+    } else {
+        # Full certification: staging happens HERE - after every build step of
+        # this run (step [4] of the ordering proof in Test-PackageProvenance),
+        # into a fresh GUID-named directory - so both checks run STRICT against
+        # the bytes this run produced. A stale -PackageDir can no longer be
+        # silently certified by a green banner.
+        $runPackageDir = Stage-PackageInRun -Root $RepoRoot -ReleaseTarget $TargetDir -BasePackageDir $PackageDir
+        if ($null -ne $runPackageDir) {
+            $null = Test-PackagingLayout -Root $RepoRoot -PackagePath $runPackageDir
+            $null = Test-PackageProvenance -Root $RepoRoot -PackagePath $runPackageDir -ReleaseDir (Join-Path $TargetDir 'release') -CertifyCommit $script:CertifyCommit
+        }
+    }
 
     # bin target coverage from cargo metadata (the authoritative list)
     Push-Location $RepoRoot

@@ -455,6 +455,25 @@ fn the_json_route_dispatches_the_face_commands() {
     proc.apply(env).unwrap();
     assert_eq!(proc.document().face.timeline.keys.len(), 1);
     assert_eq!(proc.document().face.timeline.keys[0], key);
+
+    // The registry arm for set_face_parts is exercised HERE, not by the typed
+    // tests: a dispatch table entry nobody sends JSON through is exactly the
+    // inert-flag defect this file's gate history is about.
+    use anim_project::schema::face_data::FacePartBinding;
+    let mut parts_payload = serde_json::json!({ "type": "set_face_parts" });
+    parts_payload["parts"] = serde_json::to_value(vec![
+        FacePartBinding { node: anim_core::NodeId::from_u128(9), mask_bit: 1 },
+        FacePartBinding { node: anim_core::NodeId::from_u128(8), mask_bit: 0 },
+    ])
+    .unwrap();
+    let command = registry::command_from_value(&parts_payload).unwrap();
+    assert_eq!(command.type_name(), "set_face_parts");
+    apply(&mut proc, "json parts", command);
+    assert_eq!(
+        proc.document().face.parts.iter().map(|p| p.mask_bit).collect::<Vec<_>>(),
+        vec![0, 1],
+        "the JSON route must reach the same canonicalising command"
+    );
 }
 
 #[test]
@@ -505,4 +524,89 @@ fn a_blink_event_can_be_added_and_removed() {
 
     proc.undo().unwrap();
     assert_eq!(proc.document().face.blinks, vec![event]);
+}
+
+/// `SetFaceParts` exists because the cull mask means nothing WITHOUT these
+/// bindings (`apply_face_cel` resolves a mask bit to a node only through them),
+/// and until this command the only writer of `FaceData.parts` was a document-
+/// editing test calling `fs::write` directly — the partial-cel route was
+/// reachable only by bypassing the single mutation boundary (spec §19).
+/// Order-normalisation is pinned for the same reason `insert_override` sorts
+/// by `id`: the saved bytes must not depend on argument order.
+#[test]
+fn face_parts_are_stored_canonically_and_undone_exactly() {
+    use anim_project::schema::face_data::FacePartBinding;
+    let mut proc = CommandProcessor::new(document());
+    let before = proc.document().face.clone();
+    let a = anim_core::NodeId::from_u128(8);
+    let b = anim_core::NodeId::from_u128(9);
+
+    apply(
+        &mut proc,
+        "parts",
+        Command::SetFaceParts {
+            parts: vec![
+                FacePartBinding { node: b, mask_bit: 1 },
+                FacePartBinding { node: a, mask_bit: 0 },
+            ],
+        },
+    );
+    assert_eq!(
+        proc.document().face.parts,
+        vec![
+            FacePartBinding { node: a, mask_bit: 0 },
+            FacePartBinding { node: b, mask_bit: 1 },
+        ],
+        "the stored list must be sorted by (mask_bit, node) regardless of argument order"
+    );
+
+    proc.undo().unwrap();
+    assert_eq!(proc.document().face, before);
+    proc.redo().unwrap();
+    assert_eq!(proc.document().face.parts.len(), 2);
+}
+
+#[test]
+fn face_parts_refusals_leave_the_document_unchanged() {
+    use anim_project::schema::face_data::FacePartBinding;
+    let a = anim_core::NodeId::from_u128(8);
+    let b = anim_core::NodeId::from_u128(9);
+    let cases: Vec<(&str, Vec<FacePartBinding>)> = vec![
+        ("mask bit outside 0..32", vec![FacePartBinding { node: a, mask_bit: 32 }]),
+        (
+            "same node bound twice",
+            vec![
+                FacePartBinding { node: a, mask_bit: 0 },
+                FacePartBinding { node: a, mask_bit: 1 },
+            ],
+        ),
+        (
+            "same bit bound twice",
+            vec![
+                FacePartBinding { node: a, mask_bit: 0 },
+                FacePartBinding { node: b, mask_bit: 0 },
+            ],
+        ),
+    ];
+    for (label, parts) in cases {
+        let mut proc = CommandProcessor::new(document());
+        let before = proc.document().face.clone();
+        let env = CommandEnvelope::new(
+            proc.document(),
+            "t",
+            vec![Command::SetFaceParts { parts }],
+        );
+        let err = match proc.apply(env) {
+            Ok(_) => {
+                panic!("face parts refusal missed: {label} was accepted");
+            }
+            Err(e) => e,
+        };
+        assert!(
+            matches!(err, CommandError::Validation(_)),
+            "{label}: expected a Validation refusal, got {err:?}"
+        );
+        assert_eq!(proc.document().face, before, "{label} must not mutate");
+        assert_eq!(proc.undo_depth(), 0, "{label} must not enter history");
+    }
 }

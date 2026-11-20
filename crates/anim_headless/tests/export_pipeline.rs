@@ -1026,14 +1026,148 @@ fn full_face_override_reaches_exported_pixels() {
     );
 }
 
+/// The partial-cel route, proven on pixels with a NON-degenerate cull.
+///
+/// `full_face_override_reaches_exported_pixels` above exercises the partial
+/// branch only in its degenerate form — its bound part IS the target node, so
+/// the item it culls is the one the overlay was copied from and the assertion
+/// cannot tell culling from substitution. This test gives the mask a part of
+/// its own: a solid-cyan node (a colour NO other fixture element produces),
+/// offset on X so it never overlaps the target's quad. Three phases, each its
+/// own export:
+///
+/// 1. bindings present, no override → cyan drawn, no card colours;
+/// 2. Mouth-layer override, cull_mask = 1 → cyan GONE, card colours present;
+/// 3. same override, cull_mask = 0 → cyan AND card colours present.
+///
+/// Phase 3 is what makes phase 2 evidence about the MASK rather than about the
+/// overlay happening to cover or the export happening to drop a node.
+#[test]
+fn partial_override_culls_its_bound_part_in_pixels() {
+    use anim_core::{FramePos, Rational};
+    use anim_project::schema::face_data::FacePartBinding;
+    use anim_project::schema::face_override::{
+        CelRef, DeformMask, FaceCelBlend, FaceCelLayer, FaceCelOverride, FaceKey,
+        OverrideId,
+    };
+    use anim_project::{Easing, PropertyKey, PropertyTrack, PropertyValue};
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let directory = tempfile::tempdir().expect("directory");
+    let project = artwork_fixture(directory.path());
+    let mut doc = anim_project::load_document(&project).expect("fixture");
+
+    let pixels = [0u8, 255, 255, 255].repeat(16);
+    let png = anim_test_support::png::png_rgba8(4, 4, &pixels);
+    let hash = anim_assets::ContentHash(*blake3::hash(&png).as_bytes());
+    let cyan_id = anim_core::AssetId::from_u128(43);
+    let entry = anim_assets::AssetManifestEntry::new(
+        cyan_id,
+        hash,
+        png.len() as u64,
+        anim_assets::AssetKind::Image,
+        1,
+        vec![],
+        "cyanpart.png".into(),
+    )
+    .expect("cyan asset");
+    doc.assets.insert(entry).expect("cyan manifest");
+    let store = anim_assets::AssetStore::new(directory.path());
+    let object = store.object_path(&hash);
+    std::fs::create_dir_all(object.parent().expect("object parent")).expect("store");
+    std::fs::write(&object, &png).expect("cyan bytes");
+
+    let save = |doc: &anim_project::ProjectDocument, what: &str| {
+        std::fs::write(&project, anim_project::canonical_json(doc).expect("serialize"))
+            .unwrap_or_else(|e| panic!("save {what}: {e}"));
+    };
+
+    let scene = doc.scenes.values_mut().next().expect("scene");
+    let (root_id, root_node) =
+        scene.nodes.iter_mut().find(|(_, n)| n.parent.is_none()).expect("root node");
+    // Flat white base: card colours can then only arrive THROUGH the cel.
+    root_node.asset = Some(anim_core::AssetId::from_u128(1));
+    let mut part = root_node.clone();
+    part.name = "cyan-part".into();
+    part.parent = None;
+    part.asset = Some(cyan_id);
+    part.properties.insert(
+        anim_scene::hierarchy::PROPERTY_TRANSLATION_X.into(),
+        PropertyTrack {
+            default: Some(PropertyValue::Float(3.0)),
+            keys: vec![PropertyKey {
+                time: Rational::zero(),
+                value: PropertyValue::Float(3.0),
+                easing: Easing::Linear,
+            }],
+        },
+    );
+    let root_id = *root_id;
+    let part_id = anim_core::NodeId::from_u128(0xA0);
+    scene.nodes.insert(part_id, part);
+
+    doc.face.target_node = Some(root_id);
+    doc.face.parts = vec![FacePartBinding { node: part_id, mask_bit: 0 }];
+    save(&doc, "parts without override");
+    let plain = count_card_colours(&root, &project, directory.path(), "partial-plain");
+    assert!(
+        plain.cyan > 20,
+        "the bound part is not drawn at all: {plain:?} - phase 2's disappearance \
+         would then prove nothing about the cull"
+    );
+    assert!(
+        plain.red < 5 && plain.green < 5 && plain.blue < 5,
+        "card colours appear with no override: {plain:?}"
+    );
+
+    let record = FaceCelOverride {
+        id: OverrideId::from_u64(2),
+        range: (FramePos::from_f64(0.0), FramePos::from_f64(1.0)),
+        key: FaceKey::simple(1, 0, 0),
+        cel: CelRef("testcard.png".into()),
+        layer: FaceCelLayer::Mouth,
+        blend: FaceCelBlend::Replace,
+        cull_mask: DeformMask(1),
+        priority: 1,
+    };
+    doc.face.cels.insert(record.key, record.cel.clone());
+    doc.face.insert_override(record.clone());
+    save(&doc, "partial override with cull");
+    let culled = count_card_colours(&root, &project, directory.path(), "partial-culled");
+    assert!(
+        culled.cyan < 5,
+        "the bound part SURVIVED the cull mask: {culled:?} (phase 1 saw {} cyan \
+         pixels) - cull_mask is still decorative",
+        plain.cyan
+    );
+    assert!(
+        culled.red > 20 && culled.green > 20 && culled.blue > 20,
+        "the cel artwork is missing while its part was culled: {culled:?}"
+    );
+
+    let mut unculled = record;
+    unculled.id = OverrideId::from_u64(3);
+    unculled.cull_mask = DeformMask(0);
+    doc.face.overrides.clear();
+    doc.face.insert_override(unculled);
+    save(&doc, "partial override without cull bits");
+    let kept = count_card_colours(&root, &project, directory.path(), "partial-unculled");
+    assert!(
+        kept.cyan > 20 && kept.red > 20 && kept.green > 20 && kept.blue > 20,
+        "mask 0 must draw the cel OVER the still-present part, got {kept:?} - if \
+         this fails, phase 2 was not evidence about the mask"
+    );
+}
+
 /// One export, decoded to RGBA, counted for the test card's three saturated
-/// quadrants.
+/// quadrants plus solid cyan — the colour the partial-cull test gives its
+/// bound part node, chosen because it matches NONE of the card buckets.
 #[derive(Debug)]
 struct CardCount {
     distinct: usize,
     red: usize,
     green: usize,
     blue: usize,
+    cyan: usize,
 }
 
 fn count_card_colours(
@@ -1082,7 +1216,7 @@ fn count_card_colours(
     assert!(decoded.status.success(), "{}", String::from_utf8_lossy(&decoded.stderr));
 
     let mut distinct: Vec<[u8; 3]> = Vec::new();
-    let (mut red, mut green, mut blue) = (0usize, 0usize, 0usize);
+    let (mut red, mut green, mut blue, mut cyan) = (0usize, 0usize, 0usize, 0usize);
     let mut pixels = 0usize;
     let (rgba_rows, tail) = decoded.stdout.as_chunks::<4>();
     assert!(
@@ -1105,6 +1239,8 @@ fn count_card_colours(
             green += 1;
         } else if rgb[2] > 120 && rgb[0] < 80 && rgb[1] < 80 {
             blue += 1;
+        } else if rgb[1] > 120 && rgb[2] > 120 && rgb[0] < 80 {
+            cyan += 1;
         }
     }
     assert_eq!(
@@ -1115,7 +1251,7 @@ fn count_card_colours(
          fixture publishes",
         64 * 48 * 2
     );
-    CardCount { distinct: distinct.len(), red, green, blue }
+    CardCount { distinct: distinct.len(), red, green, blue, cyan }
 }
 
 /// The `animated_fixture` scene, but with its node's image asset replaced by a

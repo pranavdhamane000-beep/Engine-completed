@@ -467,6 +467,53 @@ pub fn remove_face_cel_override(
     Ok(Command::RestoreFaceData { face: previous })
 }
 
+/// Set the project's face-part bindings exactly (spec §41; WP19 cull-mask
+/// semantics).
+///
+/// `FaceData.parts` is what makes an override's `cull_mask` mean anything: a
+/// mask bit names a node only through these bindings, and
+/// `anim_render::face_draw::apply_face_cel` refuses a mask containing unbound
+/// bits. Before this command the only way to populate the list was a raw
+/// document edit — the export pixel tests assigned `doc.face.parts` and wrote
+/// the file directly, so the partial-cel path was reachable ONLY by bypassing
+/// the single mutation boundary (spec §19). Validation mirrors
+/// `FaceData::validate` at the command edge (bit < 32, nodes unique, bits
+/// unique) so a refusal lands here rather than at load time, and the stored
+/// list is canonically sorted by `(mask_bit, node)` for the same reason
+/// `insert_override` sorts by `id`: the saved bytes must not depend on the
+/// order the author passed the bindings in.
+pub fn set_face_parts(
+    txn: &mut ProjectDocument,
+    mut parts: Vec<anim_project::schema::face_data::FacePartBinding>,
+) -> Result<Command, CommandError> {
+    let mut seen_nodes = std::collections::BTreeSet::new();
+    let mut seen_bits = std::collections::BTreeSet::new();
+    for part in &parts {
+        if part.mask_bit >= 32 {
+            return Err(CommandError::Validation(format!(
+                "face part mask bit {} is outside 0..32",
+                part.mask_bit
+            )));
+        }
+        if !seen_nodes.insert(part.node) {
+            return Err(CommandError::Validation(format!(
+                "face part node {:?} is bound twice",
+                part.node
+            )));
+        }
+        if !seen_bits.insert(part.mask_bit) {
+            return Err(CommandError::Validation(format!(
+                "face part mask bit {} is bound twice",
+                part.mask_bit
+            )));
+        }
+    }
+    parts.sort_by_key(|part| (part.mask_bit, part.node));
+    let previous = txn.face.clone();
+    txn.face.parts = parts;
+    Ok(Command::RestoreFaceData { face: previous })
+}
+
 /// Set the global face amplitude.
 pub fn set_face_amplitude(
     txn: &mut ProjectDocument,

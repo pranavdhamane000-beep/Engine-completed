@@ -134,6 +134,10 @@ pub fn command_from_value(value: &Value) -> CommandResult<Command> {
             serde_json::from_value::<crate::models::RemoveFaceCelOverridePayload>(payload)
                 .map(Command::from)
         }
+        "set_face_parts" => {
+            serde_json::from_value::<crate::models::SetFacePartsPayload>(payload)
+                .map(Command::from)
+        }
         "set_face_amplitude" => {
             serde_json::from_value::<crate::models::SetFaceAmplitudePayload>(payload)
                 .map(Command::from)

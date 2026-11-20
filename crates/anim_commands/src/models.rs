@@ -356,6 +356,17 @@ impl From<RemoveFaceCelOverridePayload> for Command {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetFacePartsPayload {
+    pub parts: Vec<anim_project::schema::face_data::FacePartBinding>,
+}
+
+impl From<SetFacePartsPayload> for Command {
+    fn from(p: SetFacePartsPayload) -> Self {
+        Command::SetFaceParts { parts: p.parts }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SetFaceAmplitudePayload {
     pub amplitude: f64,
 }

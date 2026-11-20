@@ -16,6 +16,19 @@
 #   * an entry HERE that no longer orphaned fails the gate, so the register must
 #     be pruned and can only shrink deliberately.
 #
+# Measured 2026-11-20 with: tools/verify_release.ps1 -DeadSurfaceReport (WP23 Slice E1b-1, #37 face-parts authoring + partial-cull pixel test)
+#   declared pub items      2589
+#   consumed cross-crate    1116
+#   internal-only           1379
+#   orphans (this file)      94
+# +2 declared, +0 cross-crate, +2 internal-only: `set_face_parts` (commands/face.rs)
+# and `SetFacePartsPayload` (models.rs). Both ARE production code - `apply` dispatches
+# the first and the registry routes JSON to the second - but the scan names items, and
+# their callers name them through the dispatch STRING "set_face_parts", not a symbol
+# path, so cross-crate consumption cannot see them. That is the cost of command
+# dispatch, not evidence of an unwired command: the behavioural proof is
+# `the_json_route_dispatches_the_face_commands`. Identity: 1116 + 1379 + 94 = 2589.
+# The orphan NAME set is unchanged at 94.
 # Measured 2026-11-20 with: tools/verify_release.ps1 -DeadSurfaceReport (single-writer re-check of the face cel export/drawing work)
 #   declared pub items      2587
 #   consumed cross-crate    1116

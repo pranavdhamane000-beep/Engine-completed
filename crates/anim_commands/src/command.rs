@@ -172,6 +172,10 @@ pub enum Command {
     RemoveFaceCelOverride {
         key: anim_project::schema::face_override::FaceKey,
     },
+    /// Set the face-part bindings the override cull masks resolve through.
+    SetFaceParts {
+        parts: Vec<anim_project::schema::face_data::FacePartBinding>,
+    },
     /// Set the global face amplitude.
     SetFaceAmplitude {
         amplitude: f64,
@@ -518,6 +522,7 @@ impl Command {
             Command::RemoveDialogueLine { .. } => "remove_dialogue_line",
             Command::AddFaceCelOverride { .. } => "add_face_cel_override",
             Command::RemoveFaceCelOverride { .. } => "remove_face_cel_override",
+            Command::SetFaceParts { .. } => "set_face_parts",
             Command::SetFaceAmplitude { .. } => "set_face_amplitude",
             // ------------------------------------------------- vfx (WP14)
             Command::AttachSecondaryChain { .. } => "attach_secondary_chain",
@@ -679,6 +684,9 @@ impl Command {
             }
             Command::RemoveFaceCelOverride { key } => {
                 crate::commands::face::remove_face_cel_override(txn, *key)
+            }
+            Command::SetFaceParts { parts } => {
+                crate::commands::face::set_face_parts(txn, parts.clone())
             }
             Command::SetFaceAmplitude { amplitude } => {
                 crate::commands::face::set_face_amplitude(txn, *amplitude)

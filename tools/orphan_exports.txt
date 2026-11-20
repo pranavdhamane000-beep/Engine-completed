@@ -16,6 +16,18 @@
 #   * an entry HERE that no longer orphaned fails the gate, so the register must
 #     be pruned and can only shrink deliberately.
 #
+# Measured 2026-11-21 with: tools/verify_release.ps1 -DeadSurfaceReport (WP23 Slice E1d, #29-R4 face-deform draw packet)
+#   declared pub items      2609
+#   consumed cross-crate    1139
+#   internal-only           1376
+#   orphans (this file)      94
+# +11 declared, +12 cross, -1 internal, orphans unchanged in COUNT and NAME SET
+# (the register's two-way name comparison re-verified at the certification run).
+# The -1 internal is pre-existing surface newly reached cross-crate - candidates
+# are the face_rig types the extended oracle and the R4 pixel test now name;
+# membership is what the scan attributes, individual items it does not, per the
+# standing rule. ADR-0031.
+# Identity: 1139 + 1376 + 94 = 2609.
 # Measured 2026-11-20 with: tools/verify_release.ps1 -DeadSurfaceReport (WP23 Slice E1c, #29-a face-solve stage + strict gate)
 #   declared pub items      2598
 #   consumed cross-crate    1127

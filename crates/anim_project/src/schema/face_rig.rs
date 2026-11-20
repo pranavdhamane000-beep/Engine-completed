@@ -42,9 +42,23 @@ impl FaceChannelId {
 
 /// Facial zone a channel belongs to.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Default,
+    Serialize,
+    Deserialize,
 )]
 pub enum FaceZone {
+    /// The default only because a zone-less binding must resolve to SOME
+    /// entry of the versioned deform table (ADR-0031); Jaw is the anchor the
+    /// original part bindings were authored against.
+    #[default]
     Jaw,
     Mouth,
     Lips,

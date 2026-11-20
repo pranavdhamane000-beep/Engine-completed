@@ -21,6 +21,7 @@
 pub mod alpha;
 pub mod camera;
 pub mod device;
+pub mod draw_bones;
 pub mod draw_list;
 pub mod error;
 pub mod face_draw;

@@ -246,20 +246,25 @@ fn run_export(
         &resolved,
         working_dir,
     )?;
-    // #29-a strict gate plumbing. An empty face cannot have a covering record,
-    // so strict mode over it is a documented no-op rather than a rigged flag.
+    // #29-a strict gate + #29-R4 deform feed. The oracle rides ANY face-bearing
+    // export - the solver is production, not a strict-mode appendix (ADR-0031).
+    // A strict run over an EMPTY face keeps face_strict true with nothing to
+    // solve; that combination is a documented no-op, byte-proven by the test of
+    // the same name.
     let face_strict = strict && !document.face.is_empty();
-    let face_oracle: Option<Box<dyn anim_export::FaceOracle>> = if face_strict {
+    let face_oracle: Option<Box<dyn anim_export::FaceOracle>> = if document.face.is_empty()
+    {
+        None
+    } else {
         let stage =
             anim_character::face::stage::FaceSolveStage::from_face_data(&document.face)
                 .ok_or(
-                "strict export: the project carries face data but declares no face rig, \
-             so the solver can never produce the L0 cel key the check needs (spec \
-             §41) - author the rig or drop --strict",
-            )?;
-        Some(Box::new(StageOracle { stage }))
-    } else {
-        None
+                    "the project carries face data but declares no face rig, and #29-R4 \
+             evaluates the face on EVERY export - spec §41 aborts a face evaluation \
+             without a rig, so this is not a strict-mode complaint; author the rig \
+             or remove the face data",
+                )?;
+        Some(Box::new(StageOracle { parts: document.face.parts.clone(), stage }))
     };
     let job = anim_export::ExportJob {
         manifest,
@@ -297,20 +302,29 @@ fn run_export(
 /// consumption site.
 struct StageOracle {
     stage: anim_character::face::stage::FaceSolveStage,
+    parts: Vec<anim_project::schema::face_data::FacePartBinding>,
 }
 
 impl anim_export::FaceOracle for StageOracle {
     fn solve_at(
         &mut self,
         at: anim_core::FramePos,
-    ) -> Result<anim_export::FaceVerdict, anim_export::ExportError> {
+    ) -> Result<anim_export::FaceSolveOutput, anim_export::ExportError> {
         let solution = self
             .stage
             .solve_at(at)
             .map_err(|e| anim_export::ExportError::FaceSolve(e.to_string()))?;
-        Ok(anim_export::FaceVerdict {
-            lod: solution.lod as u8,
-            cel_key_resolved: solution.override_key.is_some(),
+        let deform = anim_character::face::deform::face_deform_plan(
+            &solution,
+            self.stage.rig(),
+            &self.parts,
+        );
+        Ok(anim_export::FaceSolveOutput {
+            verdict: anim_export::FaceVerdict {
+                lod: solution.lod as u8,
+                cel_key_resolved: solution.override_key.is_some(),
+            },
+            deform,
         })
     }
 }

@@ -25,6 +25,10 @@ pub enum ExportError {
     /// shader when the document's face bindings are what's wrong.
     #[error("face cel draw extraction failed: {0}")]
     FaceDraw(String),
+    /// A face-deform packet could not be applied to the draw list - CPU-side,
+    /// same discipline as `FaceDraw`: never blame the GPU for a draw-list fact.
+    #[error("face deform draw extraction failed: {0}")]
+    FaceDeform(String),
     /// Spec §41, verbatim: "Missing L0 cel key blocks strict export." Emitted
     /// only when strict mode is on (`ExportJob::face_strict`); like `FaceDraw`
     /// this is a document/solver fact, so the wording must not name the GPU.
@@ -115,6 +119,15 @@ impl ExportError {
     /// catch a call site that dropped the variant.
     pub(crate) fn face_draw(error: anim_render::RenderError) -> Self {
         Self::FaceDraw(error.to_string())
+    }
+
+    /// The ONE place a face-DEFORM application failure becomes an export
+    /// failure (ADR-0031). Same naming discipline as `face_draw`: deform
+    /// application is CPU-side draw-list arithmetic, and a GPU label would
+    /// misdirect the reader the exact same way. Kept as a named function so
+    /// the mapping itself is unit-tested, not just the wording.
+    pub(crate) fn face_deform(error: anim_render::RenderError) -> Self {
+        Self::FaceDeform(error.to_string())
     }
 }
 

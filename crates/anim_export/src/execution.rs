@@ -265,26 +265,32 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
                 &cel_index,
                 position,
             )?;
-            // #29-a strict gate (spec §41: "Missing L0 cel key blocks strict
-            // export."). The oracle is consulted for EVERY frame of the range,
-            // covered or not, because the blink stream is position-stateful and
-            // must advance exactly once per rendered frame; the refusal itself
-            // binds only frames an authored record covers, which is the only
-            // situation where a close-up cel was expected to draw.
+            // #29-a strict gate + #29-R4 deform feed (spec §41 lines 2461/2468).
+            // The oracle is consulted for EVERY frame of the range, covered or
+            // not, strict or not: the blink stream is position-stateful and
+            // must advance exactly once per rendered frame, and the deform
+            // packet it carries is a default-mode product feature. The
+            // REFUSAL remains strict-only and binds only frames an authored
+            // record covers, which is the only situation where a close-up cel
+            // was expected to draw.
+            let face_out = match job.face_oracle.as_deref_mut() {
+                Some(oracle) => Some(oracle.solve_at(position)?),
+                None if job.face_strict => {
+                    return Err(ExportError::InvalidSettings(
+                        "strict export requires a face solve oracle; the driver \
+                         supplied strict mode without one"
+                            .into(),
+                    ))
+                }
+                None => None,
+            };
             if job.face_strict {
-                let verdict = job
-                    .face_oracle
-                    .as_deref_mut()
-                    .ok_or_else(|| {
-                        ExportError::InvalidSettings(
-                            "strict export requires a face solve oracle; the driver \
-                             supplied strict mode without one"
-                                .into(),
-                        )
-                    })?
-                    .solve_at(position)?;
-                if let Some(cel) = &cel {
-                    crate::face_gate::check_strict(&verdict, cel.record.0, frame_index)?;
+                if let (Some(cel), Some(out)) = (&cel, &face_out) {
+                    crate::face_gate::check_strict(
+                        &out.verdict,
+                        cel.record.0,
+                        frame_index,
+                    )?;
                 }
             }
             let snapshot = SceneEvaluator::evaluate(&job.project, scene_id, position)
@@ -298,6 +304,12 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
                 anim_render::RenderQuality::Export,
             )
             .map_err(|e| ExportError::GpuRenderFailed(e.to_string()))?;
+            // R4: deform the bound parts BEFORE the cel path runs, so a
+            // cull_mask omits DEFORMED parts - spec 2461's chain in order.
+            if let Some(out) = &face_out {
+                anim_render::draw_bones::apply_face_deform(&mut frame, &out.deform)
+                    .map_err(ExportError::face_deform)?;
+            }
             if let Some(cel) = &cel {
                 anim_render::face_draw::apply_face_cel(
                     &mut frame,

@@ -11,9 +11,12 @@
 //! the stage: `anim_sim` importing the solver is a hard cycle, measured from
 //! the two Cargo.tomls, not a style choice.
 //!
-//! The gate is opt-in (`ExportJob::face_strict`, CLI `--strict`). Default
-//! export behavior is byte-identical to every certified run before it: the
-//! existing face pixel tests are the standing control for exactly that claim.
+//! The gate is opt-in (`ExportJob::face_strict`, CLI `--strict`) for the
+//! REFUSAL; the deform packet it also carries is applied whenever the driver
+//! supplies an oracle (ADR-0031 R4). What remains invariant is the claim
+//! #29-a made and the tests still pin: a document with NO face data exports
+//! byte-identical with or without the flag (`strict_over_an_empty_face_is_
+//! byte_identical_to_default`), which covers every certified fixture.
 
 use crate::error::{ExportError, ExportResult};
 use anim_core::FramePos;
@@ -53,12 +56,28 @@ impl FaceVerdict {
 
 /// Per-frame face solving, supplied by the driver that already depends on the
 /// solver crate.
+///
+/// ADR-0031 R4 widened the output from a bare verdict to the deform packet
+/// too: with deformed parts a real product feature (spec §41 line 2461), the
+/// solver must run for EVERY face-bearing export, strict or not - the strict
+/// flag now gates only the cel-key REFUSAL. This trait is how the driver
+/// hands both facts across the boundary without `anim_export` naming
+/// `anim_character`.
+pub struct FaceSolveOutput {
+    /// The cel-key resolution facts the strict gate consumes.
+    pub verdict: FaceVerdict,
+    /// This frame's per-part deform, applied by `anim_render::draw_bones`
+    /// before the cel path culls. Identity or empty by default - an
+    /// unbound/weightless face plans nothing.
+    pub deform: anim_scene::face_deform::FaceDeformPacket,
+}
+
 pub trait FaceOracle {
     /// Solve one frame position. The export loop calls this for EVERY frame of
     /// the range, not only frames an authored record covers, because the blink
     /// stream is stateful per position and must advance exactly as the
     /// production solve path does.
-    fn solve_at(&mut self, at: FramePos) -> ExportResult<FaceVerdict>;
+    fn solve_at(&mut self, at: FramePos) -> ExportResult<FaceSolveOutput>;
 }
 
 /// The ONE place the blocking sentence becomes a refusal. Unit-tested here so

@@ -112,8 +112,16 @@ fn face_cull_mask_removes_only_bound_parts() {
         cull_mask: DeformMask(1),
     };
     let parts = [
-        FacePartBinding { node: NodeId::from_u128(8), mask_bit: 0 },
-        FacePartBinding { node: NodeId::from_u128(9), mask_bit: 1 },
+        FacePartBinding {
+            node: NodeId::from_u128(8),
+            mask_bit: 0,
+            zone: Default::default(),
+        },
+        FacePartBinding {
+            node: NodeId::from_u128(9),
+            mask_bit: 1,
+            zone: Default::default(),
+        },
     ];
     let mut invalid = frame.clone();
     let mut bad_cel = override_cel.clone();

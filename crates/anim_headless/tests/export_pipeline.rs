@@ -14,6 +14,7 @@ fn export_checks_face_cels_at_each_rendered_frame() {
     let project = animated_fixture(directory.path());
     let destination = directory.path().join("face.mov");
     let mut doc = anim_project::load_document(&project).expect("fixture");
+    author_test_rig(&mut doc);
     let scene = doc.scenes.values().next().expect("scene");
     doc.face.target_node = Some(*scene.nodes.keys().next().expect("node"));
     let mut record = FaceCelOverride {
@@ -976,6 +977,7 @@ fn full_face_override_reaches_exported_pixels() {
     let directory = tempfile::tempdir().expect("directory");
     let project = artwork_fixture(directory.path());
     let mut doc = anim_project::load_document(&project).expect("fixture");
+    author_test_rig(&mut doc);
     let scene = doc.scenes.values_mut().next().expect("scene");
     let (id, node) =
         scene.nodes.iter_mut().find(|(_, n)| n.parent.is_none()).expect("root");
@@ -1006,6 +1008,7 @@ fn full_face_override_reaches_exported_pixels() {
     doc.face.parts.push(anim_project::schema::face_data::FacePartBinding {
         node: doc.face.target_node.expect("face target"),
         mask_bit: 0,
+        zone: anim_project::schema::face_rig::FaceZone::Jaw,
     });
     doc.face.insert_override(partial);
     std::fs::write(&project, anim_project::canonical_json(&doc).expect("serialize"))
@@ -1105,8 +1108,10 @@ fn partial_override_culls_its_bound_part_in_pixels() {
     let part_id = anim_core::NodeId::from_u128(0xA0);
     scene.nodes.insert(part_id, part);
 
+    author_test_rig(&mut doc);
     doc.face.target_node = Some(root_id);
-    doc.face.parts = vec![FacePartBinding { node: part_id, mask_bit: 0 }];
+    doc.face.parts =
+        vec![FacePartBinding { node: part_id, mask_bit: 0, zone: Default::default() }];
     save(&doc, "parts without override");
     let plain = count_card_colours(&root, &project, directory.path(), "partial-plain");
     assert!(
@@ -1160,6 +1165,165 @@ fn partial_override_culls_its_bound_part_in_pixels() {
 
 /// #29-a: the solver in the production loop, behind `--strict`.
 ///
+/// #29-R4: the production export now EVALUATES any document that carries face
+/// data (the solver is production, and spec §41 aborts a face evaluation
+/// without a rig), so every face-bearing fixture in this file authors one
+/// jaw channel. Zero weights plan an identity packet - the deform path runs
+/// and provably moves nothing, which is exactly the invariant the pre-R4
+/// pixel expectations still resting on these docs require.
+fn author_test_rig(doc: &mut anim_project::ProjectDocument) {
+    use anim_project::schema::face_rig::{
+        FaceChannel, FaceChannelId, FaceRig, FaceRigId, FaceZone, FACE_RIG_VERSION,
+    };
+    doc.face.rig = Some(FaceRig {
+        id: FaceRigId::from_u64(1),
+        version: FACE_RIG_VERSION,
+        channels: vec![FaceChannel {
+            id: FaceChannelId::from_u8(0),
+            name: "jaw_open".into(),
+            zone: FaceZone::Jaw,
+            mirror: None,
+        }],
+        zones: vec![FaceZone::Jaw],
+        mirrors: Vec::new(),
+    });
+}
+
+/// Decode an export and report the cyan pixels' mean row (top = 0) and count.
+/// R4's deform is a translation, so the COUNT should persist while the
+/// centroid moves - the pair is what distinguishes "the part moved" from
+/// "the part shrank, dimmed, or was culled", none of which a total alone sees.
+fn cyan_centroid(project: &Path, workdir: &Path, label: &str) -> (f64, usize) {
+    let destination = workdir.join(format!("{label}.mov"));
+    let (ok, err) = run_export_raw(project, &destination, &[]);
+    assert!(ok, "{label}: export failed: {err}");
+    let decoded = Command::new(ffmpeg_path())
+        .args(["-v", "error", "-i"])
+        .arg(&destination)
+        .args(["-map", "0:v:0", "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1"])
+        .output()
+        .expect("decode pixels");
+    assert!(decoded.status.success(), "{}", String::from_utf8_lossy(&decoded.stderr));
+    let (rgba_rows, tail) = decoded.stdout.as_chunks::<4>();
+    assert!(tail.is_empty(), "{label}: ragged RGBA stream");
+    let (mut row_sum, mut count) = (0u64, 0usize);
+    for (i, px) in rgba_rows.iter().enumerate() {
+        let row = (i / 64) % 48; // frames repeat the 64x48 grid; centroid per-frame row
+        if px[1] > 120 && px[2] > 120 && px[0] < 80 {
+            row_sum += row as u64;
+            count += 1;
+        }
+    }
+    assert!(count > 0, "{label}: no cyan pixels at all - the part is not drawn");
+    (row_sum as f64 / count as f64, count)
+}
+
+#[test]
+fn solved_jaw_weight_moves_the_bound_part_in_pixels() {
+    use anim_project::schema::face_data::FacePartBinding;
+    use anim_project::schema::face_rig::FaceZone;
+    use anim_project::schema::face_timeline::FaceKeyframe;
+    let directory = tempfile::tempdir().expect("directory");
+    let project = artwork_fixture(directory.path());
+    let mut doc = anim_project::load_document(&project).expect("fixture");
+    // Solid cyan asset, stored before any scene borrow so the doc stays
+    // singly borrowed while building the part node below.
+    let cyan_id = {
+        let pixels = [0u8, 255, 255, 255].repeat(16);
+        let png = anim_test_support::png::png_rgba8(4, 4, &pixels);
+        let hash = anim_assets::ContentHash(*blake3::hash(&png).as_bytes());
+        let id = anim_core::AssetId::from_u128(43);
+        doc.assets
+            .insert(
+                anim_assets::AssetManifestEntry::new(
+                    id,
+                    hash,
+                    png.len() as u64,
+                    anim_assets::AssetKind::Image,
+                    1,
+                    vec![],
+                    "cyanpart.png".into(),
+                )
+                .expect("cyan asset"),
+            )
+            .expect("cyan manifest");
+        let store = anim_assets::AssetStore::new(directory.path());
+        let object = store.object_path(&hash);
+        std::fs::create_dir_all(object.parent().expect("object parent")).expect("store");
+        std::fs::write(&object, &png).expect("cyan bytes");
+        id
+    };
+    author_test_rig(&mut doc);
+    let scene = doc.scenes.values_mut().next().expect("scene");
+    let (root_id, root_node) =
+        scene.nodes.iter_mut().find(|(_, n)| n.parent.is_none()).expect("root node");
+    root_node.asset = Some(anim_core::AssetId::from_u128(1));
+    let mut part = root_node.clone();
+    part.name = "cyan-jaw-part".into();
+    part.parent = None;
+    part.asset = Some(cyan_id);
+    part.properties.insert(
+        anim_scene::hierarchy::PROPERTY_TRANSLATION_X.into(),
+        anim_project::PropertyTrack {
+            default: Some(anim_project::PropertyValue::Float(0.0)),
+            keys: vec![anim_project::PropertyKey {
+                time: anim_core::Rational::zero(),
+                value: anim_project::PropertyValue::Float(0.0),
+                easing: anim_project::Easing::Linear,
+            }],
+        },
+    );
+    let root_id = *root_id;
+    let part_id = anim_core::NodeId::from_u128(0xB1);
+    scene.nodes.insert(part_id, part);
+    doc.face.target_node = Some(root_id);
+    doc.face.parts.push(FacePartBinding {
+        node: part_id,
+        mask_bit: 0,
+        zone: FaceZone::Jaw,
+    });
+    std::fs::write(&project, anim_project::canonical_json(&doc).expect("serialize"))
+        .expect("save still-face doc");
+
+    // Phase A: solved jaw weight 0 -> identity packet -> part at rest.
+    let (rest_row, rest_count) = cyan_centroid(&project, directory.path(), "deform-rest");
+
+    // Phase B: the ONLY change is an authored key driving jaw_open to 1.0.
+    doc.face.timeline.keys.push(FaceKeyframe {
+        tick: anim_core::FramePos::from_f64(0.0),
+        channel: anim_project::schema::face_rig::FaceChannelId::from_u8(0),
+        value: 1.0,
+        ease: anim_project::Easing::Linear,
+    });
+    std::fs::write(&project, anim_project::canonical_json(&doc).expect("serialize"))
+        .expect("save solved-face doc");
+    let (moved_row, moved_count) = cyan_centroid(&project, directory.path(), "deform-jaw");
+
+    // Measured geometry, not assumed: VIEW_HEIGHT_WORLD = 10.0 over a 48-pixel
+    // grid is 4.8 px per world unit, and the readback's row 0 sits at world
+    // +y, so a -0.5 table drop moves the centroid about -2.4 rows (row index
+    // DECREASES). The pre-R4 v1 table used -0.25 and measured exactly -1.0 -
+    // the sign was guessed wrong here and the magnitude was one pixel, which
+    // is too thin to certify; both were fixed against measurement.
+    let delta_rows = moved_row - rest_row;
+    assert!(
+        delta_rows < -1.5 && delta_rows > -4.0,
+        "jaw weight 1.0 (table: -0.5 world units, 4.8 px/unit) moved the part's \
+         cyan centroid by {delta_rows:+.2} rows (rest {rest_row:.2}, moved \
+         {moved_row:.2}); expected about -2.4 - if the solver ran but draw_bones \
+         did not, this is the line that goes red"
+    );
+    let delta = moved_count.abs_diff(rest_count);
+    let budget = rest_count / 8 + 8; // perimeter bleed, not area change
+    assert!(
+        delta < budget,
+        "the cyan pixel count changed by {delta} between rest ({rest_count}) and \
+         moved ({moved_count}) - a translation bleeds only its perimeter through \
+         the lossy codec (budget here {budget}); a real shrink would blow past \
+         it, and shrinking is NOT in the v1 jaw table"
+    );
+}
+
 /// One raw CLI run, returning (success, stderr). Frame range, size and codec
 /// match `count_card_colours` so the SAME fixture bytes are under test.
 fn run_export_raw(project: &Path, out: &Path, extra: &[&str]) -> (bool, String) {

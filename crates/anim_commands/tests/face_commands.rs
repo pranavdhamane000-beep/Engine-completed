@@ -462,8 +462,16 @@ fn the_json_route_dispatches_the_face_commands() {
     use anim_project::schema::face_data::FacePartBinding;
     let mut parts_payload = serde_json::json!({ "type": "set_face_parts" });
     parts_payload["parts"] = serde_json::to_value(vec![
-        FacePartBinding { node: anim_core::NodeId::from_u128(9), mask_bit: 1 },
-        FacePartBinding { node: anim_core::NodeId::from_u128(8), mask_bit: 0 },
+        FacePartBinding {
+            node: anim_core::NodeId::from_u128(9),
+            mask_bit: 1,
+            zone: Default::default(),
+        },
+        FacePartBinding {
+            node: anim_core::NodeId::from_u128(8),
+            mask_bit: 0,
+            zone: Default::default(),
+        },
     ])
     .unwrap();
     let command = registry::command_from_value(&parts_payload).unwrap();
@@ -546,16 +554,16 @@ fn face_parts_are_stored_canonically_and_undone_exactly() {
         "parts",
         Command::SetFaceParts {
             parts: vec![
-                FacePartBinding { node: b, mask_bit: 1 },
-                FacePartBinding { node: a, mask_bit: 0 },
+                FacePartBinding { node: b, mask_bit: 1, zone: Default::default() },
+                FacePartBinding { node: a, mask_bit: 0, zone: Default::default() },
             ],
         },
     );
     assert_eq!(
         proc.document().face.parts,
         vec![
-            FacePartBinding { node: a, mask_bit: 0 },
-            FacePartBinding { node: b, mask_bit: 1 },
+            FacePartBinding { node: a, mask_bit: 0, zone: Default::default() },
+            FacePartBinding { node: b, mask_bit: 1, zone: Default::default() },
         ],
         "the stored list must be sorted by (mask_bit, node) regardless of argument order"
     );
@@ -572,19 +580,22 @@ fn face_parts_refusals_leave_the_document_unchanged() {
     let a = anim_core::NodeId::from_u128(8);
     let b = anim_core::NodeId::from_u128(9);
     let cases: Vec<(&str, Vec<FacePartBinding>)> = vec![
-        ("mask bit outside 0..32", vec![FacePartBinding { node: a, mask_bit: 32 }]),
+        (
+            "mask bit outside 0..32",
+            vec![FacePartBinding { node: a, mask_bit: 32, zone: Default::default() }],
+        ),
         (
             "same node bound twice",
             vec![
-                FacePartBinding { node: a, mask_bit: 0 },
-                FacePartBinding { node: a, mask_bit: 1 },
+                FacePartBinding { node: a, mask_bit: 0, zone: Default::default() },
+                FacePartBinding { node: a, mask_bit: 1, zone: Default::default() },
             ],
         ),
         (
             "same bit bound twice",
             vec![
-                FacePartBinding { node: a, mask_bit: 0 },
-                FacePartBinding { node: b, mask_bit: 0 },
+                FacePartBinding { node: a, mask_bit: 0, zone: Default::default() },
+                FacePartBinding { node: b, mask_bit: 0, zone: Default::default() },
             ],
         ),
     ];

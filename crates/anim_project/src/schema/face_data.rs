@@ -16,11 +16,21 @@ use crate::schema::face_rig::FaceRig;
 use crate::schema::face_timeline::FaceTimeline;
 use serde::{Deserialize, Serialize};
 
-/// A drawable face part and the bit that identifies it in an override cull mask.
+/// A drawable face part, the bit that identifies it in an override cull mask,
+/// and the rig zone whose solved channels deform it.
+///
+/// `zone` is what lets the deform plan answer "which channels move THIS part"
+/// without the renderer importing the solver (spec §47: render consumes
+/// packets, never solves). `serde(default)` + the parts list's own
+/// `skip_serializing_if = "Vec::is_empty"` means documents that carry no parts
+/// keep byte-identical saved form, so the pinned digests are unmoved by
+/// adding it (ADR-0031, the same discipline as ADR-0029 D4).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FacePartBinding {
     pub node: anim_core::NodeId,
     pub mask_bit: u8,
+    #[serde(default)]
+    pub zone: crate::schema::face_rig::FaceZone,
 }
 
 /// All face data of one project.
@@ -338,14 +348,20 @@ mod tests {
     #[test]
     fn face_parts_round_trip_and_reject_ambiguous_bindings() {
         let mut face = FaceData::new();
-        face.parts
-            .push(FacePartBinding { node: anim_core::NodeId::from_u128(1), mask_bit: 3 });
+        face.parts.push(FacePartBinding {
+            node: anim_core::NodeId::from_u128(1),
+            mask_bit: 3,
+            zone: Default::default(),
+        });
         let bytes = serde_json::to_vec(&face).expect("serialize");
         let restored: FaceData = serde_json::from_slice(&bytes).expect("deserialize");
         assert_eq!(restored.parts, face.parts);
         assert_eq!(restored.validate(), Ok(()));
-        face.parts
-            .push(FacePartBinding { node: anim_core::NodeId::from_u128(2), mask_bit: 3 });
+        face.parts.push(FacePartBinding {
+            node: anim_core::NodeId::from_u128(2),
+            mask_bit: 3,
+            zone: Default::default(),
+        });
         assert!(face.validate().expect_err("duplicate bit").contains("unique"));
         face.parts[1].mask_bit = 32;
         assert!(face.validate().expect_err("invalid bit").contains("outside"));

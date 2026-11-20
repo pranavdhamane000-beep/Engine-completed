@@ -39,14 +39,17 @@ pub struct ExportJob {
     pub stage: PipelineStage,
     pub cancellation_token: CancellationToken,
     pub progress_sink: Box<dyn ProgressSink>,
-    /// Strict face-cel enforcement (spec §41; CLI `--strict`). False keeps
-    /// every byte of export behavior exactly as certified before #29 — the
-    /// existing face pixel tests are the standing control for that claim.
+    /// Strict face-cel enforcement (spec §41; CLI `--strict`). Governs ONLY
+    /// the cel-key refusal (ADR-0031 R4): deform application rides the
+    /// oracle, not this flag. A face-less document with `face_strict` true
+    /// exports byte-identical to default (proven by the CLI test of the same
+    /// claim).
     pub face_strict: bool,
-    /// Driver-supplied solver verdicts, consulted every frame when
-    /// `face_strict`. `Option` because `anim_export` may not import the
-    /// solver crate (spec §18.4; see `face_gate`); the driver that owns both
-    /// edges constructs it. A strict export that reaches a record-covered
+    /// Driver-supplied solver outputs, consulted every frame WHEN PRESENT.
+    /// The driver builds one for any document with face data, strict or not -
+    /// the production solver feed since #29-R4. `anim_export` may not import
+    /// the solver crate (spec §18.4; see `face_gate`); the driver that owns
+    /// both edges constructs it. A strict export that reaches a record-covered
     /// frame with no oracle is a failure, not a silent pass.
     pub face_oracle: Option<Box<dyn crate::face_gate::FaceOracle>>,
 }

@@ -49,6 +49,14 @@ impl FaceSolveStage {
         })
     }
 
+    /// The rig this stage solves against. The deform plan needs the SAME
+    /// channel declaration order the solution's weights follow (ADR-0031
+    /// D3), so the rig travels with the stage that produced the solution -
+    /// handing out a different rig here would mis-index every zone sum.
+    pub fn rig(&self) -> &FaceRig {
+        &self.rig
+    }
+
     /// Solve one frame position, advancing the shared solver state.
     ///
     /// The export loop is monotonic (`execution.rs` steps frame indices

@@ -16,6 +16,7 @@
 
 pub mod blink;
 pub mod channels;
+pub mod deform;
 pub mod envelope;
 pub mod error;
 pub mod eval;

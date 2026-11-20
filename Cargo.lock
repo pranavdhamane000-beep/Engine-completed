@@ -324,6 +324,7 @@ version = "0.1.0"
 dependencies = [
  "anim_assets",
  "anim_audio",
+ "anim_character",
  "anim_core",
  "anim_export",
  "anim_project",

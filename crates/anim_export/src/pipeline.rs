@@ -39,6 +39,16 @@ pub struct ExportJob {
     pub stage: PipelineStage,
     pub cancellation_token: CancellationToken,
     pub progress_sink: Box<dyn ProgressSink>,
+    /// Strict face-cel enforcement (spec §41; CLI `--strict`). False keeps
+    /// every byte of export behavior exactly as certified before #29 — the
+    /// existing face pixel tests are the standing control for that claim.
+    pub face_strict: bool,
+    /// Driver-supplied solver verdicts, consulted every frame when
+    /// `face_strict`. `Option` because `anim_export` may not import the
+    /// solver crate (spec §18.4; see `face_gate`); the driver that owns both
+    /// edges constructs it. A strict export that reaches a record-covered
+    /// frame with no oracle is a failure, not a silent pass.
+    pub face_oracle: Option<Box<dyn crate::face_gate::FaceOracle>>,
 }
 
 /// Export pipeline executor (spec §18.5, §18.7).

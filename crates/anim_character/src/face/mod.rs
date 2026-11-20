@@ -23,6 +23,7 @@ pub mod gaze;
 pub mod phonemes;
 pub mod presets;
 pub mod rig;
+pub mod stage;
 pub mod visemes;
 
 pub use blink::{
@@ -352,6 +353,13 @@ pub struct FaceSolution {
     pub viseme: Option<VisemeId>,
     pub lod: FaceLod,
     pub override_key: Option<FaceKey>,
+    /// The cel key the solver BUILT from the solved weights, whether or not it
+    /// resolved against the cel library. `override_key` reports the resolution;
+    /// this reports the WANT. The strict-export gate (spec §41,
+    /// `anim_export::face_gate`) refuses an unresolved L0 key, and that
+    /// predicate is `solved_key` absent from the library — not reconstructible
+    /// from `override_key: None` without recomputing the buckets.
+    pub solved_key: FaceKey,
     pub diagnostics: FaceDiagnostics,
 }
 

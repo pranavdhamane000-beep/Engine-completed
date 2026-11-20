@@ -16,6 +16,25 @@
 #   * an entry HERE that no longer orphaned fails the gate, so the register must
 #     be pruned and can only shrink deliberately.
 #
+# Measured 2026-11-20 with: tools/verify_release.ps1 -DeadSurfaceReport (WP23 Slice E1c, #29-a face-solve stage + strict gate)
+#   declared pub items      2598
+#   consumed cross-crate    1127
+#   internal-only           1377
+#   orphans (this file)      94
+# +9 declared and +11 consumed-cross-crate with internal-only and orphans UNMOVED:
+# the first face slice whose cross-crate growth comes from production names - the
+# oracle trait, verdict, and stage are named by anim_export/src and
+# anim_headless/src, not just by their own crate's tests (ADR-0030 D2). The +11
+# exceeds the +9 new items and the scanner names membership, not attribution, so
+# the surplus (face-rig schema types newly named by the strict tests is the
+# directional candidate) is left stated-as-unattributed per the standing rule.
+# TRAP THIS ROW ALSO RECORDS: mid-slice the orphan count read 93 because a doc
+# comment in anim_export referenced `FaceLod::applies_cels` by identifier - the
+# scan counts comment mentions, so prose had "consumed" a registered orphan.
+# The mentions were reworded (ADR-0030 Measured); no entry was pruned on a
+# comment's say-so. New working rule: do not name a registered orphan's
+# identifier in comment prose outside its own crate.
+# Identity: 1127 + 1377 + 94 = 2598.
 # Measured 2026-11-20 with: tools/verify_release.ps1 -DeadSurfaceReport (WP23 Slice E1b-1, #37 face-parts authoring + partial-cull pixel test)
 #   declared pub items      2589
 #   consumed cross-crate    1116

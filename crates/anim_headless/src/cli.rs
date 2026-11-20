@@ -75,6 +75,13 @@ pub enum Command {
         /// Timeout in seconds
         #[arg(long, default_value = "300")]
         timeout: u64,
+
+        /// Block the export when the face solves at LOD L0 with a cel key that
+        /// the authored cel library does not contain (spec §41: "Missing L0 cel
+        /// key blocks strict export."). Off by default: non-strict export is
+        /// byte-identical to every run certified before #29.
+        #[arg(long)]
+        strict: bool,
     },
     /// Run determinism gate on a frozen scene (spec §20.7)
     Determinism {
@@ -123,6 +130,7 @@ impl Cli {
                 readback_slots,
                 overwrite,
                 timeout,
+                strict,
             } => run_export(
                 project,
                 output,
@@ -138,6 +146,7 @@ impl Cli {
                 readback_slots,
                 overwrite,
                 timeout,
+                strict,
             ),
             Command::Determinism {
                 scene,
@@ -167,6 +176,7 @@ fn run_export(
     readback_slots: u32,
     overwrite: bool,
     timeout: u64,
+    strict: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Parse frame range
     let frames = parse_frame_range(&frames)?;
@@ -236,6 +246,21 @@ fn run_export(
         &resolved,
         working_dir,
     )?;
+    // #29-a strict gate plumbing. An empty face cannot have a covering record,
+    // so strict mode over it is a documented no-op rather than a rigged flag.
+    let face_strict = strict && !document.face.is_empty();
+    let face_oracle: Option<Box<dyn anim_export::FaceOracle>> = if face_strict {
+        let stage =
+            anim_character::face::stage::FaceSolveStage::from_face_data(&document.face)
+                .ok_or(
+                "strict export: the project carries face data but declares no face rig, \
+             so the solver can never produce the L0 cel key the check needs (spec \
+             §41) - author the rig or drop --strict",
+            )?;
+        Some(Box::new(StageOracle { stage }))
+    } else {
+        None
+    };
     let job = anim_export::ExportJob {
         manifest,
         resolved,
@@ -248,6 +273,8 @@ fn run_export(
         stage: anim_export::PipelineStage::Validating,
         cancellation_token: anim_export::CancellationToken::default(),
         progress_sink: Box::new(anim_export::ConsoleProgressSink::new()),
+        face_strict,
+        face_oracle,
     };
     let runtime = tokio::runtime::Runtime::new()?;
     let report = runtime.block_on(async {
@@ -260,6 +287,32 @@ fn run_export(
     println!("{}", serde_json::to_string(&report)?);
 
     Ok(())
+}
+
+/// The one place in the workspace where the face solver and the export gate
+/// meet: this binary depends on both, which is permitted precisely because
+/// the §18.4 prohibition names `anim_export`, not the driver. Mapping the
+/// solution to a verdict happens HERE so the refusal predicate lives in a
+/// single function with a unit test, rather than being re-derived at each
+/// consumption site.
+struct StageOracle {
+    stage: anim_character::face::stage::FaceSolveStage,
+}
+
+impl anim_export::FaceOracle for StageOracle {
+    fn solve_at(
+        &mut self,
+        at: anim_core::FramePos,
+    ) -> Result<anim_export::FaceVerdict, anim_export::ExportError> {
+        let solution = self
+            .stage
+            .solve_at(at)
+            .map_err(|e| anim_export::ExportError::FaceSolve(e.to_string()))?;
+        Ok(anim_export::FaceVerdict {
+            lod: solution.lod as u8,
+            cel_key_resolved: solution.override_key.is_some(),
+        })
+    }
 }
 
 fn parse_frame_range(

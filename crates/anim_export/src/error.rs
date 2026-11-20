@@ -25,6 +25,14 @@ pub enum ExportError {
     /// shader when the document's face bindings are what's wrong.
     #[error("face cel draw extraction failed: {0}")]
     FaceDraw(String),
+    /// Spec §41, verbatim: "Missing L0 cel key blocks strict export." Emitted
+    /// only when strict mode is on (`ExportJob::face_strict`); like `FaceDraw`
+    /// this is a document/solver fact, so the wording must not name the GPU.
+    #[error("missing L0 cel key blocks strict export (spec §41): override record {record} covers frame {frame} and the solved face key resolved to no cel-library entry")]
+    MissingL0CelKey { record: u64, frame: i64 },
+    /// The driver's face solver refused one frame during a strict export.
+    #[error("face solve failed: {0}")]
+    FaceSolve(String),
     #[error("asset hash mismatch: expected {expected}, got {actual}")]
     AssetHashMismatch { expected: String, actual: String },
     #[error("simulation preparation failed: {0}")]

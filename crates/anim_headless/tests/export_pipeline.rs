@@ -1158,6 +1158,184 @@ fn partial_override_culls_its_bound_part_in_pixels() {
     );
 }
 
+/// #29-a: the solver in the production loop, behind `--strict`.
+///
+/// One raw CLI run, returning (success, stderr). Frame range, size and codec
+/// match `count_card_colours` so the SAME fixture bytes are under test.
+fn run_export_raw(project: &Path, out: &Path, extra: &[&str]) -> (bool, String) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = Command::new(env!("CARGO_BIN_EXE_anim_headless"))
+        .current_dir(root)
+        .args(["export", "--project"])
+        .arg(project)
+        .args(["--output"])
+        .arg(out)
+        .args([
+            "--frames",
+            "0..2",
+            "--width",
+            "64",
+            "--height",
+            "48",
+            "--codec",
+            "prores-mov",
+            "--quality",
+            "high",
+            "--alpha",
+            "keep",
+            "--timeout",
+            "120",
+            "--overwrite",
+        ])
+        .args(extra)
+        .output()
+        .expect("run production binary");
+    (output.status.success(), String::from_utf8_lossy(&output.stderr).into_owned())
+}
+
+/// The artwork fixture with a full-face cel authored: `record` replaces the
+/// root's flat artwork over frames 0..1 and the library maps `key` to the
+/// test card. A rig is authored because strict mode refuses a faceless-rig
+/// document rather than skipping the gate, and this document must reach the
+/// gate, not the rig refusal.
+fn strict_face_fixture(
+    directory: &Path,
+    key: anim_project::schema::face_override::FaceKey,
+) -> std::path::PathBuf {
+    use anim_project::schema::face_override::{
+        CelRef, DeformMask, FaceCelBlend, FaceCelLayer, FaceCelOverride, OverrideId,
+    };
+    use anim_project::schema::face_rig::{
+        FaceChannel, FaceChannelId, FaceRig, FaceRigId, FaceZone, FACE_RIG_VERSION,
+    };
+    let project = artwork_fixture(directory);
+    let mut doc = anim_project::load_document(&project).expect("fixture");
+    let scene = doc.scenes.values_mut().next().expect("scene");
+    let (root_id, root_node) =
+        scene.nodes.iter_mut().find(|(_, n)| n.parent.is_none()).expect("root node");
+    root_node.asset = Some(anim_core::AssetId::from_u128(1));
+    doc.face.target_node = Some(*root_id);
+    doc.face.rig = Some(FaceRig {
+        id: FaceRigId::from_u64(1),
+        version: FACE_RIG_VERSION,
+        channels: vec![FaceChannel {
+            id: FaceChannelId::from_u8(0),
+            name: "jaw_open".into(),
+            zone: FaceZone::Jaw,
+            mirror: None,
+        }],
+        zones: vec![FaceZone::Jaw],
+        mirrors: Vec::new(),
+    });
+    let cel = CelRef("testcard.png".into());
+    doc.face.cels.insert(key, cel.clone());
+    doc.face.insert_override(FaceCelOverride {
+        id: OverrideId::from_u64(9),
+        range: (anim_core::FramePos::from_f64(0.0), anim_core::FramePos::from_f64(1.0)),
+        key,
+        cel,
+        layer: FaceCelLayer::Full,
+        blend: FaceCelBlend::Replace,
+        cull_mask: DeformMask::ALL,
+        priority: 1,
+    });
+    std::fs::write(&project, anim_project::canonical_json(&doc).expect("serialize"))
+        .expect("save strict face doc");
+    project
+}
+
+#[test]
+fn strict_export_refuses_an_unresolved_l0_key_where_default_mode_draws() {
+    use anim_character::face::stage::FaceSolveStage;
+    use anim_core::FramePos;
+    let directory = tempfile::tempdir().expect("directory");
+    let authored = anim_project::schema::face_override::FaceKey::simple(1, 0, 0);
+    let project = strict_face_fixture(directory.path(), authored);
+
+    // The coincidence guard: the SOLVED key must differ from the authored one,
+    // or this fixture proves nothing. Computed from the same stage the CLI
+    // runs, not hand-derived.
+    let doc = anim_project::load_document(&project).expect("load");
+    let mut stage = FaceSolveStage::from_face_data(&doc.face).expect("stage exists");
+    let solved = stage.solve_at(FramePos::from_f64(0.0)).expect("solve").solved_key;
+    assert_ne!(
+        solved, authored,
+        "the solved key coincidentally equals the authored one - the refusal \
+         fixture no longer exercises the gate"
+    );
+
+    let out = directory.path().join("strict-refuse.mov");
+    let (ok, err) = run_export_raw(&project, &out, &["--strict"]);
+    assert!(
+        !ok,
+        "--strict exported a close-up whose solved L0 key ({solved:?}) is not \
+         in the library - spec §41 says it must be refused"
+    );
+    assert!(
+        err.contains("missing L0 cel key blocks strict export"),
+        "the refusal did not quote the spec sentence: {err}"
+    );
+
+    // The pairing: the ONLY difference is the flag. Default mode keeps drawing
+    // exactly as every certified run before #29 did.
+    let (plain_ok, plain_err) = run_export_raw(&project, &out, &[]);
+    assert!(plain_ok, "default mode regressed: {plain_err}");
+}
+
+#[test]
+fn strict_export_passes_when_the_library_holds_the_solved_key() {
+    use anim_character::face::stage::FaceSolveStage;
+    use anim_core::FramePos;
+    let directory = tempfile::tempdir().expect("directory");
+    // Ask the stage first, author what it will solve, then run strict.
+    let probe = strict_face_fixture(
+        directory.path(),
+        anim_project::schema::face_override::FaceKey::simple(1, 0, 0),
+    );
+    let solved = {
+        let doc = anim_project::load_document(&probe).expect("load");
+        FaceSolveStage::from_face_data(&doc.face)
+            .expect("stage")
+            .solve_at(FramePos::from_f64(0.0))
+            .expect("solve")
+            .solved_key
+    };
+    let pass_dir = directory.path().join("pass");
+    std::fs::create_dir_all(&pass_dir).expect("pass dir");
+    let project = strict_face_fixture(&pass_dir, solved);
+    let out = directory.path().join("strict-pass.mov");
+    let (ok, err) = run_export_raw(&project, &out, &["--strict"]);
+    assert!(
+        ok,
+        "the solved key {solved:?} was authored into the library and \
+                 the cel library entry, yet --strict refused: {err}"
+    );
+    let _ = std::fs::remove_file(&out);
+}
+
+#[test]
+fn strict_over_an_empty_face_is_byte_identical_to_default() {
+    // The flag must not be able to move the default path at all: same binary,
+    // same fixture with NO face data, same output name, two runs - the only
+    // difference is --strict, and an empty face makes it a documented no-op
+    // (face_strict = strict && !face.is_empty()).
+    let directory = tempfile::tempdir().expect("directory");
+    let project = animated_fixture(directory.path());
+    let out = directory.path().join("emptyface.mov");
+    let (a_ok, a_err) = run_export_raw(&project, &out, &[]);
+    assert!(a_ok, "default export of the plain fixture failed: {a_err}");
+    let without =
+        blake3::hash(&std::fs::read(&out).expect("artifact")).to_hex().to_string();
+    let (b_ok, b_err) = run_export_raw(&project, &out, &["--strict"]);
+    assert!(b_ok, "--strict over an empty face failed: {b_err}");
+    let with = blake3::hash(&std::fs::read(&out).expect("artifact")).to_hex().to_string();
+    assert_eq!(
+        without, with,
+        "--strict moved bytes on a face-less document - the flag is not a no-op \
+         where the spec gives it nothing to check"
+    );
+}
+
 /// One export, decoded to RGBA, counted for the test card's three saturated
 /// quadrants plus solid cyan — the colour the partial-cull test gives its
 /// bound part node, chosen because it matches NONE of the card buckets.

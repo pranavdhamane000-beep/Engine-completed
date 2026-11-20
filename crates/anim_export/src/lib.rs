@@ -9,6 +9,7 @@
 
 pub mod error;
 mod execution;
+pub mod face_gate;
 pub mod ffmpeg;
 pub mod manifest;
 pub mod pipeline;
@@ -20,6 +21,7 @@ pub mod timing_isolation;
 pub mod verify;
 
 pub use error::{ExportError, ExportResult};
+pub use face_gate::{check_strict, FaceOracle, FaceVerdict};
 pub use manifest::{AudioExpectation, ExpectedCounts, ExportManifest, ExportReport};
 pub use pipeline::{ExportJob, ExportPipeline, PipelineStage};
 pub use progress::{CancellationToken, ConsoleProgressSink, ProgressSink};

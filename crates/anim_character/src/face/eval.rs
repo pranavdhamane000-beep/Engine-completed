@@ -509,6 +509,7 @@ pub fn eval_face(
         viseme,
         lod,
         override_key,
+        solved_key: key,
         diagnostics,
     })
 }

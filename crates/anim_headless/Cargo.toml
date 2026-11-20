@@ -17,6 +17,10 @@ anim_assets = { path = "../anim_assets" }
 # anim_headless consumes anim_audio directly (ADR-0023 §9). Default features:
 # the cpal/ringbuf preview stack stays behind `preview-audio`.
 anim_audio = { path = "../anim_audio" }
+# #29-a: the headless binary is the driver that legitimately sees BOTH the
+# face solver and the export gate (spec §18.4's prohibition is on anim_export,
+# not on the leaf binary). ADR-0030.
+anim_character = { path = "../anim_character" }
 pollster.workspace = true
 wgpu.workspace = true
 glam.workspace = true

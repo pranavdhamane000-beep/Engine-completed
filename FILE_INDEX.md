@@ -522,3 +522,22 @@ Directories:
 
 ## TIMING ASSETS (WP21)
 - `assets/timing/checklists/level3_action.json` (version 1; bundled via `include_str!`, pinned to `ReviewRules::default()` by test)
+## Addendum 2026-11-21 — files added since this index was generated (2026-11-14)
+Grouped, verified against the tree (`git log --diff-filter=A` for the slice range); the
+sections above predate the WP23 face line, so these entries are the delta it landed.
+- `crates/anim_scene/src/face_cel_override.rs` — range/priority cel selection, refuses ties (ADR-0029)
+- `crates/anim_scene/src/face_state.rs` — CelRef→AssetId publication, `PublishedCelOverride`
+- `crates/anim_scene/src/face_deform.rs` — face-deform draw packet (ADR-0031)
+- `crates/anim_scene/tests/face_cel_select.rs` — the resolution refusals, 11+1 tests
+- `crates/anim_render/src/face_draw.rs` — `apply_face_cel` (full replace + partial cull)
+- `crates/anim_render/src/draw_bones.rs` — deform application, FACE subset only (ADR-0031)
+- `crates/anim_render/tests/extract_pipeline_truth.rs` — extraction-shape truth + cull unit
+- `crates/anim_character/src/face/stage.rs` — `FaceSolveStage`: production driver of `eval_face` (ADR-0030)
+- `crates/anim_character/src/face/deform.rs` — versioned zone→offset table (ADR-0031)
+- `crates/anim_character/tests/face_stage.rs` — determinism, seed pin, restore refusals
+- `crates/anim_export/src/face_gate.rs` — `FaceOracle`/`FaceVerdict`/`check_strict` (ADR-0030/32)
+- `crates/anim_sim/src/state.rs` — `FaceStreamState` + `SimState.face` (ADR-0032)
+- `crates/anim_sim/tests/face_determinism.rs` — spec-named; capture→verify→restore + §41:2470 refusals
+- `crates/anim_headless/tests/export_pipeline.rs` — grew the face pixel tests (full/partial/deform/strict)
+- `docs/adr/0028_face_cel_override_records.md` … `0032_blink_stream_checkpoint_data.md` — five new ADRs
+- `tools/verify_release.ps1` — grew `Test-PackageProvenance`, `Stage-PackageInRun`, `-PackagingReport`, controls C1–C14

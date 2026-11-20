@@ -2,7 +2,22 @@
 
 **Project root**: `Fight animation/animation_engine/`
 **Branch**: main (all work committed; `Cargo.lock` frozen at 1.99.1)
-**Current phase — 2026-11-19**: WP23 Task 1, the export spine, is ACCEPTED and CERTIFIED.
+**Current phase — 2026-11-21**: the WP23 face line is CLOSED through ADR-0032 and packaging is
+proven in-run. STATUS items 38→46 in order: E1a (cel resolution → export → pixels), E1b-1
+(#37 `SetFaceParts` + the non-degenerate cull pixel test), E1b (#39 `Test-PackageProvenance` +
+in-run staging — the strict gate now stages and certifies its OWN package, five consecutive
+zero-waiver certifications since `0549937`), E1c (#29-a: the solver runs in production behind
+`export --strict`, ADR-0030), E1d (#29-R4: deformed parts render through the versioned zone
+table and `draw_bones.rs`, ADR-0031), E2a (#29-R2: the blink stream is checkpoint data through
+a gated append — every pinned digest measured UNCHANGED, ADR-0032). #43 closed the two-binary
+question: the release binary is NOT byte-reproducible; the export artifacts are, across build
+contexts, measured. Face-line tail, each named in its ADR: export-capture consumer
+(`prepare_export` dead, spec 724), camera-fed LOD inputs, cross-fade + `face.wgsl`, the
+epoch-authoring command, body skinning. Next queue: camera-first integration (unblocks LOD),
+#14 Test B/C/E content, #30 §44; #32 waits on his re-baseline call; #31 publication — bundle
+`D:\spare\backup\engine_088de80.bundle` is 12 commits stale as of `ec1f907`, re-bundle before
+trusting it as recovery.
+**Prior phase — 2026-11-19**: WP23 Task 1, the export spine, is ACCEPTED and CERTIFIED.
 A second session built it from `HANDOVER_ASTRA.md`; it was reviewed with plants (verdict:
 architecture accepted, state rejected — clippy red, an editor test red, three checks that
 could not fail), then hardened in `7dd1178`/`22cda40` and certified by

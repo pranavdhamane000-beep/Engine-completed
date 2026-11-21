@@ -1,9 +1,9 @@
-//! WP19 face command validation (spec §41 Validation):
+//! WP19 face command validation (spec Â§41 Validation):
 //! "Save/load, migration and undo/redo preserve timelines exactly."
 //!
 //! Every face command must validate against the current state, mutate
 //! forward and return the EXACT inverse. An error leaves the document
-//! UNCHANGED (spec §12.3).
+//! UNCHANGED (spec Â§12.3).
 
 use anim_commands::command::Command;
 use anim_commands::envelope::CommandEnvelope;
@@ -378,8 +378,8 @@ fn adding_a_cel_override_is_undone_exactly() {
     assert_eq!(proc.document().face, before);
 }
 
-/// The authored record carries SIX things besides the cel name — `id`, `range`,
-/// `layer`, `blend`, `cull_mask`, `priority` — and spec WP19 makes the mask
+/// The authored record carries SIX things besides the cel name â€” `id`, `range`,
+/// `layer`, `blend`, `cull_mask`, `priority` â€” and spec WP19 makes the mask
 /// load-bearing: "Close-up cel overrides publish cull masks so the renderer knows
 /// exactly which deformed face parts to omit. Export reproduces those masks", with
 /// ambiguity resolved "by priority and stable ID, then reports".
@@ -537,8 +537,8 @@ fn a_blink_event_can_be_added_and_removed() {
 /// `SetFaceParts` exists because the cull mask means nothing WITHOUT these
 /// bindings (`apply_face_cel` resolves a mask bit to a node only through them),
 /// and until this command the only writer of `FaceData.parts` was a document-
-/// editing test calling `fs::write` directly — the partial-cel route was
-/// reachable only by bypassing the single mutation boundary (spec §19).
+/// editing test calling `fs::write` directly â€” the partial-cel route was
+/// reachable only by bypassing the single mutation boundary (spec Â§19).
 /// Order-normalisation is pinned for the same reason `insert_override` sorts
 /// by `id`: the saved bytes must not depend on argument order.
 #[test]
@@ -620,4 +620,24 @@ fn face_parts_refusals_leave_the_document_unchanged() {
         assert_eq!(proc.document().face, before, "{label} must not mutate");
         assert_eq!(proc.undo_depth(), 0, "{label} must not enter history");
     }
+}
+
+#[test]
+fn setting_the_blink_epoch_is_undone_exactly() {
+    let mut proc = CommandProcessor::new(document());
+    let before = proc.document().face.clone();
+    apply(&mut proc, "epoch 1", Command::SetBlinkEpoch { epoch: 1 });
+    assert_eq!(proc.document().face.blink_epoch, 1);
+    proc.undo().unwrap();
+    assert_eq!(proc.document().face, before);
+}
+
+#[test]
+fn setting_the_blink_epoch_to_zero_is_undone_exactly() {
+    let mut proc = CommandProcessor::new(document());
+    let before = proc.document().face.clone();
+    apply(&mut proc, "epoch 0", Command::SetBlinkEpoch { epoch: 0 });
+    assert_eq!(proc.document().face.blink_epoch, 0);
+    proc.undo().unwrap();
+    assert_eq!(proc.document().face, before);
 }

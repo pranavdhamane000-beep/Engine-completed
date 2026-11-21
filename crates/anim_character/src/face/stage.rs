@@ -13,7 +13,9 @@
 //! `FaceSolution`; nothing here touches `SimState`, so every §20.7 hash is
 //! unmoved by construction (`checkpoint::encode_state` is a fixed field list).
 
-use super::{eval_face, FaceContext, FaceLod, FaceResult, FaceSolution, FaceSolverState};
+use super::{
+    eval_face, BlinkState, FaceContext, FaceLod, FaceResult, FaceSolution, FaceSolverState,
+};
 use anim_core::FramePos;
 use anim_project::schema::face_data::FaceData;
 use anim_project::schema::face_rig::FaceRig;
@@ -44,7 +46,10 @@ impl FaceSolveStage {
             rig,
             timeline: data.timeline.clone(),
             context: FaceContext::from_face_data(data),
-            state: FaceSolverState::default(),
+            state: FaceSolverState {
+                blink: BlinkState::seeded(data.blink_epoch, &data.blink_profile),
+                ..Default::default()
+            },
             last: None,
         })
     }

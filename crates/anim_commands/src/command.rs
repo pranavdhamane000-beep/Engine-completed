@@ -180,6 +180,10 @@ pub enum Command {
     SetFaceAmplitude {
         amplitude: f64,
     },
+    /// Set the blink epoch (re-keys the blink stream; 0 = default).
+    SetBlinkEpoch {
+        epoch: u32,
+    },
 
     // ------------------------------------------------------- vfx (WP14)
     /// Attach a secondary motion chain to a scene.
@@ -524,6 +528,7 @@ impl Command {
             Command::RemoveFaceCelOverride { .. } => "remove_face_cel_override",
             Command::SetFaceParts { .. } => "set_face_parts",
             Command::SetFaceAmplitude { .. } => "set_face_amplitude",
+            Command::SetBlinkEpoch { .. } => "set_blink_epoch",
             // ------------------------------------------------- vfx (WP14)
             Command::AttachSecondaryChain { .. } => "attach_secondary_chain",
             Command::DetachSecondaryChain { .. } => "detach_secondary_chain",
@@ -690,6 +695,9 @@ impl Command {
             }
             Command::SetFaceAmplitude { amplitude } => {
                 crate::commands::face::set_face_amplitude(txn, *amplitude)
+            }
+            Command::SetBlinkEpoch { epoch } => {
+                crate::commands::face::set_blink_epoch(txn, *epoch)
             }
             // ------------------------------------------------- vfx (WP14)
             Command::AttachSecondaryChain { scene_id, chain } => {

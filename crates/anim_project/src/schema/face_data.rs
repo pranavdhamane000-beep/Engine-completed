@@ -16,6 +16,10 @@ use crate::schema::face_rig::FaceRig;
 use crate::schema::face_timeline::FaceTimeline;
 use serde::{Deserialize, Serialize};
 
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
+
 /// A drawable face part, the bit that identifies it in an override cull mask,
 /// and the rig zone whose solved channels deform it.
 ///
@@ -108,6 +112,14 @@ pub struct FaceData {
     /// The authored gaze fixations.
     #[serde(default)]
     pub fixations: Vec<GazeFixation>,
+    /// The blink epoch (re-keys the blink stream; 0 = default).
+    ///
+    /// Stored so a redo never silently re-generates the schedule from a
+    /// different epoch. `skip_serializing_if` keeps byte-neutrality: epoch 0
+    /// is the default and is not written, so pre-epoch documents are
+    /// byte-identical with their saved form.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub blink_epoch: u32,
 }
 
 impl Default for FaceData {
@@ -131,6 +143,7 @@ impl Default for FaceData {
             blink_profile: BlinkProfile::default(),
             blinks: Vec::new(),
             fixations: Vec::new(),
+            blink_epoch: 0,
         }
     }
 }

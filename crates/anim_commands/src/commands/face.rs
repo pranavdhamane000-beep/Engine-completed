@@ -529,3 +529,13 @@ pub fn set_face_amplitude(
     txn.face.amplitude = amplitude;
     Ok(Command::SetFaceAmplitude { amplitude: previous })
 }
+
+/// Set the blink epoch (re-keys the blink stream; 0 = default).
+pub fn set_blink_epoch(
+    txn: &mut ProjectDocument,
+    epoch: u32,
+) -> Result<Command, CommandError> {
+    let previous = txn.face.blink_epoch;
+    txn.face.blink_epoch = epoch;
+    Ok(Command::SetBlinkEpoch { epoch: previous })
+}

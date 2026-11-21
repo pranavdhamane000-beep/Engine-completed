@@ -31,3 +31,6 @@
 | [0027](0027_artwork_atlas_substrate.md) | WP23 Slice E0 artwork atlas: the renderer samples for the first time | 2026-11-19 |
 | [0028](0028_face_cel_override_records.md) | WP23 Slice E1a-1 face cel override records keep their fields | 2026-11-19 |
 | [0029](0029_face_cel_resolution.md) | WP23 Slice E1a-2a scene-layer cel resolution (range/priority, refusal over guessing) | 2026-11-19 |
+| [0030](0030_face_solve_stage_and_strict_gate.md) | WP23 #29-a face-solve stage driver-composed (spec's anim_sim home is a hard cycle) + `--strict` L0 cel-key gate | 2026-11-20 |
+| [0031](0031_face_deform_draw_packet.md) | WP23 #29-R4 face-deform draw packet: versioned zone table, `draw_bones.rs` discipline, `face.wgsl` deliberately deferred | 2026-11-21 |
+| [0032](0032_blink_stream_checkpoint_data.md) | WP23 #29-R2 blink stream as checkpoint data: gated append (zero digest movement), signature-before-hash refusal, the regeneration-masks-seeding trap | 2026-11-21 |

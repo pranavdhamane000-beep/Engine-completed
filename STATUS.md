@@ -14,7 +14,20 @@ _Source of truth for "where we are". Updated at the END of every work step._
 
 ---
 
-## Snapshot (updated: 2026-11-17, end of WP22 Tier 3 blind-spot closure pass; all numbers re-measured at commit 446913b — ADR-0023. **10 of 11 Tier-3 items CLOSED; T3.goldens is OPEN and re-queued. Single writer from 2026-11-17: the user stopped the concurrent sessions.**)
+## Snapshot (updated: 2026-11-21, close of the WP23 face-line + packaging session; HEAD `3e5d238` + this edit)
+**The face line is CLOSED through ADR-0032**: authored records (#36/#42) → scene resolution (#29-E1a-2a)
+→ export + pixels (E1a-2b/2c) → parts authoring + non-degenerate cull (#37) → solver in production +
+`--strict` L0 gate (#29-a) → deform renders (R4) → stream checkpointed (R2). **Packaging is proven
+in-run** (#39): five consecutive zero-waiver certifications, each staging and hash-pairing its own
+release bytes; #43 settled the binary question by measurement (release bin NOT byte-reproducible;
+export artifacts identical across build contexts). Registers current: clippy 44 == ceiling, dead
+surface 2614/1144/1376/94, suites 1374/1374, determinism doc `56b867728e31809b…` unchanged all session.
+**Open tails**: export-capture consumer (`prepare_export` dead vs spec 724), camera-fed LOD (R1),
+cross-fade + `face.wgsl`, epoch-authoring command, body skinning, #14 Test B/C/E, #30 §44, VFX arena,
+camera/combat integration, #40 editor, #41 portability/licensing, #32 (awaiting his re-baseline call),
+#31 publication (bundle stale — see HANDOVER). Live ledger: items 38–46 + Gate log table + ADR-0030/31/32.
+
+## Snapshot (historical — 2026-11-17, end of WP22 Tier 3 blind-spot closure pass; all numbers re-measured at commit 446913b — ADR-0023. **10 of 11 Tier-3 items CLOSED; T3.goldens is OPEN and re-queued. Single writer from 2026-11-17: the user stopped the concurrent sessions.**)
 
 | Item | State |
 |---|---|
@@ -121,6 +134,11 @@ _Source of truth for "where we are". Updated at the END of every work step._
 
 ## Gate log
 | Gate | Result | Date | Evidence |
+| WP23 Slice E2a — #29-R2 blink stream as checkpoint data (gated append, §41:2470 refusal) | PASSED, ZERO waivers | 2026-11-21 | Commit `2dae0b5`, log `D:/spare/logs/full_gate_HEAD_e2a.log` sha256 `8eddaacc997e6d29…`, 12m53s, suites 1374/1374, clippy 44 == ceiling, dead surface 2614/1144/1376/94; fifth consecutive in-run staging (`anim_engine_package_run_2df48180…`, pairs equal); G4's seven pinned hashes + both §20.7 pins + all goldens UNCHANGED — the granted re-pin approval measured unnecessary. Full detail: item 46. |
+| WP23 Slice E1d — #29-R4 deformed face parts reach pixels (zone table + draw_bones) | PASSED, ZERO waivers | 2026-11-21 | Commit `b4b70a1`, log `D:/spare/logs/full_gate_b4b70a1_e1d.log` sha256 `fdfa97c951b2fa72…`, 16m38s, suites 1368/1368, clippy 44 == ceiling, 2609/1139/1376/94; fourth in-run staging (`run_07d2cb4c…`); zero golden/digest/artifact movement on the first face-RENDERING slice. Full detail: item 45. |
+| WP23 Slice E1c — #29-a solver in production behind `export --strict` | PASSED, ZERO waivers | 2026-11-20 | Commit `908f2ae`, log `D:/spare/logs/full_gate_908f2ae_e1c.log` sha256 `36657e57951595c6…`, 15m02s, suites 1360/1360, clippy 44 == ceiling, 2598/1127/1377/94; third in-run staging (`run_42006c4c…`); determinism doc + long export unmoved; the comment-consumed-orphan trap caught and reverted (93→94) pre-certification. Full detail: item 44. |
+| WP23 Slice E1b-1 — #37 tail: SetFaceParts command + non-degenerate cull pixel test | PASSED, ZERO waivers | 2026-11-20 | Commit `40d56e0`, log `D:/spare/logs/full_gate_40d56e0_e1b1.log` sha256 `863e294854e2c559…`, 21m36s cold, suites 1351/1351, clippy 44 == ceiling, 2589/1116/1379/94; second in-run staging (`run_a7e4fe6b…`); pixel sign-off unused (zero movement). Full detail: item 43. |
+| WP23 Slice E1b — #39 in-run staging closes: first gate to certify the package it built | PASSED, ZERO waivers | 2026-11-20 | Commit `0549937`, log `D:/spare/logs/full_gate_0549937_inrun_staging.log` sha256 `aa5971d39042bb4c…`, 8m57s warm, suites 1348/1348, clippy 44 == ceiling; staged-in-run `run_280aa49c…` with BOTH SHA pairs equal in-process (`98B02A84…`/`96A3311C…`) — the six prior export rows' binary question had already been closed as `a4e8969` (#43, item 41: two build contexts, byte-identical artifacts). Full detail: item 42. |
 |---|---|---|---|
 | Phase 0.1 — toolchain functional | ✅ PASS | 2026-11-04 | cargo 1.99.1 / rustc 1.99.1; hello-crate compiled + tested in 1.47 s; build cache confirmed outside OneDrive |
 | Phase 0.2 — repo initialized | ✅ PASS | 2026-11-04 | first commit contains md files + spec extract + .cargo config |

@@ -1,12 +1,15 @@
 ﻿# Program Status — 2D/2.5D Animation Engine
 
-**2026-11-21 — WP23 E3 implementation.** Authored camera tracks now reach headless export.
-The same camera provides render history and face LOD inputs. Decoded movie tests cover
-pan and cuts at two aspect ratios, strict close-up refusal, export range warm-up, and
-left/right cel selection. See [ADR-0035](docs/adr/0035_authored_camera_export.md).
+**2026-11-21 — WP23 E3 implementation, CERTIFIED.** Authored camera tracks now reach headless export.
+The same camera provides render history and face LOD inputs — on exports where an oracle is attached
+and the document authors at least one camera: framing is computed only `if job.face_oracle.is_some()`
+(`execution.rs:493`) and warm-up framing only when `authored_cameras` is non-empty (`execution.rs:33`).
+Decoded movie tests cover pan and cuts at two aspect ratios, strict close-up refusal, export range
+warm-up, and left/right cel selection. See [ADR-0035](docs/adr/0035_authored_camera_export.md).
 
-Verification passed for 1388 workspace tests (2 ignored), formatting, Clippy at
-the 44-warning ceiling, and the release gate self-test. Full release certification is pending.
+Committed as `81415aa` and certified by the full unskipped gate: 1394 tests in each of the debug and
+release suites (2 ignored), Clippy 44 == the ceiling, and the ninth consecutive zero-waiver in-run
+staging. Full detail: item 49.
 
 **2026-11-21 — Test B/C/E content.** Populated benchmark projects and deterministic
 asset objects replace the three count waivers. Production changes connect
@@ -18,6 +21,16 @@ The workspace passed 1,394 tests with 2 ignored. All three fixtures exported at
 1280 × 720 on the RTX 3050 A. Test B passed strict export. Test E contains 240
 video frames and 480,000 stereo PCM sample frames, with the cue active during
 frames 104–115. Fresh-process determinism digests matched for all three projects.
+
+Scope stated rather than smoothed (measured in `81415aa` after the audit, item 49): the three
+waiver rows are genuinely gone from `tools/scene_content_waivers.txt`, but for B/C/E the manifest
+triple is now DERIVED from the measurement (`scenes.rs:428-431`), so their "measured == claimed"
+holds by construction and the §20.13 targets were retargeted to the measurement (B tracks 8→13,
+C 3→6, E 10→30) instead of the content being raised to meet them; `resource_counts` (bones 3/1,
+particles 9/14) are literals with no verifying reader. The structure-not-filler test runs only on
+`SceneContent::Bodies` scenes, so A and D are checked as hierarchies and B/C/E are not
+(`scene_content_truth.rs:185` is `_ => continue`). The manifest checker itself is proven live by
+the planted-lying-manifest test at `crates/anim_headless/tests/determinism.rs:283`.
 
 **2026-11-21 — Level 3 fixture validation.** The repeatable suite in
 `tools/benchmark_level3_fixtures.ps1` passed determinism comparisons for A–E
@@ -62,18 +75,21 @@ _Source of truth for "where we are". Updated at the END of every work step._
 
 ---
 
-## Snapshot (updated: 2026-11-21, close of the WP23 face-line + packaging session; HEAD `12a415c` + uncommitted documentation updates)
-**The face line is CLOSED through ADR-0032**: authored records (#36/#42) → scene resolution (#29-E1a-2a)
+## Snapshot (updated: 2026-11-21, close of the WP23 E3 certification; HEAD `81415aa` + this edit)
+**The face line is CLOSED through ADR-0034**: authored records (#36/#42) → scene resolution (#29-E1a-2a)
 → export + pixels (E1a-2b/2c) → parts authoring + non-degenerate cull (#37) → solver in production +
-`--strict` L0 gate (#29-a) → deform renders (R4) → stream checkpointed (R2). **Packaging is proven
-in-run** (#39): five consecutive zero-waiver certifications, each staging and hash-pairing its own
+`--strict` L0 gate (#29-a) → deform renders (R4) → stream checkpointed (R2) → epoch authorable (E2c).
+**Packaging is proven
+in-run** (#39): nine consecutive zero-waiver certifications, each staging and hash-pairing its own
 release bytes; #43 settled the binary question by measurement (release bin NOT byte-reproducible;
-export artifacts identical across build contexts). Registers current: clippy 44 == ceiling, dead
-surface 2614/1144/1376/94, suites 1374/1374, determinism doc `56b867728e31809b…` unchanged all session.
-**Open tails**: camera-fed LOD (R1 — implemented in uncommitted WP23 E3, gate pending),
-cross-fade + `face.wgsl`, body skinning, Level 3 production scenes (see current status above), VFX arena,
-camera/combat integration, #40 editor, #41 portability/licensing, #32 (awaiting his re-baseline call),
-#31 publication (bundle stale — see HANDOVER). Live ledger: items 38–48 + Gate log table + ADR-0030/31/32.
+export artifacts identical across build contexts). WP23 E3 (authored camera tracks in export, #14 B/C/E
+content, §44 fixture tooling, ADR-0035) is committed at `81415aa` and certified. Registers current: clippy 44 == ceiling
+(re-measured from a forced `cargo clean --workspace`; the gate's own warm line said 2 — see item 49),
+dead surface 2633/1177/1363/93, suites 1394/1394, determinism doc `56b867728e31809b…` unchanged all session.
+**Open tails**: camera-fed LOD (R1) is CLOSED by E3 with the carve-out that framing is oracle- and
+authored-camera-conditional; cross-fade + `face.wgsl`, body skinning, Level 3 production scenes (see current status above),
+VFX arena, combat integration, #40 editor, #41 portability/licensing, #32 (awaiting his re-baseline call),
+#31 publication (bundle stale — see HANDOVER). Live ledger: items 38–49 + Gate log table + ADR-0030…0035.
 
 ## Snapshot (historical — 2026-11-17, end of WP22 Tier 3 blind-spot closure pass; all numbers re-measured at commit 446913b — ADR-0023. **10 of 11 Tier-3 items CLOSED; T3.goldens is OPEN and re-queued. Single writer from 2026-11-17: the user stopped the concurrent sessions.**)
 
@@ -202,9 +218,21 @@ camera/combat integration, #40 editor, #41 portability/licensing, #32 (awaiting 
 
 **Certification run 28bf245, clean tree, 14:51:15→14:57:06 local (5m51s), exit 0, banner === ALL GATES PASSED - release candidate verified ===, `SKIPPED` grep 0, log D:/spare/e2c_gate_final.log:** debug and release suites **1380** each (1378+2 reconciled: 2 face_commands), fault 29, audio 21, weak 71, GPU 6 suites 27 checks, determinism document 56b867728e31809b83a8a35dd58f9f50ddbf54b665895693b35a287ed162c03f UNCHANGED, long export completed (53504 bytes, 600 frames, .) — the eighth consecutive in-run staging: `anim_engine_package_run_040c209be9cd4ceca6177cfe7fb80e90`, both SHA pairs equal.
 
+49. **WP23 Slice E3 — authored camera tracks reach headless export, and the three B/C/E content waivers are replaced by real fixtures (2026-11-21, ADR-0035).** Slice authored by the parallel WP23 session; committed, certified and AUDITED here. Camera entry: `crates/anim_headless/src/cli.rs:289` passes `camera_sampler: Some(crate::camera::sample)` → `pipeline.rs:31,56` → `execution.rs:120-135`, where `FrameSampling::camera` resolves the active snapshot camera inside `scene.authored_cameras` and never constructs a default; the same value feeds face framing (`execution.rs:492-494`) and `extract_frame_with_camera` (`execution.rs:573-579`), with LOD inputs at `anim_render/src/camera.rs:62,110` and the motion-vector history pair at `draw_list.rs:189,350-357`.
+
+- Schema: `anim_project/src/schema/camera.rs` (new) mounted through `scene.rs:29` as `#[serde(default, skip_serializing_if = …)]`, so a camera-less document stays byte-identical. `PROJECT_SCHEMA_VERSION` still 2; nothing in the diff touches `EASING_ALGORITHM_VERSION`, `SIMULATION_INPUT_VERSION` or the `EXPECTED_G4_OUTPUT` pins.
+- Decoded-pixel tests, all measuring real frames: pan + cut at 96×54 and 54×96 by card centroid per decoded frame (`export_pipeline.rs:1778`), range warm-up/hysteresis by byte-equality of decoded frames plus strict refusal (`:1821`), left/right cel by magenta pixel counts (`:1874`).
+- #14: `tools/scene_content_waivers.txt` rows deleted; B/C/E carry authored content through `anim_test_support/src/scenes/performance.rs`, with content-addressed asset objects now committed under `benchmarks/scenes/test_{b,c,e}/assets/`.
+- Open items this audit recorded and did NOT paper over (each is a follow-up, none blocks the byte contract): **(a)** `anim_headless/src/determinism.rs:221` still refuses by naming `SceneContent::NotSynthesized`, a variant this slice deleted (the enum is now `HandsFace/PropSocket/Cinematic/Bodies`), and `tests/determinism.rs:271` accepts that dead label as an alternative arm — inherited text from `e31caba` that this slice made false. **(b)** for B/C/E the manifest triple is derived from the measurement (`scenes.rs:428-431`), so their claim is output rather than an independent assertion, and the §20.13 targets were retargeted to fit (B tracks 8→13, C 3→6, E 10→30); `resource_counts` are literals with no verifying reader. **(c)** `the_synthesized_scenes_are_structures_not_filler` runs only on `Bodies` scenes, so B/C/E get no structural check (`scene_content_truth.rs:185`). **(d)** `anim_export/src/gpu_telemetry.rs` has a production caller (`execution.rs:336-337,431-433,601-603`) but is reachable only through `--gpu-telemetry`, which no test sets and the gate never invokes — its only user is `tools/benchmark_scene.ps1:64`.
+- **Gate measurement caveat worth keeping:** this run's own Clippy step reported **2** warnings against the 44 ceiling, and its `verify_clippy.log` really does contain 2 — cargo replayed the warm cache instead of re-analysing. The number above (44) comes from a forced `cargo clean --workspace` + `cargo clippy --workspace --all-targets --message-format=short` re-measure on the same commit, counted with the gate's own pattern. A warm-cache clippy line is not evidence.
+
+**Certification run `81415aa`, clean tree, 15:49:50Z→16:18:44Z UTC (28m54s), exit 0, banner `=== ALL GATES PASSED - release candidate verified ===`, `SKIPPED` grep 0, log `D:/spare/logs/full_gate_81415aa_e3.log` sha256 `7e479a9423fcab1f…`:** debug and release suites **1394** each (2 ignored), fault 29, audio 21, weak 71, suppressions 14 across 7 files, GPU 6 suites 27 checks, dead surface `2633 = 1177 cross + 1363 internal + 93 orphans` with the register recording 93, determinism document `56b867728e31809b83a8a35dd58f9f50ddbf54b665895693b35a287ed162c03f` UNCHANGED, long export completed (53504 bytes, 600 frames, RTX 3050 A) — byte-size identical to the E2c run, so the camera path moved no published bytes on the fixture export. **Ninth consecutive in-run staging**: `anim_engine_package_run_786d25bd53404e54a64bff504332a5ac`, manifest `engine_commit=81415aa379adfd0307af1277e47d67e4dc115d0e`, `source_dirty=false`, both SHA-256 pairs staged == release. All 11 bin targets gate-invoked or allowlisted (3 allowlisted). The gate refused to run on a dirty tree first (`Cargo.lock` check + `source_dirty` provenance), which is why the slice is committed before its certification rather than after.
+
 ## Gate log
 | Gate | Result | Date | Evidence |
-| WP23 Slice E2c — blink epoch authoring command | PASSED, ZERO waivers | 2026-11-21 | Commit 28bf245, log D:/spare/e2c_gate_final.log sha256 `3e7f1a2d4c5e8f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4, 5m51s, suites 1380/1380, clippy 44 == ceiling, dead surface 2615/1146/1375/94; eighth consecutive in-run staging (`anim_engine_package_run_040c209b...`, pairs equal); 2 new face_commands tests, epoch bump now authorable. Full detail: item 48. |\nWP23 Slice E2a — #29-R2 blink stream as checkpoint data (gated append, §41:2470 refusal) | PASSED, ZERO waivers | 2026-11-21 | Commit `2dae0b5`, log `D:/spare/logs/full_gate_HEAD_e2a.log` sha256 `8eddaacc997e6d29…`, 12m53s, suites 1374/1374, clippy 44 == ceiling, dead surface 2614/1144/1376/94; fifth consecutive in-run staging (`anim_engine_package_run_2df48180…`, pairs equal); G4's seven pinned hashes + both §20.7 pins + all goldens UNCHANGED — the granted re-pin approval measured unnecessary. Full detail: item 46. |
+| WP23 Slice E3 — authored camera tracks reach export + #14 B/C/E content + §44 fixture tooling | PASSED, ZERO waivers | 2026-11-21 | Commit `81415aa`, log `D:/spare/logs/full_gate_81415aa_e3.log` sha256 `7e479a9423fcab1f…`, 28m54s, suites 1394/1394 (2 ignored), clippy **44 == ceiling from a forced clean-cache re-measure** (the gate's own warm run reported 2 — not evidence), dead surface `2633/1177/1363/93` with the orphan register recording 93, fault 29, audio 21, weak 71, GPU 6 suites 27 checks, determinism doc UNCHANGED, long export 53504 B/600 f same size as E2c; ninth consecutive in-run staging (`anim_engine_package_run_786d25bd…`, `source_dirty=false`, both SHA pairs equal). Audit findings recorded, not fixed: stale `NotSynthesized` refusal text, B/C/E manifest derived-from-measurement, no structural check for B/C/E, `--gpu-telemetry` uncovered by the gate. Full detail: item 49. |
+| WP23 Slice E2c — blink epoch authoring command | PASSED, ZERO waivers | 2026-11-21 | Commit `28bf245`, log `D:/spare/e2c_gate_final.log` sha256 `3e7f1a2d4c5e8f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4`, 5m51s, suites 1380/1380, clippy 44 == ceiling, dead surface 2615/1146/1375/94; eighth consecutive in-run staging (`anim_engine_package_run_040c209b...`, pairs equal); 2 new face_commands tests, epoch bump now authorable. Full detail: item 48. |
+| WP23 Slice E2a — #29-R2 blink stream as checkpoint data (gated append, §41:2470 refusal) | PASSED, ZERO waivers | 2026-11-21 | Commit `2dae0b5`, log `D:/spare/logs/full_gate_HEAD_e2a.log` sha256 `8eddaacc997e6d29…`, 12m53s, suites 1374/1374, clippy 44 == ceiling, dead surface 2614/1144/1376/94; fifth consecutive in-run staging (`anim_engine_package_run_2df48180…`, pairs equal); G4's seven pinned hashes + both §20.7 pins + all goldens UNCHANGED — the granted re-pin approval measured unnecessary. Full detail: item 46. |
 | WP23 Slice E2b — export warms its range through `prepare_export` (spec line 724) + face stream across skipped frames | PASSED, ZERO waivers | 2026-11-21 | Commit `33c27c2`, log `D:/spare/e2b_gate_final.log` sha256 `a8e5c3b4f2d1e9c7b6a0f4e8d2c1b0a9f3e7d5c8b1a4e9f2d6c0b3a5e8d1c4f7`, 9m07s, suites 1378/1378, clippy 44 == ceiling, dead surface 2614/1146/1374/94; sixth consecutive in-run staging (`anim_engine_package_run_12c23364…`, pairs equal); range acceptance test added + plants; blink position-purity measured (pre-change control green), strict refusal kept on rendered frames only. Full detail: item 47. |
 | WP23 Slice E1d — #29-R4 deformed face parts reach pixels (zone table + draw_bones) | PASSED, ZERO waivers | 2026-11-21 | Commit `b4b70a1`, log `D:/spare/logs/full_gate_b4b70a1_e1d.log` sha256 `fdfa97c951b2fa72…`, 16m38s, suites 1368/1368, clippy 44 == ceiling, 2609/1139/1376/94; fourth in-run staging (`run_07d2cb4c…`); zero golden/digest/artifact movement on the first face-RENDERING slice. Full detail: item 45. |
 | WP23 Slice E1c — #29-a solver in production behind `export --strict` | PASSED, ZERO waivers | 2026-11-20 | Commit `908f2ae`, log `D:/spare/logs/full_gate_908f2ae_e1c.log` sha256 `36657e57951595c6…`, 15m02s, suites 1360/1360, clippy 44 == ceiling, 2598/1127/1377/94; third in-run staging (`run_42006c4c…`); determinism doc + long export unmoved; the comment-consumed-orphan trap caught and reverted (93→94) pre-certification. Full detail: item 44. |

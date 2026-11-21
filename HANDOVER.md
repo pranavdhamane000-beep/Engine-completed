@@ -1,9 +1,18 @@
 # HANDOVER — 2D/2.5D Animation Engine (spec v3.2)
 
 **Project root**: `Fight animation/animation_engine/`
-**Branch** main, with E3 and the benchmark work in the working tree.
+**Branch** main; E3 and the benchmark work are committed at `81415aa` (they were in the working tree
+when the handover below was written, and the release gate refuses a dirty tree, which is what forced
+the commit before certification).
 
-**Current phase — 2026-11-21**. E2 and E3 are complete. WP23 camera and face work is recorded in [ADR-0035](docs/adr/0035_authored_camera_export.md) and STATUS items 38–46. Task #14 added original fixture art and populated
+**Current phase — 2026-11-21**. E2 and E3 are complete and certified: E3 passed the full unskipped
+release gate on `81415aa` (28m54s, 1394 tests per suite, zero SKIPPED, ninth consecutive in-run
+staging) — STATUS item 49 and the Gate log table carry the numbers. The post-commit audit recorded
+four open items it did NOT fix, because a code edit after the run would invalidate the certification:
+the stale `SceneContent::NotSynthesized` wording in `anim_headless/src/determinism.rs:221` (plus the
+dead alternative arm in its test), B/C/E manifest triples now derived from the measurement with the
+§20.13 targets retargeted to fit, no structural check for B/C/E in `scene_content_truth.rs`, and
+`--gpu-telemetry` having no gate coverage. WP23 camera and face work is recorded in [ADR-0035](docs/adr/0035_authored_camera_export.md) and STATUS items 38–49. Task #14 added original fixture art and populated
 Test B, C, and E projects under `benchmarks/scenes`. B uses a keyed finger hierarchy,
 face channels, a viseme cue, and an exact-frame close-up cel. C uses a parented
 grip socket and a particle trail emitted at the evaluated prop tip. E uses

@@ -123,12 +123,25 @@ git clone <repo>
 cd "Fight animation/animation_engine"
 
 # Build cache outside OneDrive (already in .cargo/config.toml)
-$env:CARGO_TARGET_DIR = 'D:\spare\anim_engine_target'   # migrated 2026-11-15 (C: filled; mirror of the old C: cache, nothing purged)
+$env:CARGO_TARGET_DIR = 'D:\spare\anim_engine_target'   # migrated 2026-11-15 (C: filled). The old C: mirror at %LOCALAPPDATA%\anim_engine_target was DELETED 2026-11-21 (11.06 GB; last write 2026-11-19, nothing referenced it) to clear C: from 0.50 GB free back to 12 GB.
 
-# Full gate (takes 3–5 min)
+# Three quick cargo steps (NOT the release gate: 3-5 min warm)
 cmd /c '"%USERPROFILE%\.cargo\bin\cargo.exe" fmt --all --check'
 cmd /c '"%USERPROFILE%\.cargo\bin\cargo.exe" clippy --workspace --all-targets'
 cmd /c '"%USERPROFILE%\.cargo\bin\cargo.exe" test --workspace --locked'
+
+# The actual release gate (spec 20.12) — measured cost, not 3-5 min:
+#   ~6-9 min fully warm | ~15-22 min after Rust changes | 28m54s on 2026-11-21
+#   (that last one ran right after a forced `cargo clean --workspace`).
+# There is NO pwsh on PATH in this environment; use Windows PowerShell 5.1.
+C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/verify_release.ps1
+# Read the recorded gate_exit / banner, not the shell exit code of a wrapper, and
+# grep the log for SKIPPED: a zero-skip run prints
+#   "=== ALL GATES PASSED - release candidate verified ===".
+# The gate refuses a dirty tree (Cargo.lock check + package source_dirty), so commit
+# the slice BEFORE certifying it. Its own clippy line can print a warm-cache
+# UNDER-COUNT (it printed 2 against the 44 ceiling on 81415aa); re-measure with
+# `cargo clean --workspace` + the same command if the number is below the ceiling.
 ```
 
 **Pre-gate checklist** (must pass before GPU suites):

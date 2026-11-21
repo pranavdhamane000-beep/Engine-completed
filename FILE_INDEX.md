@@ -548,3 +548,14 @@ sections above predate the WP23 face line, so these entries are the delta it lan
 - `docs/adr/0028_face_cel_override_records.md` … `0032_blink_stream_checkpoint_data.md` — five new ADRs
 - `tools/verify_release.ps1` — grew `Test-PackageProvenance`, `Stage-PackageInRun`, `-PackagingReport`, controls C1–C14
 
+### Added by the WP23 E2/E3 slices (2026-11-21, measured against `git diff-filter=A` for `2dae0b5..81415aa`)
+- `crates/anim_project/src/schema/camera.rs` — authored-camera track schema, mounted `serde(default, skip_serializing_if)` so a camera-less document costs zero bytes (ADR-0035)
+- `crates/anim_headless/src/camera.rs` — the `camera_sampler` the leaf binary hands to export; resolves the active snapshot camera, never a default (ADR-0035)
+- `crates/anim_export/src/gpu_telemetry.rs` — `--gpu-telemetry` capture for the benchmark runners. Open item: no test sets the flag and the gate never passes it, so this file has zero gate coverage (STATUS item 49d)
+- `crates/anim_test_support/src/scenes/performance.rs` — the B/C/E fixture authors that replaced the three content waivers (#14)
+- `crates/anim_commands/tests/camera_commands.rs` — camera authoring commands + inverses
+- `tools/benchmark_test_e.ps1` — Test E export/PCM measurement runner (companion to `benchmark_scene.ps1`)
+- `docs/adr/0033_export_prepare_warmup.md` — export warms its range through `prepare_export` (spec line 724)
+- `docs/adr/0034_blink_epoch_authoring.md` — `blink_epoch` becomes an authorable, checkpoint-signed property
+- `docs/adr/0035_authored_camera_export.md` — authored cameras in headless export; render history + face framing
+

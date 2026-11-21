@@ -1,9 +1,10 @@
 # HANDOVER — the export spine and what hangs off it
 
 > **2026-11-21**: this document handed off the export spine (2026-11-18). The spine, the whole
-> WP23 face line and packaging provenance have since landed and certified — STATUS.md items
-> 38→46 and ADR-0028…0032 are the live record; the §-level claims below are history and §4 is
-> marked superseded. Read it for WHY decisions went the way they did, not for what remains.
+> WP23 face line, packaging provenance and WP23 E2a/E2b/E2c + E3 (authored cameras in export) have
+> since landed and certified — STATUS.md items 38→49 and ADR-0028…0035 are the live record; the
+> §-level claims below are history and §4 is marked superseded. Read it for WHY decisions went the
+> way they did, not for what remains.
 
 **For:** an agent working from a checkout of this repository (branch `main`, HEAD `fa039fb`).
 **Mission, in order:** (1) build the real end-to-end export path; (2) wire the draw

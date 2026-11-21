@@ -670,6 +670,58 @@ fn export_is_reproducible_across_two_fresh_processes() {
     );
 }
 
+/// A non-zero export start is not a separate timeline: spec line 724 says the
+/// export prepares its range's first frame, so frames `start..end` must equal
+/// the same frames cut from `0..end`. This compares pixels, not timestamps: the
+/// two clips have different lengths and containers, so the artifact hashes are
+/// allowed to differ; the decoded frames those hashes cover are not.
+///
+/// Scope, stated because the fixture decides what is proven: `animated_fixture`
+/// carries no face data, so the CLI builds no face oracle for it and this test
+/// exercises the SIMULATION half of the range warm-up only. The face half is
+/// covered by `execution::tests::prepare_export_range_warms_both_the_simulation_and_the_face`,
+/// and deliberately NOT here: blink replays deterministically from a position
+/// (ADR-0033), so a pixel assertion cannot tell a warmed oracle from a fresh one -
+/// a face-bearing variant would pass with the warm-up deleted, which is exactly
+/// the decorative-test trap ADR-0032 D4 records.
+#[test]
+fn range_export_matches_the_same_frames_of_a_full_export() {
+    let directory = tempfile::tempdir().expect("directory");
+    let project = animated_fixture(directory.path());
+    let full = directory.path().join("full_range.mov");
+    let range = directory.path().join("suffix_range.mov");
+
+    let (full_ok, full_err) = run_export_at_frames(&project, &full, "0..8", &[]);
+    assert!(full_ok, "the 0..8 reference export failed: {full_err}");
+    let (range_ok, range_err) = run_export_at_frames(&project, &range, "4..8", &[]);
+    assert!(
+        range_ok,
+        "a 4..8 export failed - the non-zero start is the case under test: {range_err}"
+    );
+
+    let full_pixels = decode_frames_rgba(&full);
+    let range_pixels = decode_frames_rgba(&range);
+    let frame_bytes = 64 * 48 * 4;
+    assert_eq!(
+        full_pixels.len(),
+        8 * frame_bytes,
+        "the 0..8 export did not decode to 8 frames"
+    );
+    assert_eq!(
+        range_pixels.len(),
+        4 * frame_bytes,
+        "the 4..8 export did not decode to 4 frames"
+    );
+    assert_eq!(
+        &full_pixels[4 * frame_bytes..],
+        &range_pixels[..],
+        "frames 4..8 of a 0..8 export differ from a 4..8 export - a range export \
+         must be the same frames cut from the full run (spec line 724); if the \
+         simulation warm-up started fresh at frame 4 instead of landing there, \
+         this is the line that goes red"
+    );
+}
+
 /// Task #22 was "the mixer cannot mix a non-empty plan", and the export path
 /// refused any scene whose cues carry a resolvable asset rather than pretend.
 /// This is the scene that used to be refused: a Cue event bound to a real 48 kHz
@@ -1355,6 +1407,59 @@ fn run_export_raw(project: &Path, out: &Path, extra: &[&str]) -> (bool, String) 
         .output()
         .expect("run production binary");
     (output.status.success(), String::from_utf8_lossy(&output.stderr).into_owned())
+}
+
+/// The same pixel pinning as `run_export_raw`, with the frame range as an
+/// argument. Kept separate so the many tests that depend on the exact
+/// `0..2` invocation cannot be moved by this one.
+fn run_export_at_frames(
+    project: &Path,
+    out: &Path,
+    frames: &str,
+    extra: &[&str],
+) -> (bool, String) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = Command::new(env!("CARGO_BIN_EXE_anim_headless"))
+        .current_dir(root)
+        .args(["export", "--project"])
+        .arg(project)
+        .args(["--output"])
+        .arg(out)
+        .args([
+            "--frames",
+            frames,
+            "--width",
+            "64",
+            "--height",
+            "48",
+            "--codec",
+            "prores-mov",
+            "--quality",
+            "high",
+            "--alpha",
+            "keep",
+            "--audio",
+            "none",
+            "--timeout",
+            "120",
+            "--overwrite",
+        ])
+        .args(extra)
+        .output()
+        .expect("run production binary");
+    (output.status.success(), String::from_utf8_lossy(&output.stderr).into_owned())
+}
+
+/// Decode every video frame to concatenated RGBA8 bytes.
+fn decode_frames_rgba(path: &Path) -> Vec<u8> {
+    let decoded = Command::new(ffmpeg_path())
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-map", "0:v:0", "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1"])
+        .output()
+        .expect("decode pixels");
+    assert!(decoded.status.success(), "{}", String::from_utf8_lossy(&decoded.stderr));
+    decoded.stdout
 }
 
 /// The artwork fixture with a full-face cel authored: `record` replaces the

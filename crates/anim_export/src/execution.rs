@@ -5,10 +5,95 @@ use anim_scene::SceneEvaluator;
 use std::path::Path;
 use tokio::io::AsyncWriteExt;
 
+/// The production warm-up entry point for a range: simulation through
+/// `prepare_export`, then the face oracle across every skipped frame.
+///
+/// Kept as one function so the two facts spec line 724 binds are tested where
+/// production calls them, not only in isolated helpers. `oracle` is `None` for
+/// a face-less document, which is every certified fixture — in that case the
+/// face half is a documented no-op and the simulation half must still run.
+fn prepare_export_range(
+    initial: &anim_sim::state::SimState,
+    schedule: &anim_sim::events::TickSchedule,
+    context: &mut anim_sim::state::SimulationContext,
+    project: &anim_project::ProjectDocument,
+    fps: &anim_core::FrameRate,
+    oracle: Option<&mut (dyn crate::face_gate::FaceOracle + '_)>,
+    first_frame: i64,
+) -> ExportResult<anim_sim::state::SimState> {
+    let state = prepare_export_state(initial, schedule, context, first_frame)?;
+    if let Some(oracle) = oracle {
+        warm_face_oracle(oracle, project, fps, first_frame)?;
+    }
+    Ok(state)
+}
+
 fn stage(job: &mut ExportJob, stage: PipelineStage) -> ExportResult<()> {
     job.cancellation_token.check()?;
     job.stage = stage;
     job.progress_sink.on_stage(stage, job.current_frame, job.total_frames);
+    Ok(())
+}
+
+/// Warm the simulation to the first rendered frame through the spec's named
+/// entry point.
+///
+/// Spec line 724 says "Export calls `prepare_export` before producing its
+/// first frame." Before this function existed the export loop re-derived the
+/// same warm-up by stepping `step_once` in a `while` at the top of the loop.
+/// That happened to reach the same state (ADR-0033 measured it), but it made
+/// the mandated function dead code and left no way to tell "warmed through
+/// `prepare_export`" from "silently started at whatever tick the initial state
+/// carried". The loop below now REQUIRES the state to already be at the
+/// frame's tick; this is the only production place that moves it there.
+fn prepare_export_state(
+    initial: &anim_sim::state::SimState,
+    schedule: &anim_sim::events::TickSchedule,
+    context: &mut anim_sim::state::SimulationContext,
+    first_frame: i64,
+) -> ExportResult<anim_sim::state::SimState> {
+    let target = initial
+        .clock
+        .frame_to_tick(first_frame)
+        .map_err(|e| ExportError::SimulationFailed(e.to_string()))?;
+    // `prepare_export` uses `SimulationMode::WarmUp`: every tick runs the same
+    // `step_once`, but no checkpoint is captured. Export never reads the cache,
+    // so capturing one here would be pure memory (spec §14.10).
+    anim_sim::step::prepare_export(initial, schedule, context, Some(target))
+        .map_err(|e| ExportError::SimulationFailed(e.to_string()))
+}
+
+/// Solve every frame the export skips, in order, so the face stream reaches
+/// the first rendered frame in the same position a full-range export would.
+///
+/// The blink stream replays deterministically from a frame position
+/// (`face_stage.rs` pins this), so this is not a pixel fix by itself: ADR-0033
+/// records the measurement. It is the parity rule — a range export may not
+/// silently skip a frame the full export would have solved. The stream is the
+/// only thing carried across: the strict L0 refusal remains bound to RENDERED
+/// frames (this helper discards each verdict), because a range that excludes a
+/// covered frame has not asked the gate to certify it.
+fn warm_face_oracle(
+    oracle: &mut dyn crate::face_gate::FaceOracle,
+    project: &anim_project::ProjectDocument,
+    fps: &anim_core::FrameRate,
+    start: i64,
+) -> ExportResult<()> {
+    for frame_index in 0..start {
+        let time = fps
+            .time_of(
+                anim_core::FramePos::new(frame_index, anim_core::Rational::zero())
+                    .map_err(|e| ExportError::InvalidSettings(e.to_string()))?,
+            )
+            .map_err(|e| ExportError::InvalidSettings(e.to_string()))?;
+        // The render loop maps export time to a project frame position with the
+        // same call; a different route here would warm a different domain.
+        let position = project
+            .frame_rate
+            .frame_containing(time)
+            .map_err(|e| ExportError::SimulationFailed(e.to_string()))?;
+        oracle.solve_at(position)?;
+    }
     Ok(())
 }
 
@@ -71,8 +156,27 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
         anim_sim::state::SimulationContext::build(job.project.clone(), scene_id, 120, 8)
             .map_err(|e| ExportError::SimulationFailed(e.to_string()))?;
     let schedule = context.schedule.clone();
-    let mut state =
+    let initial =
         context.initial().map_err(|e| ExportError::SimulationFailed(e.to_string()))?;
+    // Spec line 724, before anything is rendered or encoded. The loop's guard
+    // makes this call load-bearing: without it the first frame is refused,
+    // because the loop no longer catches the state up from tick zero.
+    //
+    // The face solver is stateful per frame position (§41:2429), and the export
+    // loop consults it for every RENDERED frame. A range export must enter its
+    // first frame with the stream a full export would have, so the same call
+    // solves the frames it skips too. (Blink replays deterministically from a
+    // position, so this is exactness/refusal parity, not a pixel fix —
+    // ADR-0033 records the measurement.)
+    let mut state = prepare_export_range(
+        &initial,
+        &schedule,
+        &mut context,
+        &job.project,
+        &settings.fps,
+        job.face_oracle.as_deref_mut(),
+        settings.frames.start,
+    )?;
     stage(job, PipelineStage::RenderingAudio)?;
     let mut audio_spec =
         anim_audio::time::OfflineAudioSpec::new(settings.frames, settings.fps);
@@ -250,10 +354,19 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
                 .frame_to_tick(frame_index)
                 .map_err(|e| ExportError::SimulationFailed(e.to_string()))?
                 .0;
-            while state.tick.0 < target_tick {
-                job.cancellation_token.check()?;
-                anim_sim::step::step_once(&mut state, &schedule, &mut context)
-                    .map_err(|e| ExportError::SimulationFailed(e.to_string()))?;
+            // The range's first frame was reached by `prepare_export` before
+            // the loop started; every later frame is reached by the tail
+            // advance at the bottom of the previous iteration. A mismatch means
+            // the warm-up did not run (or ran to the wrong tick), and silently
+            // stepping the state up here would re-create the very deviation
+            // spec line 724 exists to forbid - so refuse instead.
+            if state.tick.0 != target_tick {
+                return Err(ExportError::SimulationFailed(format!(
+                    "export frame {frame_index} needs tick {target_tick} but the \
+                     simulation is at tick {}: `prepare_export` must land the \
+                     range's first frame before rendering starts (spec line 724)",
+                    state.tick.0
+                )));
             }
             let position = job
                 .project
@@ -344,6 +457,22 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
             .map_err(|e| ExportError::EncoderWriteFailed(e.to_string()))?;
             job.current_frame += 1;
             job.progress_sink.on_progress(job.current_frame, job.total_frames);
+            // Leave the state at the NEXT rendered frame's tick. The range's
+            // first frame is `prepare_export`'s job (above); this tail advance
+            // only covers frames the loop actually renders, so it cannot
+            // substitute for the mandated warm-up at a non-zero start.
+            if frame_index + 1 < settings.frames.end {
+                let next_tick = state
+                    .clock
+                    .frame_to_tick(frame_index + 1)
+                    .map_err(|e| ExportError::SimulationFailed(e.to_string()))?
+                    .0;
+                while state.tick.0 < next_tick {
+                    job.cancellation_token.check()?;
+                    anim_sim::step::step_once(&mut state, &schedule, &mut context)
+                        .map_err(|e| ExportError::SimulationFailed(e.to_string()))?;
+                }
+            }
         }
         Ok::<_, ExportError>(())
     }
@@ -499,4 +628,185 @@ fn encode(value: f64) -> u8 {
         1.055 * value.powf(1.0 / 2.4) - 0.055
     };
     (srgb * 255.0).round() as u8
+}
+
+#[cfg(test)]
+mod tests {
+    //! The two warm-up seams, tested without a GPU or an encoder: the
+    //! simulation must be WARMED through `prepare_export` (not merely stepped
+    //! somewhere near the target), and the face oracle must have seen every
+    //! skipped frame before the first rendered one.
+
+    use super::{prepare_export_range, prepare_export_state, warm_face_oracle};
+    use anim_core::{
+        EmitterSettings, FramePos, FrameRate, NodeId, SpringEdge, SpringEdgeId,
+    };
+    use anim_project::{NodeData, ProjectDocument, SceneData};
+    use std::collections::BTreeMap;
+
+    /// A scene with two emitters and a spring, so the state at any non-zero
+    /// tick carries particles and moved bodies. Without that, "warmed to tick
+    /// N" and "still at tick 0" would be the same value and every assertion
+    /// below would be vacuous.
+    fn sim_fixture() -> (ProjectDocument, anim_core::SceneId) {
+        let mut doc = ProjectDocument::new(FrameRate::new(24, 1).expect("rate"));
+        doc.simulation = anim_core::SimulationSettings {
+            ticks_per_frame: 2,
+            project_seed: [42u8; 32],
+            gravity: [0.0, -9.0, 0.0],
+            solver_iterations: 8,
+        };
+        let scene_id = anim_core::SceneId::new_v4();
+        let mut scene = SceneData::new("prepare_export_fixture");
+        let a = NodeId::new_v4();
+        let b = NodeId::new_v4();
+        for (id, name) in [(a, "emitter_a"), (b, "emitter_b")] {
+            scene.nodes.insert(
+                id,
+                NodeData {
+                    name: name.into(),
+                    parent: None,
+                    asset: None,
+                    properties: BTreeMap::new(),
+                },
+            );
+        }
+        let emitter = EmitterSettings {
+            spawn_rate: 40.0,
+            initial_speed: 5.0,
+            lifetime_ticks: 30,
+            size: 0.4,
+        };
+        scene.emitters.insert(a, emitter);
+        scene.emitters.insert(b, EmitterSettings { spawn_rate: 15.0, ..emitter });
+        scene.springs.insert(
+            SpringEdgeId::new_v4(),
+            SpringEdge { a, b, rest_length: 2.0, stiffness: 30.0 },
+        );
+        doc.scenes.insert(scene_id, scene);
+        (doc, scene_id)
+    }
+
+    #[test]
+    fn prepare_export_state_lands_on_the_first_frame_and_matches_manual_stepping() {
+        let (doc, scene_id) = sim_fixture();
+        let mut context = anim_sim::state::SimulationContext::build(doc, scene_id, 0, 1)
+            .expect("context");
+        let initial = context.initial().expect("initial state");
+        let schedule = context.schedule.clone();
+        let first_frame = 5;
+        let prepared = prepare_export_state(&initial, &schedule, &mut context, first_frame)
+            .expect("prepare export");
+        let target = initial.clock.frame_to_tick(first_frame).expect("tick").0;
+
+        assert_eq!(
+            prepared.tick.0, target,
+            "prepare_export landed at tick {} instead of the first frame's tick \
+             {target} - a non-zero range would render the wrong simulation state",
+            prepared.tick.0
+        );
+        assert!(
+            !prepared.particles.is_empty(),
+            "the fixture emitted no particles by tick {target}, so 'prepared' \
+             and 'initial' are indistinguishable here and the assertions below \
+             would prove nothing"
+        );
+
+        // The warm-up is only correct if it is exactly what a forward run does;
+        // compare the canonical state hash, not just the tick counter.
+        let mut manual = initial.clone();
+        while manual.tick.0 < target {
+            anim_sim::step::step_once(&mut manual, &schedule, &mut context)
+                .expect("manual step");
+        }
+        assert_eq!(
+            prepared.canonical_hash().expect("prepared hash"),
+            manual.canonical_hash().expect("manual hash"),
+            "prepare_export's state at tick {target} diverged from stepping the \
+             same ticks one at a time - the range's first frame would differ from \
+             the full export's frame"
+        );
+    }
+
+    /// The production seam, exercised in one call: a range start warms the
+    /// simulation AND walks the face oracle over the skipped frames. Removing
+    /// either half inside `prepare_export_range` turns one of these assertions
+    /// red, which is why the plant for this slice targets this function rather
+    /// than only its two helpers.
+    #[test]
+    fn prepare_export_range_warms_both_the_simulation_and_the_face() {
+        let (doc, scene_id) = sim_fixture();
+        let mut context =
+            anim_sim::state::SimulationContext::build(doc.clone(), scene_id, 0, 1)
+                .expect("context");
+        let initial = context.initial().expect("initial state");
+        let schedule = context.schedule.clone();
+        let mut oracle = RecordingOracle { seen: Vec::new() };
+        let prepared = prepare_export_range(
+            &initial,
+            &schedule,
+            &mut context,
+            &doc,
+            &doc.frame_rate,
+            Some(&mut oracle),
+            3,
+        )
+        .expect("prepare range");
+
+        assert_eq!(
+            prepared.tick.0,
+            initial.clock.frame_to_tick(3).expect("tick").0,
+            "the simulation half of the range warm-up did not land on frame 3"
+        );
+        let expected: Vec<FramePos> =
+            (0..3).map(|f| FramePos::from_f64(f as f64)).collect();
+        assert_eq!(
+            oracle.seen, expected,
+            "the production call did not warm the face oracle over frames 0..3"
+        );
+    }
+
+    struct RecordingOracle {
+        seen: Vec<FramePos>,
+    }
+
+    impl crate::face_gate::FaceOracle for RecordingOracle {
+        fn solve_at(
+            &mut self,
+            at: FramePos,
+        ) -> crate::ExportResult<crate::FaceSolveOutput> {
+            self.seen.push(at);
+            Ok(crate::FaceSolveOutput {
+                verdict: crate::FaceVerdict { lod: 0, cel_key_resolved: true },
+                deform: anim_scene::face_deform::FaceDeformPacket::default(),
+                stream: anim_sim::state::FaceStreamState {
+                    version: anim_sim::state::FaceStreamState::VERSION,
+                    character_id: 0,
+                    epoch: 0,
+                    draws: 0,
+                    active: None,
+                    rate_multiplier: 1.0,
+                    next_start: FramePos::from_f64(0.0),
+                    lod: 0,
+                    stream_signature:
+                        anim_project::schema::face_blink::blink_stream_signature(0, 0),
+                },
+            })
+        }
+    }
+
+    #[test]
+    fn warm_face_oracle_solves_every_skipped_frame_in_order() {
+        let (doc, _) = sim_fixture();
+        let mut oracle = RecordingOracle { seen: Vec::new() };
+        warm_face_oracle(&mut oracle, &doc, &doc.frame_rate, 4).expect("warm");
+        let expected: Vec<FramePos> =
+            (0..4).map(|f| FramePos::from_f64(f as f64)).collect();
+        assert_eq!(
+            oracle.seen, expected,
+            "a 4-frame range start must solve frames 0..4 (ascending, exactly \
+             once each) before the first rendered frame - a range export that \
+             skips them is not the same frames cut from a full export"
+        );
+    }
 }

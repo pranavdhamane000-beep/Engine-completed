@@ -16,6 +16,20 @@
 #   * an entry HERE that no longer orphaned fails the gate, so the register must
 #     be pruned and can only shrink deliberately.
 #
+# Measured 2026-11-21 with: tools/verify_release.ps1 -DeadSurfaceReport (WP23 Slice E2b, export capture consumer)
+#   declared pub items      2614
+#   consumed cross-crate    1146
+#   internal-only           1374
+#   orphans (this file)      94
+# +0 declared, +2 cross, -2 internal, orphans unchanged in COUNT and NAME SET.
+# Both movers were MEASURED by diffing this scanner's InternalOnly list at HEAD
+# against the same list after the change (not inferred from the aggregates):
+#   anim_sim::prepare_export - named by anim_export/src/execution.rs, its
+#     production caller (spec line 724); the intended mover;
+#   anim_sim::SimulationMode - named only by a doc comment there ("uses
+#     SimulationMode::WarmUp"). The raw sweep counts prose mentions, so this is a
+#     cross-crate reference by the register's own definition, NOT a code edge.
+# No surface became dead: the orphan name set did not move. 1146 + 1374 + 94 = 2614.
 # Measured 2026-11-21 with: tools/verify_release.ps1 -DeadSurfaceReport (WP23 Slice E2a, #29-R2 face-stream checkpoint)
 #   declared pub items      2614
 #   consumed cross-crate    1144

@@ -34,3 +34,4 @@
 | [0030](0030_face_solve_stage_and_strict_gate.md) | WP23 #29-a face-solve stage driver-composed (spec's anim_sim home is a hard cycle) + `--strict` L0 cel-key gate | 2026-11-20 |
 | [0031](0031_face_deform_draw_packet.md) | WP23 #29-R4 face-deform draw packet: versioned zone table, `draw_bones.rs` discipline, `face.wgsl` deliberately deferred | 2026-11-21 |
 | [0032](0032_blink_stream_checkpoint_data.md) | WP23 #29-R2 blink stream as checkpoint data: gated append (zero digest movement), signature-before-hash refusal, the regeneration-masks-seeding trap | 2026-11-21 |
+| [0033](0033_export_prepare_warmup.md) | WP23 Slice E2b export range warm-up through `prepare_export` (spec line 724) + face-stream warming across skipped frames; blink position-purity measured, strict refusal kept on rendered frames | 2026-11-21 |

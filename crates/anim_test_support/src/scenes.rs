@@ -6,7 +6,8 @@
 //! FIXED UUID constants (parsed, never `new_v4`), so content hashes are
 //! stable and two processes can produce byte-identical artifacts.
 
-mod performance;
+pub mod clip;
+pub mod performance;
 
 use anim_assets::hash::ContentHash;
 use anim_project::ProjectDocument;

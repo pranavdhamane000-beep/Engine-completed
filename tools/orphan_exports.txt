@@ -16,6 +16,18 @@
 #   * an entry HERE that no longer orphaned fails the gate, so the register must
 #     be pruned and can only shrink deliberately.
 #
+# Measured 2026-11-22 with: tools/verify_release.ps1 -DeadSurfaceReport (WP23 E4-a, authored character clip)
+#   declared pub items      2662
+#   consumed cross-crate    1188
+#   internal-only           1381
+#   orphans (this file)      93
+# The clip builder (`anim_test_support::scenes::clip`) and its truth test
+# (`tests/character_clip.rs`) added 29 declared items; 11 gained cross-crate
+# consumers, 18 landed internal-only (their own crate's test names them, which is
+# shipped-but-not-wired by this register's own definition). One new orphan
+# appeared and was DELETED rather than registered: `PIXELS_PER_SCALE_UNIT` was a
+# public constant I wrote and then inlined the formula instead of using it, so
+# nothing read it.
 # Measured 2026-11-21 with: tools/verify_release.ps1 -DeadSurfaceReport (Test E DXGI baseline)
 #   declared pub items      2633
 #   consumed cross-crate    1177

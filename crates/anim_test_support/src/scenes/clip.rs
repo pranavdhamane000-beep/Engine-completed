@@ -64,9 +64,6 @@ pub const CLIP_SCALE: f64 = 0.66;
 /// rotation is multiplied by this constant. It is one knob on purpose: if a
 /// rendered knee bends backwards, the fix is this sign, not a hundred numbers.
 pub const ROTATION_SIGN: f64 = -1.0;
-/// One unit of node scale, in master-canvas pixels, at the shot's framing.
-pub const PIXELS_PER_SCALE_UNIT: f64 =
-    1.0 / (UNITS_PER_PIXEL * CLIP_SCALE / QUAD_EXTENT_WORLD);
 
 /// Scene directory, relative to the repository root.
 pub const SCENE_DIR: &str = "benchmarks/scenes/level3_walk_jump_landing";

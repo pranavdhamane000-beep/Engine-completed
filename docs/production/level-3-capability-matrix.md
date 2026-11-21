@@ -1,0 +1,39 @@
+# Level 3 scenario readiness
+
+The five §44 production scenarios are pending. The current A–E fixtures exercise
+individual engine paths. The 1080p fixture results provide export, determinism,
+and hardware evidence for those paths.
+
+| Required scenario | Current evidence | Remaining production evidence |
+| --- | --- | --- |
+| Walk, run, jump and landing | Test A verifies a keyed parent hierarchy and event order. It has no drawable assets. | A drawable full-body rig driven by the action and contact systems, including ground contact through landing. |
+| Weapon attack with grip, trail and impact | Test C verifies a parented prop, ordered events, and trail replay. | Authored grip and body action through contact, an impact response, and the integrated combat path. |
+| Two-character attack and block exchange | Test D verifies two parent hierarchies and replay order. It has no drawable assets. | Two drawable rigs with synchronized contact, blocking, and a reaction driven by the combat path. |
+| Dodge and roll with expression change | Test B exercises hand and face controls and the strict close-up cel. The action library defines dodge mechanics. | A full-body dodge and roll clip with an authored expression change in the same scene. |
+| Cinematic reaction | Test E exercises layered camera movement, a spring, sparks, face acting, and dialogue. | A production character and reaction scene with the required rig and action capabilities, reference exports, and review. |
+
+The full-body solver currently returns an unsupported error pending simulation
+integration. The combat library is still on the unlinked-crate register.
+Those are concrete dependencies for the walk and exchange scenarios.
+[Full-body solver](../../crates/anim_character/src/ik/mod.rs) ·
+[Combat integration status](../../tools/unlinked_crates_allowed.txt)
+
+## Fixture evidence
+
+Run the suite after building the release headless executable. The runner checks
+all five fixtures in fresh determinism processes. It exports B, C, and E twice
+at 1080p and compares each complete movie. It also compares a separately rendered
+range with the matching decoded frames of the full export. Test E includes an
+exact PCM comparison across an overlapping dialogue cue. Test B runs strict
+face-cel export.
+
+```powershell
+cargo build --locked --release -p anim_headless --bin anim_headless
+pwsh -NoProfile -File tools/benchmark_level3_fixtures.ps1 -Runner D:/spare/anim_engine_target/release/anim_headless.exe -OutputDirectory D:/spare/level3_fixture_run
+```
+
+The suite records the expected production scene directories separately from the
+fixture outcomes. For acceptance, each production scene still needs the
+capability, seek and replay, measured resource envelope, exact export counts,
+approved reference, and human review checks defined in §44.
+[Production requirements](../spec/des_v3.2_extract.txt)

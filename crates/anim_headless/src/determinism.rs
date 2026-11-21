@@ -67,15 +67,10 @@
 //!   that regenerates it cannot drift apart silently.
 
 use anim_assets::{AssetResolver, AssetStore, ContentHash};
-use anim_audio::{
-    compile_plan, mix_range, MemoryAssetSource, OfflineAudioSpec, SampleOffset, SampleRange,
-};
+use anim_audio::{compile_plan, mix_range, OfflineAudioSpec, SampleOffset, SampleRange};
 use anim_core::{FramePos, FrameRange, Rational};
 use anim_project::{EventKind, ProjectDocument, SceneCounts};
-use anim_scene::{
-    events::occurrence_id, events_for_frame, events_hash, AudioCue, SceneEvaluator,
-    SceneSnapshot,
-};
+use anim_scene::{events_for_frame, events_hash, AudioCue, SceneEvaluator, SceneSnapshot};
 use anim_sim::{step_once, SimulationContext};
 use std::path::{Path, PathBuf};
 
@@ -244,55 +239,14 @@ fn load(
     Ok((document, scene_id, measured))
 }
 
-/// The cue set for a whole frame range.
-///
-/// `compile_plan` reads `SceneSnapshot::audio_cues`, which evaluation builds
-/// frame-locally, so a range-wide plan needs the union. Rather than invent a
-/// second ownership rule, this mirrors `evaluator.rs`'s construction from the
-/// AUTHORED definitions (the same source it reads: `scene.events`,
-/// `frame_containing(time)`, `occurrence_id(def, index)`, ordered by
-/// `(at, occurrence)`), and `cue_aggregation_reproduces_the_evaluator` proves it
-/// equals the union of what the evaluator produces frame by frame. If the
-/// ownership rule ever changes, that test fails instead of this one quietly
-/// mixing a different cue set.
 fn cues_for_range(
     document: &ProjectDocument,
     scene_id: anim_core::SceneId,
     frames: u64,
 ) -> Result<Vec<AudioCue>, Refusal> {
-    let scene = document
-        .scenes
-        .get(&scene_id)
-        .ok_or_else(|| Refusal::at("cues", "scene missing from document"))?;
-    let last_frame = i64::try_from(frames)
+    let end = i64::try_from(frames)
         .map_err(|e| Refusal::at("cues", format!("frames out of i64 range: {e}")))?;
-    let mut cues = Vec::new();
-    for (def_id, def) in &scene.events {
-        if def.kind != EventKind::Cue {
-            continue;
-        }
-        for (idx, time) in def.times.iter().enumerate() {
-            let index = u32::try_from(idx).map_err(|_| {
-                Refusal::at(
-                    "cues",
-                    format!("definition {def_id} has >u32::MAX occurrences"),
-                )
-            })?;
-            let containing = stage!("cues", document.frame_rate.frame_containing(*time));
-            if containing.frame() < 0 || containing.frame() >= last_frame {
-                continue;
-            }
-            cues.push(AudioCue {
-                definition: *def_id,
-                occurrence: occurrence_id(def_id, index),
-                name: def.name.clone(),
-                asset: def.asset,
-                at: containing,
-            });
-        }
-    }
-    cues.sort_by(|a, b| a.at.cmp(&b.at).then(a.occurrence.cmp(&b.occurrence)));
-    Ok(cues)
+    Ok(stage!("cues", anim_scene::events::audio_cues_before(document, scene_id, end)))
 }
 
 fn kind_tag(kind: EventKind) -> u8 {
@@ -418,7 +372,8 @@ pub(crate) fn run(
         .map_err(|e| Refusal::at("input", format!("--audio-chunk exceeds u32: {e}")))?;
     let plan = stage!("compile plan", compile_plan(&aggregate, &resolver, &spec));
     let samples = stage!("sample range", spec.sample_range());
-    let source = MemoryAssetSource::new();
+    let source =
+        stage!("load mix assets", anim_audio::offline::load_mix_assets(&plan, &resolver));
     let mut pcm = blake3::Hasher::new();
     pcm.update(b"anim_headless/determinism_pcm_v1");
     let mut offset: u64 = 0;
@@ -559,21 +514,73 @@ mod tests {
         assert_ne!(ra.event_hash, rd.event_hash, "6 events and 2 events hashed alike");
     }
 
-    /// The runner must not evaluate a scene whose document is empty: tests B/C/E
-    /// are waived as content-free (task #14), and silently producing a hash over
-    /// nothing is precisely the defect being replaced.
     #[test]
-    fn a_waived_scene_is_a_typed_refusal_naming_the_task() {
+    fn hands_prop_and_cinematic_scenes_replay_at_different_checkpoint_cadences() {
         let dir = tempfile::tempdir().expect("tempdir");
-        for scene_id in [TestSceneId::TestB, TestSceneId::TestC, TestSceneId::TestE] {
-            let scene = fixture(dir.path(), scene_id);
-            let err = run(&scene, 8, 120, 1024, 4).expect_err("empty document must refuse");
-            assert_eq!(err.stage, "cross-check", "{scene_id:?}: {err}");
-            assert!(
-                err.detail.contains("#14") || err.detail.contains("NotSynthesized"),
-                "{scene_id:?} refusal does not say why or where the debt is tracked: {err}"
-            );
+        for (scene_id, frames) in
+            [(TestSceneId::TestB, 72), (TestSceneId::TestC, 64), (TestSceneId::TestE, 240)]
+        {
+            let scene =
+                anim_test_support::determinism::frozen_scene_path(dir.path(), scene_id)
+                    .unwrap();
+            let first = run(&scene, frames, 10, 1024, 4).unwrap();
+            let second = run(&scene, frames, 29, 3072, 4).unwrap();
+            assert_eq!(first.simulation_hash, second.simulation_hash, "{scene_id:?}");
+            assert_eq!(first.event_hash, second.event_hash, "{scene_id:?}");
+            assert_eq!(first.pcm_hash, second.pcm_hash, "{scene_id:?}");
+            assert_eq!(first.frame_input_hash, second.frame_input_hash, "{scene_id:?}");
         }
+    }
+
+    #[test]
+    fn prop_grip_and_tip_trail_reproduce_after_backward_seek() {
+        let bundle = build(TestSceneId::TestC);
+        let scene = &bundle.document.scenes[&bundle.scene_id];
+        let node =
+            |name: &str| *scene.nodes.iter().find(|(_, data)| data.name == name).unwrap().0;
+        use anim_sim::clock::SimTick;
+
+        let grip = node("hand grip socket");
+        let prop = node("practice prop");
+        let tip = node("prop tip emitter");
+        for frame in [8, 24, 32, 48] {
+            let snapshot = anim_scene::SceneEvaluator::evaluate_frame(
+                &bundle.document,
+                bundle.scene_id,
+                frame,
+            )
+            .unwrap();
+            let world =
+                |id| snapshot.nodes.iter().find(|n| n.id == id).unwrap().world_transform;
+            let grip_pose = world(grip);
+            let prop_pose = world(prop);
+            for axis in 0..2 {
+                let painted_grip = prop_pose[axis][2] - 0.203125 * prop_pose[axis][0];
+                assert!((painted_grip - grip_pose[axis][2]).abs() < 1e-12, "frame {frame}");
+            }
+        }
+        let tip_frame = anim_scene::SceneEvaluator::evaluate_frame(
+            &bundle.document,
+            bundle.scene_id,
+            24,
+        )
+        .unwrap();
+        assert_eq!(tip_frame.events.len(), 1);
+        assert_eq!(tip_frame.events[0].source_id, tip);
+        let tip_world =
+            tip_frame.nodes.iter().find(|n| n.id == tip).unwrap().world_transform;
+
+        let mut context =
+            SimulationContext::build(bundle.document, bundle.scene_id, 4, 32).unwrap();
+        let first = anim_sim::seek(&mut context, SimTick(25), None).unwrap();
+        assert_eq!(first.particles.len(), 1);
+        let position = first.particles[0].position;
+        assert_eq!(position[0], tip_world[0][2] as f32);
+        assert_eq!(position[1], tip_world[1][2] as f32);
+        let after = anim_sim::seek(&mut context, SimTick(49), None).unwrap();
+        assert!(after.particles.is_empty());
+        let replay = anim_sim::seek(&mut context, SimTick(25), None).unwrap();
+        assert_eq!(first.canonical_hash().unwrap(), replay.canonical_hash().unwrap());
     }
 
     /// A manifest that disagrees with its document is a refusal, not an input that

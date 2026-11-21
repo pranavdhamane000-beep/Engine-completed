@@ -47,6 +47,77 @@ pub fn quantize_view_depth(depth: f32) -> RenderResult<i32> {
     Ok(scaled.round() as i32)
 }
 
+/// Evaluated authored camera, shared by projection consumers and extraction.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CameraView {
+    pub view_proj: Mat4,
+    pub view: Mat4,
+    pub close_up: bool,
+    pub perspective: bool,
+}
+
+impl CameraView {
+    /// Fraction of screen height occupied by the visible portion of a unit
+    /// artwork quad. Clip before division, including at the near plane.
+    pub fn screen_height(self, world: Mat4) -> f64 {
+        use glam::Vec4;
+        let clip = self.view_proj * world;
+        let mut polygon = [
+            Vec4::new(-1.0, -1.0, 0.0, 1.0),
+            Vec4::new(1.0, -1.0, 0.0, 1.0),
+            Vec4::new(1.0, 1.0, 0.0, 1.0),
+            Vec4::new(-1.0, 1.0, 0.0, 1.0),
+        ]
+        .into_iter()
+        .map(|point| clip * point)
+        .collect::<Vec<_>>();
+        let planes = [
+            Vec4::new(1.0, 0.0, 0.0, 1.0),
+            Vec4::new(-1.0, 0.0, 0.0, 1.0),
+            Vec4::new(0.0, 1.0, 0.0, 1.0),
+            Vec4::new(0.0, -1.0, 0.0, 1.0),
+            Vec4::Z,
+            Vec4::new(0.0, 0.0, -1.0, 1.0),
+        ];
+        for plane in planes {
+            let Some(&last) = polygon.last() else { return 0.0 };
+            let mut previous = last;
+            let mut previous_distance = plane.dot(previous);
+            let original = std::mem::take(&mut polygon);
+            for point in original {
+                let distance = plane.dot(point);
+                if (distance < 0.0) != (previous_distance < 0.0) {
+                    let fraction = previous_distance / (previous_distance - distance);
+                    polygon.push(previous.lerp(point, fraction));
+                }
+                if distance >= 0.0 {
+                    polygon.push(point);
+                }
+                previous = point;
+                previous_distance = distance;
+            }
+        }
+        let (min, max) = polygon
+            .into_iter()
+            .filter(|point| point.w > 0.0)
+            .map(|point| (point.y / point.w).clamp(-1.0, 1.0))
+            .fold((1.0_f32, -1.0_f32), |(min, max), y| (min.min(y), max.max(y)));
+        f64::from(((max - min) * 0.5).max(0.0))
+    }
+
+    /// The sign of the camera direction along the face's local X axis.
+    /// A centered camera selects the same key side as legacy export.
+    pub fn face_side(self, world: Mat4) -> u8 {
+        let inverse_view = self.view.inverse();
+        let toward_camera = if self.perspective {
+            inverse_view.w_axis.truncate() - world.w_axis.truncate()
+        } else {
+            -inverse_view.z_axis.truncate()
+        };
+        u8::from(world.x_axis.truncate().dot(toward_camera) > 0.0)
+    }
+}
+
 /// Current AND previous view-projection (they differ across a moving
 /// camera or an interpolated tick; they are EQUAL on the first frame).
 #[derive(Debug, Clone, Copy, PartialEq)]

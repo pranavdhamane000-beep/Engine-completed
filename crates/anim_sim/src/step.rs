@@ -31,19 +31,6 @@ pub fn step_once(
         }
         // (ev.tick < state.tick cannot happen: the cursor never rewinds
         // inside a live run; a restored checkpoint carries its own cursor.)
-        match ev.payload {
-            crate::events::EventPayload::Spawn { .. } => {
-                // Spawn events are per-emitter triggers; the continuous
-                // emission accumulator in process_emitters is the spawn
-                // mechanic (ADR-0009). State changes happen there.
-            }
-            crate::events::EventPayload::Cue { .. } => {
-                // Audio cues — no simulation state change (WP07 owns them).
-            }
-            crate::events::EventPayload::Note { .. } => {
-                // Notes — no simulation state change.
-            }
-        }
         state.event_cursor += 1;
     }
 

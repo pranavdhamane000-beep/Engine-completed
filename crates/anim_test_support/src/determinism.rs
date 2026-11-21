@@ -356,6 +356,13 @@ pub fn frozen_scene_path(
         crate::scenes::project_json(&bundle),
     )
     .map_err(|e| TestError::Process(e.to_string()))?;
+    let store = anim_assets::AssetStore::new(&dir);
+    for (hash, bytes) in &bundle.objects {
+        let object = store.object_path(hash);
+        std::fs::create_dir_all(object.parent().expect("object parent"))
+            .and_then(|()| std::fs::write(object, bytes))
+            .map_err(|e| TestError::Process(e.to_string()))?;
+    }
     Ok(path)
 }
 

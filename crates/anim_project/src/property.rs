@@ -29,6 +29,12 @@ impl PropertyValue {
     }
 }
 
+/// Scene node role flag for camera cut resolution and authored tracks.
+pub const PROPERTY_CAMERA: &str = "camera";
+
+/// Boolean node flag for spawn events at the emitter's evaluated world position.
+pub const PROPERTY_EVENT_EMITTER: &str = "event_emitter";
+
 /// Interpolation declaration. The numeric algorithm is VERSIONED (ease v1):
 /// Linear = exact rational interval fraction applied at the final numeric
 /// operation; Step = preceding key held; Smooth = v1 smoothstep of

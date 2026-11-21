@@ -26,6 +26,8 @@ pub struct SceneData {
     pub nodes: BTreeMap<NodeId, NodeData>,
     pub tracks: BTreeMap<TrackId, TrackData>,
     pub markers: Vec<SceneMarker>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub authored_cameras: BTreeMap<NodeId, crate::schema::camera::AuthoredCamera>,
     /// Event definitions per spec §13 — WP04 derives concrete occurrences
     /// from these at evaluation time. Ordered by EventDefinitionId byte
     /// order; `serde(default)` keeps WP03-era documents loadable.
@@ -203,6 +205,7 @@ impl SceneData {
             nodes: BTreeMap::new(),
             tracks: BTreeMap::new(),
             markers: Vec::new(),
+            authored_cameras: BTreeMap::new(),
             events: BTreeMap::new(),
             emitters: BTreeMap::new(),
             springs: BTreeMap::new(),

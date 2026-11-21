@@ -1418,8 +1418,19 @@ fn run_export_at_frames(
     frames: &str,
     extra: &[&str],
 ) -> (bool, String) {
+    run_export_with_extent(project, out, frames, ["64", "48"], extra)
+}
+
+fn run_export_with_extent(
+    project: &Path,
+    out: &Path,
+    frames: &str,
+    [width, height]: [&str; 2],
+    extra: &[&str],
+) -> (bool, String) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let output = Command::new(env!("CARGO_BIN_EXE_anim_headless"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_anim_headless"));
+    command
         .current_dir(root)
         .args(["export", "--project"])
         .arg(project)
@@ -1429,24 +1440,23 @@ fn run_export_at_frames(
             "--frames",
             frames,
             "--width",
-            "64",
+            width,
             "--height",
-            "48",
+            height,
             "--codec",
             "prores-mov",
             "--quality",
             "high",
             "--alpha",
             "keep",
-            "--audio",
-            "none",
             "--timeout",
             "120",
             "--overwrite",
-        ])
-        .args(extra)
-        .output()
-        .expect("run production binary");
+        ]);
+    if !extra.contains(&"--audio") {
+        command.args(["--audio", "none"]);
+    }
+    let output = command.args(extra).output().expect("run production binary");
     (output.status.success(), String::from_utf8_lossy(&output.stderr).into_owned())
 }
 
@@ -1703,6 +1713,247 @@ fn count_card_colours(
 
 /// The `animated_fixture` scene, but with its node's image asset replaced by a
 /// 4x4 four-quadrant test card PNG written by `anim_test_support::png`.
+fn authored_camera(
+    document: &mut anim_project::ProjectDocument,
+    id: u128,
+    name: &str,
+    height: anim_core::Rational,
+    positions: &[(i64, [f32; 3])],
+) {
+    use anim_project::schema::camera::{AuthoredCamera, CameraKey, ProjectionMode};
+    let scene = document.scenes.values_mut().next().unwrap();
+    let node = scene.nodes.values_mut().find(|n| n.asset.is_some()).unwrap();
+    node.properties.remove(anim_scene::hierarchy::PROPERTY_TRANSLATION_X);
+    scene.springs.clear();
+    scene.emitters.clear();
+    let id = anim_core::NodeId::from_u128(id);
+    scene.nodes.insert(
+        id,
+        anim_project::NodeData {
+            name: name.into(),
+            parent: None,
+            asset: None,
+            properties: [(
+                anim_project::property::PROPERTY_CAMERA.into(),
+                anim_project::PropertyTrack {
+                    default: Some(anim_project::PropertyValue::Bool(true)),
+                    keys: vec![],
+                },
+            )]
+            .into(),
+        },
+    );
+    scene.authored_cameras.insert(
+        id,
+        AuthoredCamera {
+            projection: ProjectionMode::Orthographic,
+            ortho_height: height,
+            near: 0.1,
+            far: 100.0,
+            close_up: false,
+            keys: positions
+                .iter()
+                .map(|&(at, position)| CameraKey {
+                    at: anim_core::FramePos::new(at, anim_core::Rational::zero()).unwrap(),
+                    position,
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    roll: 0.0,
+                    fov_vertical: anim_core::Rational::new(90, 1).unwrap(),
+                    easing: anim_project::Easing::Linear,
+                })
+                .collect(),
+        },
+    );
+}
+
+fn authored_camera_cut(document: &mut anim_project::ProjectDocument, at: f64, name: &str) {
+    document.scenes.values_mut().next().unwrap().markers.push(anim_project::SceneMarker {
+        name: name.into(),
+        kind: anim_project::MarkerKind::Cut,
+        at: anim_core::FramePos::from_f64(at),
+    });
+}
+
+#[test]
+fn authored_pan_and_cut_reach_pixels_in_landscape_and_portrait() {
+    let directory = tempfile::tempdir().unwrap();
+    let project = artwork_fixture(directory.path());
+    let mut document = anim_project::load_document(&project).unwrap();
+    let height = anim_core::Rational::new(8, 1).unwrap();
+    authored_camera(
+        &mut document,
+        1,
+        "pan",
+        height,
+        &[(0, [0.0, 0.0, -5.0]), (2, [2.0, 0.0, -5.0])],
+    );
+    authored_camera(&mut document, 2, "hold", height, &[(0, [-1.0, 0.0, -5.0])]);
+    authored_camera_cut(&mut document, 2.0, "hold");
+    std::fs::write(&project, anim_project::canonical_json(&document).unwrap()).unwrap();
+    for (extent, width, output_height) in [(["96", "54"], 96, 54), (["54", "96"], 54, 96)] {
+        let output = directory.path().join(format!("pan-{width}.mov"));
+        let (ok, error) = run_export_with_extent(&project, &output, "0..4", extent, &[]);
+        assert!(ok, "{error}");
+        let rgba = decode_frames_rgba(&output);
+        let mut centers = Vec::new();
+        for frame in rgba.chunks_exact(width * output_height * 4) {
+            let (pixels, remainder) = frame.as_chunks::<4>();
+            assert!(remainder.is_empty());
+            let xs = pixels
+                .iter()
+                .enumerate()
+                .filter_map(|(at, p)| (p[3] > 220).then_some(at % width))
+                .collect::<Vec<_>>();
+            assert!(!xs.is_empty(), "camera clipped the whole card");
+            centers
+                .push((xs.iter().min().unwrap() + xs.iter().max().unwrap()) as f64 * 0.5);
+        }
+        let expected = output_height as f64 / 8.0;
+        assert_eq!(centers.len(), 4);
+        assert!((centers[0] - (width as f64 - 1.0) * 0.5).abs() <= 1.0, "{centers:?}");
+        assert!((centers[0] - centers[1] - expected).abs() <= 1.0, "{centers:?}");
+        assert!((centers[2] - centers[0] - expected).abs() <= 1.0, "{centers:?}");
+        assert_eq!(centers[2], centers[3], "held shot moved");
+    }
+}
+
+#[test]
+fn camera_lod_drives_strict_export_and_preserves_range_hysteresis() {
+    use anim_core::Rational;
+    use anim_project::schema::face_override::FaceKey;
+    let directory = tempfile::tempdir().unwrap();
+    let project = strict_face_fixture(directory.path(), FaceKey::simple(1, 0, 0));
+    let mut document = anim_project::load_document(&project).unwrap();
+    let pose = [(0, [0.0, 0.0, -5.0])];
+    authored_camera(&mut document, 1, "wide", Rational::new(14, 1).unwrap(), &pose);
+    // 2/10.25 is below the L0 promotion threshold and inside the L0
+    // retention band. A fresh L0 solver would refuse at frame 1.
+    authored_camera(&mut document, 2, "band", Rational::new(41, 4).unwrap(), &pose);
+    authored_camera(&mut document, 3, "close", Rational::new(5, 1).unwrap(), &pose);
+    authored_camera_cut(&mut document, 1.0, "band");
+    authored_camera_cut(&mut document, 2.0, "close");
+    document.face.overrides[0].range.1 = anim_core::FramePos::from_f64(2.0);
+    std::fs::write(&project, anim_project::canonical_json(&document).unwrap()).unwrap();
+    let full = directory.path().join("wide.mov");
+    let subrange = directory.path().join("band.mov");
+    for (output, frames) in [(&full, "0..2"), (&subrange, "1..2")] {
+        let (ok, error) = run_export_at_frames(&project, output, frames, &["--strict"]);
+        assert!(ok, "{frames}: {error}");
+    }
+    assert_eq!(&decode_frames_rgba(&full)[64 * 48 * 4..], decode_frames_rgba(&subrange));
+    let close = directory.path().join("close.mov");
+    let (ok, error) = run_export_at_frames(&project, &close, "2..3", &["--strict"]);
+    assert!(!ok && error.contains("missing L0 cel key blocks strict export"), "{error}");
+    assert!(!close.exists());
+
+    // With the exact solved key present, the close-up draws the colorful
+    // cel. The wide shot uses the target's white base artwork.
+    let mut stage =
+        anim_character::face::stage::FaceSolveStage::from_face_data(&document.face)
+            .unwrap();
+    let solution = stage
+        .solve_with_framing(anim_core::FramePos::from_f64(2.0), 0.4, false, 0)
+        .unwrap();
+    assert_eq!(solution.lod, anim_character::face::FaceLod::L0);
+    document.face.overrides[0].key = solution.solved_key;
+    document.face.cels.insert(solution.solved_key, document.face.overrides[0].cel.clone());
+    std::fs::write(&project, anim_project::canonical_json(&document).unwrap()).unwrap();
+    let (ok, error) = run_export_at_frames(&project, &close, "0..3", &["--strict"]);
+    assert!(ok, "{error}");
+    let pixels = decode_frames_rgba(&close);
+    let red_pixels = |rgba: &[u8]| {
+        let (pixels, remainder) = rgba.as_chunks::<4>();
+        assert!(remainder.is_empty());
+        pixels.iter().filter(|p| p[3] > 220 && p[0] > 160 && p[1] < 90 && p[2] < 90).count()
+    };
+    assert_eq!(red_pixels(&pixels[..64 * 48 * 4]), 0);
+    assert!(red_pixels(&pixels[2 * 64 * 48 * 4..]) > 5);
+}
+
+#[test]
+fn authored_perspective_camera_side_selects_the_matching_cel_in_pixels() {
+    use anim_core::{AssetId, FramePos, Rational};
+    use anim_project::schema::camera::ProjectionMode;
+    use anim_project::schema::face_override::{CelRef, FaceKey, OverrideId};
+
+    let directory = tempfile::tempdir().unwrap();
+    let project = strict_face_fixture(directory.path(), FaceKey::simple(0, 0, 0));
+    let mut document = anim_project::load_document(&project).unwrap();
+    authored_camera(
+        &mut document,
+        1,
+        "side change",
+        Rational::new(5, 1).unwrap(),
+        &[(0, [-0.6, 0.0, -4.0]), (1, [0.6, 0.0, -4.0])],
+    );
+    document
+        .scenes
+        .values_mut()
+        .next()
+        .unwrap()
+        .authored_cameras
+        .get_mut(&anim_core::NodeId::from_u128(1))
+        .unwrap()
+        .projection = ProjectionMode::Perspective;
+
+    let png = anim_test_support::png::png_rgba8(1, 1, &[255, 0, 255, 255]);
+    let hash = anim_assets::ContentHash(*blake3::hash(&png).as_bytes());
+    let store = anim_assets::AssetStore::new(directory.path());
+    let object = store.object_path(&hash);
+    std::fs::create_dir_all(object.parent().unwrap()).unwrap();
+    std::fs::write(&object, &png).unwrap();
+    document
+        .assets
+        .insert(
+            anim_assets::AssetManifestEntry::new(
+                AssetId::from_u128(43),
+                hash,
+                png.len() as u64,
+                anim_assets::AssetKind::Image,
+                1,
+                vec![],
+                "right-side.png".into(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+
+    let mut stage =
+        anim_character::face::stage::FaceSolveStage::from_face_data(&document.face)
+            .unwrap();
+    let left =
+        stage.solve_with_framing(FramePos::zero(), 0.25, true, 0).unwrap().solved_key;
+    let right = stage
+        .solve_with_framing(FramePos::from_f64(1.0), 0.25, true, 1)
+        .unwrap()
+        .solved_key;
+    document.face.cels.insert(left, CelRef("testcard.png".into()));
+    document.face.cels.insert(right, CelRef("right-side.png".into()));
+    document.face.overrides[0].key = left;
+    let mut right_record = document.face.overrides[0].clone();
+    right_record.id = OverrideId::from_u64(10);
+    right_record.key = right;
+    right_record.cel = CelRef("right-side.png".into());
+    document.face.insert_override(right_record);
+    std::fs::write(&project, anim_project::canonical_json(&document).unwrap()).unwrap();
+
+    let out = directory.path().join("sides.mov");
+    let (ok, error) = run_export_at_frames(&project, &out, "0..2", &["--strict"]);
+    assert!(ok, "{error}");
+    let pixels = decode_frames_rgba(&out);
+    let magenta_count = |rgba: &[u8]| {
+        let (pixels, remainder) = rgba.as_chunks::<4>();
+        assert!(remainder.is_empty());
+        pixels
+            .iter()
+            .filter(|p| p[3] > 220 && p[0] > 160 && p[1] < 90 && p[2] > 160)
+            .count()
+    };
+    let (left, right) = pixels.split_at(64 * 48 * 4);
+    assert_eq!(magenta_count(left), 0);
+    assert!(magenta_count(right) > 20);
+}
+
 fn artwork_fixture(root: &Path) -> std::path::PathBuf {
     let path = animated_fixture(root);
     let mut document = anim_project::load_document(&path).expect("load fixture");
@@ -1968,4 +2219,157 @@ fn render_reference(path: &Path) -> Vec<u8> {
         }
         bytes
     })
+}
+
+fn benchmark_project(id: anim_test_support::TestSceneId) -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("benchmarks/scenes")
+        .join(id.dir_name())
+        .join(anim_test_support::scenes::PROJECT_FILE_NAME)
+}
+
+fn benchmark_export(project: &Path, output: &Path, frames: &str, audio: &str) -> Vec<u8> {
+    let (ok, error) =
+        run_export_with_extent(project, output, frames, ["160", "90"], &["--audio", audio]);
+    assert!(ok, "{project:?} {frames}: {error}");
+    decode_frames_rgba(output)
+}
+
+const BENCHMARK_FRAME_BYTES: usize = 160 * 90 * 4;
+
+fn benchmark_frame(frames: &[u8], index: usize) -> &[u8] {
+    &frames[index * BENCHMARK_FRAME_BYTES..(index + 1) * BENCHMARK_FRAME_BYTES]
+}
+
+fn swatch_count(frame: &[u8], inside: impl Fn(&[u8; 4]) -> bool) -> usize {
+    frame.as_chunks::<4>().0.iter().filter(|pixel| inside(pixel)).count()
+}
+
+#[test]
+fn test_b_finger_pose_and_close_up_cel_survive_range_export() {
+    use anim_test_support::TestSceneId::TestB;
+    let root = tempfile::tempdir().unwrap();
+    let project = benchmark_project(TestB);
+    let full = benchmark_export(&project, &root.path().join("full.mov"), "0..72", "none");
+    let range_path = root.path().join("range.mov");
+    let (ok, error) = run_export_with_extent(
+        &project,
+        &range_path,
+        "23..42",
+        ["160", "90"],
+        &["--strict"],
+    );
+    assert!(ok, "{error}");
+    let range = decode_frames_rgba(&range_path);
+
+    assert_eq!(full.len(), 72 * BENCHMARK_FRAME_BYTES);
+    assert_eq!(&full[23 * BENCHMARK_FRAME_BYTES..42 * BENCHMARK_FRAME_BYTES], range);
+    let cel_patch = |p: &[u8; 4]| p[0] < 105 && p[1] > 155 && p[2] > 155 && p[3] > 192;
+    let cel_at = |at| swatch_count(benchmark_frame(&full, at), cel_patch);
+    assert!(cel_at(40) > cel_at(39) + 8, "replacement drawing is absent");
+    assert!(cel_at(40) > cel_at(41) + 8, "replacement held past its exposure");
+
+    let gold_y = |at| {
+        let rows: Vec<_> = benchmark_frame(&full, at)
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| {
+                p[0] > 145 && p[1] > 135 && p[2] < 105 && p[1] > p[2] + 45 && p[3] > 192
+            })
+            .map(|(index, _)| index / 160)
+            .collect();
+        assert!(!rows.is_empty(), "finger is missing at frame {at}");
+        rows.iter().sum::<usize>() as f64 / rows.len() as f64
+    };
+    assert!(gold_y(23) > gold_y(24) + 4.0, "finger did not curl on frame 24");
+}
+
+#[test]
+fn test_c_prop_and_trail_survive_mid_swing_export() {
+    use anim_test_support::TestSceneId::TestC;
+    let root = tempfile::tempdir().unwrap();
+    let project = benchmark_project(TestC);
+    let full = benchmark_export(&project, &root.path().join("full.mov"), "0..64", "none");
+    let range =
+        benchmark_export(&project, &root.path().join("swing.mov"), "26..45", "none");
+    assert_eq!(full.len(), 64 * BENCHMARK_FRAME_BYTES);
+    assert_eq!(&full[26 * BENCHMARK_FRAME_BYTES..45 * BENCHMARK_FRAME_BYTES], range);
+    let cyan = |p: &[u8; 4]| p[0] < 105 && p[1] > 155 && p[2] > 155 && p[3] > 192;
+    assert!(swatch_count(benchmark_frame(&full, 30), cyan) > 5, "prop missing in swing");
+
+    // The production particle material is white. Count it independently of
+    // the colored glove, grip and prop.
+    let trail = |p: &[u8; 4]| p[0] > 180 && p[1] > 180 && p[2] > 180 && p[3] > 192;
+    let count = |at| swatch_count(benchmark_frame(&full, at), trail);
+    assert_eq!(count(23), 0);
+    assert!(count(32) > 4, "trail is missing during the swing");
+    assert_eq!(count(48), 0, "expired trail particles are still visible");
+}
+
+#[test]
+fn test_e_cinematic_export_has_exact_streams_and_repeats() {
+    use anim_test_support::TestSceneId::TestE;
+    let root = tempfile::tempdir().unwrap();
+    let project = benchmark_project(TestE);
+    let first = root.path().join("first.mov");
+    let second = root.path().join("second.mov");
+    let video = benchmark_export(&project, &first, "0..240", "pcm");
+    let repeated = benchmark_export(&project, &second, "0..240", "pcm");
+    assert_eq!(video.len(), 240 * BENCHMARK_FRAME_BYTES);
+    assert!(video == repeated, "decoded cinematic pixels differ between exports");
+    let pcm = |path: &Path| {
+        let output = Command::new(ffmpeg_path())
+            .args(["-v", "error", "-i"])
+            .arg(path)
+            .args(["-map", "0:a:0", "-f", "s16le", "pipe:1"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "could not decode {path:?}");
+        output.stdout
+    };
+    let samples = pcm(&first);
+    let bytes_per_frame = 2000 * 4;
+    assert_eq!(samples.len(), 240 * bytes_per_frame);
+    assert!(samples == pcm(&second), "cinematic PCM differs between exports");
+    let onset = 104 * bytes_per_frame;
+    let end = 116 * bytes_per_frame;
+    assert!(samples[..onset].iter().all(|&b| b == 0));
+    assert!(
+        samples[onset..onset + bytes_per_frame].iter().any(|&b| b != 0),
+        "no dialogue at its authored start time"
+    );
+    assert!(samples[end..].iter().all(|&b| b == 0));
+
+    let probe = Command::new(ffprobe_path())
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_type,sample_rate,channels",
+            "-of",
+            "json",
+        ])
+        .arg(&first)
+        .output()
+        .unwrap();
+    assert!(probe.status.success());
+    let probe: serde_json::Value = serde_json::from_slice(&probe.stdout).unwrap();
+    let streams = probe["streams"].as_array().unwrap();
+    assert_eq!(streams.len(), 2);
+    assert_eq!(streams[0]["codec_type"], "video");
+    assert_eq!(streams[1]["codec_type"], "audio");
+    assert_eq!(streams[1]["sample_rate"], "48000");
+    assert_eq!(streams[1]["channels"], 2);
+
+    let range_path = root.path().join("range.mov");
+    let range = benchmark_export(&project, &range_path, "106..118", "pcm");
+    assert_eq!(&video[106 * BENCHMARK_FRAME_BYTES..118 * BENCHMARK_FRAME_BYTES], range);
+    assert_eq!(&samples[106 * bytes_per_frame..118 * bytes_per_frame], pcm(&range_path));
+
+    let spark = |p: &[u8; 4]| p[0] > 180 && p[1] > 180 && p[2] > 180 && p[3] > 192;
+    assert_eq!(swatch_count(benchmark_frame(&video, 83), spark), 0);
+    assert!(swatch_count(benchmark_frame(&video, 92), spark) > 8, "spark burst missing");
 }

@@ -13,9 +13,9 @@
 //!   exactly AT the upper boundary belongs to the NEXT frame
 
 use crate::error::{SceneError, SceneResult};
-use crate::snapshot::SceneEvent;
-use anim_core::{EventDefinitionId, EventOccurrenceId, FrameRate};
-use anim_project::{EventDefinition, ProjectDocument, SceneData};
+use crate::snapshot::{AudioCue, SceneEvent};
+use anim_core::{EventDefinitionId, EventOccurrenceId, FrameRate, SceneId};
+use anim_project::{EventDefinition, EventKind, ProjectDocument, SceneData};
 
 use anim_assets::hash::StreamingHasher;
 
@@ -33,6 +33,43 @@ pub fn occurrence_id(
     let digest = h.finalize().0;
     let id16: [u8; 16] = digest[..16].try_into().expect("prefix");
     EventOccurrenceId::from_u128(u128::from_le_bytes(id16))
+}
+
+/// Collect the cues a mix plan ending at `end_frame` may consume. Include
+/// earlier starts so a range export can begin inside an already playing cue.
+pub fn audio_cues_before(
+    document: &ProjectDocument,
+    scene_id: SceneId,
+    end_frame: i64,
+) -> SceneResult<Vec<AudioCue>> {
+    let scene = document
+        .scenes
+        .get(&scene_id)
+        .ok_or_else(|| SceneError::MissingScene(scene_id.to_string()))?;
+    let mut cues = Vec::new();
+    for (id, event) in &scene.events {
+        if event.kind != EventKind::Cue {
+            continue;
+        }
+        for (index, &time) in event.times.iter().enumerate() {
+            let at = document.frame_rate.frame_containing(time)?;
+            if !(0..end_frame).contains(&at.frame()) {
+                continue;
+            }
+            let index = u32::try_from(index).map_err(|_| {
+                SceneError::EventOrderOverflow(format!("definition {id}: {index}"))
+            })?;
+            cues.push(AudioCue {
+                definition: *id,
+                occurrence: occurrence_id(id, index),
+                name: event.name.clone(),
+                asset: event.asset,
+                at,
+            });
+        }
+    }
+    cues.sort_by(|a, b| a.at.cmp(&b.at).then(a.occurrence.cmp(&b.occurrence)));
+    Ok(cues)
 }
 
 /// All occurrences of every definition whose containing frame == `frame`,

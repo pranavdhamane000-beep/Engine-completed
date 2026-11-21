@@ -63,15 +63,12 @@ impl CameraUniforms {
     pub fn from_pose_and_params(
         pose: &crate::component::CameraPose,
         params: &crate::params::CameraParams,
-        aspect: f32,
+        aspect: Rational,
         epoch: u32,
         cut_serial: u32,
     ) -> crate::error::CameraResult<Self> {
         let view = crate::projection::view_matrix(pose);
-        let proj = crate::projection::projection_matrix(
-            params,
-            Rational::new(aspect.round() as i128, 1).unwrap(),
-        )?;
+        let proj = crate::projection::projection_matrix(params, aspect)?;
         let vp = proj * view;
         Ok(Self {
             view_proj: vp.to_cols_array_2d(),
@@ -106,8 +103,14 @@ mod tests {
     fn camera_uniforms_from_pose() {
         let pose = crate::component::CameraPose::default();
         let params = crate::params::CameraParams::default();
-        let u =
-            CameraUniforms::from_pose_and_params(&pose, &params, 16.0 / 9.0, 0, 0).unwrap();
+        let u = CameraUniforms::from_pose_and_params(
+            &pose,
+            &params,
+            Rational::new(16, 9).unwrap(),
+            0,
+            0,
+        )
+        .unwrap();
         assert!(u.view_proj[0][0].is_finite());
         assert_eq!(u.epoch, 0);
         assert_eq!(u.cut_serial, 0);

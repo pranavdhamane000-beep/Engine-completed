@@ -185,6 +185,13 @@ pub enum Command {
         epoch: u32,
     },
 
+    /// Replace or remove the authored track on an existing camera node.
+    SetCamera {
+        scene_id: SceneId,
+        node_id: NodeId,
+        camera: Option<anim_project::schema::camera::AuthoredCamera>,
+    },
+
     // ------------------------------------------------------- vfx (WP14)
     /// Attach a secondary motion chain to a scene.
     AttachSecondaryChain {
@@ -528,6 +535,7 @@ impl Command {
             Command::RemoveFaceCelOverride { .. } => "remove_face_cel_override",
             Command::SetFaceParts { .. } => "set_face_parts",
             Command::SetFaceAmplitude { .. } => "set_face_amplitude",
+            Command::SetCamera { .. } => "set_camera",
             Command::SetBlinkEpoch { .. } => "set_blink_epoch",
             // ------------------------------------------------- vfx (WP14)
             Command::AttachSecondaryChain { .. } => "attach_secondary_chain",
@@ -695,6 +703,18 @@ impl Command {
             }
             Command::SetFaceAmplitude { amplitude } => {
                 crate::commands::face::set_face_amplitude(txn, *amplitude)
+            }
+            Command::SetCamera { scene_id, node_id, camera } => {
+                let scene = scene_mut(txn, *scene_id)?;
+                let previous = match camera {
+                    Some(camera) => scene.authored_cameras.insert(*node_id, camera.clone()),
+                    None => scene.authored_cameras.remove(node_id),
+                };
+                Ok(Command::SetCamera {
+                    scene_id: *scene_id,
+                    node_id: *node_id,
+                    camera: previous,
+                })
             }
             Command::SetBlinkEpoch { epoch } => {
                 crate::commands::face::set_blink_epoch(txn, *epoch)

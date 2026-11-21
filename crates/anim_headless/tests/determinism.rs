@@ -255,14 +255,18 @@ fn a_scene_without_its_document_is_refused() {
     );
 }
 
-/// Tests B/C/E still carry no content (task #14), so the runner must refuse them
-/// rather than hand back a hash of nothing.
+/// A document with none of the declared scene content must be refused.
 #[test]
 fn a_scene_with_no_content_in_its_document_is_refused() {
     let temp = tempfile::tempdir().expect("tempdir");
     let scene = frozen_scene_path(temp.path(), TestSceneId::TestB).expect("fixture");
+    let path = scene.with_file_name("project.anim.json");
+    let mut doc = anim_project::load_document(&path).unwrap();
+    doc.face = Default::default();
+    doc.scenes.clear();
+    std::fs::write(path, anim_project::canonical_json(&doc).unwrap()).unwrap();
     let err = invoke(&scene, &temp.path().join("out"), 8, 120, 1024, 4)
-        .expect_err("test_b's document contains no scene");
+        .expect_err("empty document must be refused");
     assert!(
         err.contains("#14") || err.contains("NotSynthesized"),
         "the refusal should say where the debt is tracked: {err}"

@@ -1,6 +1,6 @@
 # FILE INDEX — 2D/2.5D Animation Engine
 
-Generated: 2026-11-14
+Generated: 2026-11-21
 Root: Fight animation/animation_engine/
 
 ## TOP-LEVEL
@@ -12,6 +12,9 @@ Root: Fight animation/animation_engine/
   `anim_test_support::scenes` emits, and this machine's `core.autocrlf=true`
   would otherwise hand that comparison CRLF files (ADR-0023 §8).
 - `HANDOVER.md`
+- `docs/production/level-3-capability-matrix.md` — §44 production scenario evidence and remaining acceptance requirements
+- `tools/benchmark_level3_fixtures.ps1` and `tools/benchmark_scene.ps1` — A–E determinism and B/C/E hardware benchmark runner
+- Hardware run report: `D:/spare/level3_fixture_verified/REPORT.md`
 - `ROADMAP.md`
 - `STATUS.md`
 - `DECISIONS.md`
@@ -502,6 +505,9 @@ Directories:
 - `docs/adr/0001_workspace_toolchain.md` → `0020_wp21_timing_spacing_dope_sheet_tools.md`
 - `docs/spec/des_v3.2_extract.txt` (full spec v3.2)
 - `HANDOVER.md`
+- `docs/production/level-3-capability-matrix.md` — §44 production scenario evidence and remaining acceptance requirements
+- `tools/benchmark_level3_fixtures.ps1` and `tools/benchmark_scene.ps1` — A–E determinism and B/C/E hardware benchmark runner
+- Hardware run report: `D:/spare/level3_fixture_verified/REPORT.md`
 - `ROADMAP.md`
 - `STATUS.md` (gate log, session journal, next actions)
 - `DECISIONS.md`
@@ -541,3 +547,4 @@ sections above predate the WP23 face line, so these entries are the delta it lan
 - `crates/anim_headless/tests/export_pipeline.rs` — grew the face pixel tests (full/partial/deform/strict)
 - `docs/adr/0028_face_cel_override_records.md` … `0032_blink_stream_checkpoint_data.md` — five new ADRs
 - `tools/verify_release.ps1` — grew `Test-PackageProvenance`, `Stage-PackageInRun`, `-PackagingReport`, controls C1–C14
+

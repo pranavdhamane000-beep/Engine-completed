@@ -35,21 +35,7 @@ impl OfflineRenderer {
         let plan = compile_plan(scene, assets, &self.spec)?;
 
         // 2. Decode and resample all required assets to canonical 48 kHz stereo.
-        let mut asset_source = MemoryAssetSource::new();
-        for clip in &plan.clips {
-            if asset_source.assets.contains_key(&clip.asset_id) {
-                continue; // already processed
-            }
-            let decoded = decode_asset(assets, clip.asset_id)?;
-            let cache_key = crate::decode::DecodeCacheKey {
-                content_hash: decoded.content_hash,
-                decoder_version: crate::decode::DecodeCacheKey::DECODER_VERSION,
-                resampler_version: crate::decode::DecodeCacheKey::RESAMPLER_VERSION,
-                settings_hash: 0,
-            };
-            let resampled = resample_to_canonical(&decoded, &cache_key)?;
-            asset_source.assets.insert(clip.asset_id, resampled);
-        }
+        let asset_source = load_mix_assets(&plan, assets)?;
 
         // 3. Determine sample range to render.
         let range = self.spec.sample_range()?;
@@ -67,22 +53,7 @@ impl OfflineRenderer {
         assets: &anim_assets::AssetResolver,
     ) -> AudioResult<Vec<i16>> {
         let plan = compile_plan(scene, assets, &self.spec)?;
-        let mut asset_source = MemoryAssetSource::new();
-
-        for clip in &plan.clips {
-            if asset_source.assets.contains_key(&clip.asset_id) {
-                continue;
-            }
-            let decoded = decode_asset(assets, clip.asset_id)?;
-            let cache_key = crate::decode::DecodeCacheKey {
-                content_hash: decoded.content_hash,
-                decoder_version: crate::decode::DecodeCacheKey::DECODER_VERSION,
-                resampler_version: crate::decode::DecodeCacheKey::RESAMPLER_VERSION,
-                settings_hash: 0,
-            };
-            let resampled = resample_to_canonical(&decoded, &cache_key)?;
-            asset_source.assets.insert(clip.asset_id, resampled);
-        }
+        let asset_source = load_mix_assets(&plan, assets)?;
 
         let range = self.spec.sample_range()?;
         let frame_count = range.len as usize;
@@ -92,6 +63,29 @@ impl OfflineRenderer {
 
         Ok(output)
     }
+}
+
+/// Resolve, decode, and resample the unique sources required by a mix plan.
+pub fn load_mix_assets(
+    plan: &crate::plan::MixPlan,
+    assets: &anim_assets::AssetResolver,
+) -> AudioResult<MemoryAssetSource> {
+    let mut source = MemoryAssetSource::new();
+    for clip in &plan.clips {
+        if source.assets.contains_key(&clip.asset_id) {
+            continue;
+        }
+        let decoded = decode_asset(assets, clip.asset_id)?;
+        let cache_key = crate::decode::DecodeCacheKey {
+            content_hash: decoded.content_hash,
+            decoder_version: crate::decode::DecodeCacheKey::DECODER_VERSION,
+            resampler_version: crate::decode::DecodeCacheKey::RESAMPLER_VERSION,
+            settings_hash: 0,
+        };
+        let resampled = resample_to_canonical(&decoded, &cache_key)?;
+        source.assets.insert(clip.asset_id, resampled);
+    }
+    Ok(source)
 }
 
 /// Offline rendering is a pure function - same inputs = same outputs.

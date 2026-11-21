@@ -58,6 +58,13 @@ WP12 → WP13 → WP15 → WP14 → WP18 ∥ WP19 → WP20 → WP21 → WP22    
 **Exit gate:** spec §25 "Final Definition of Done" for Part A. **Phase 4 = the foundation is finished.**
 
 ### Phase 5 — Character, Combat, Camera (WP12–WP22, spec Part B + Level 3)
+
+**Current next implementation step (2026-11-21):** integrate full-body IK and
+ground contact with simulation, then create the dedicated walk, jump, and
+landing acceptance scene. The A–E fixture and RTX 3050 A results are recorded
+in `D:/spare/level3_fixture_verified/REPORT.md`. Fixture evidence is not
+production acceptance. All five required §44 production scenes are still
+missing; see `docs/production/level-3-capability-matrix.md`.
 | Slice | WPs | Milestone/gate |
 |---|---|---|
 | 5a | WP12 (rig IK/FK) → WP13 (weapons/combat) | **M1+M2** — hardest chain; Test A pose/IK proof, Test C/D contact proof (G10–G11) |
@@ -65,7 +72,7 @@ WP12 → WP13 → WP15 → WP14 → WP18 ∥ WP19 → WP20 → WP21 → WP22    
 | 5c | WP16 (action-aware auto-camera) → WP17 (advanced camera) | **M5+M6** — planner + no-drift/collision/trauma proofs (G14–G15) |
 | 5d | WP18 (hands/grips) ∥ WP19 (face/acting) | G16–G17 |
 | 5e | WP20 (action library) → WP21 (dope sheet/X-sheet tools) | G18–G19 — ✅ **WP20 + WP21 COMPLETE (2026-11-13 / 2026-11-14)**: anim_actions 20 mechanics + bake pipeline; anim_editor/src/timing/ 21 modules (dope sheet, X-sheet, spacing, derivatives, curves, exposure, onion, ghosts, markers, arcs, silhouette, review, clipboard, selection, analysis, painter), 19 timing commands with exact inverses, export overlay isolation verified against the draw list (ADR-0019, ADR-0020) |
-| 5f | WP22 (Level 3 hardware envelope) | G20 — telemetry on RTX 3050A at 1080p envelope. **NEXT** (needs WP21 integration + RTX 3050A telemetry; cross-WP face/VFX render integration is still deferred backlog) |
+| 5f | WP22 (Level 3 hardware envelope) | Fixture hardware baseline and repeatability for A–E recorded 2026-11-21. Production acceptance remains open. Next implementation: full-body IK and ground contact in simulation, then the dedicated walk/jump/landing scene. See `docs/production/level-3-capability-matrix.md`. |
 
 **Final acceptance:** one Level-3 action scene with readable anticipation → contact → follow-through → recovery (spec §39.5).
 
@@ -88,3 +95,4 @@ WP12 → WP13 → WP15 → WP14 → WP18 ∥ WP19 → WP20 → WP21 → WP22    
 - No temporary debug behavior across architecture boundaries
 - Every contract change = ADR + versioned schema + migration tests
 - Gate results (pass/fail + evidence) recorded in STATUS.md, never assumed
+

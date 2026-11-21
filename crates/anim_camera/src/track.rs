@@ -106,8 +106,12 @@ pub fn evaluate_track(track: &CameraTrack, at: crate::FramePos) -> Option<Camera
         return None;
     }
 
+    if let Ok(index) = track.keys.binary_search_by_key(&at, |key| key.time) {
+        return track.keys.get(index).cloned();
+    }
+
     // Before first key: pre-extrapolation
-    if at.to_f64() <= track.keys[0].time.to_f64() {
+    if at < track.keys[0].time {
         return match track.pre_extrapolation {
             ExtrapolationMode::Hold => Some(track.keys[0].clone()),
             ExtrapolationMode::Linear => {
@@ -139,7 +143,7 @@ pub fn evaluate_track(track: &CameraTrack, at: crate::FramePos) -> Option<Camera
     }
 
     // After last key: post-extrapolation
-    if at.to_f64() >= track.keys.last()?.time.to_f64() {
+    if at > track.keys.last()?.time {
         return match track.post_extrapolation {
             ExtrapolationMode::Hold => Some(track.keys.last()?.clone()),
             ExtrapolationMode::Linear => {
@@ -173,32 +177,43 @@ pub fn evaluate_track(track: &CameraTrack, at: crate::FramePos) -> Option<Camera
 
 /// Interpolate between two bracketing keyframes at time `at`.
 fn interp_at(track: &CameraTrack, at: crate::FramePos) -> Option<CameraKeyframe> {
-    // Find the segment containing `at`
-    for i in 0..track.keys.len().saturating_sub(1) {
-        let k0 = &track.keys[i];
-        let k1 = &track.keys[i + 1];
-        if at.to_f64() >= k0.time.to_f64() && at.to_f64() <= k1.time.to_f64() {
-            let dt = k1.time.to_f64() - k0.time.to_f64();
-            if dt == 0.0 {
-                return Some(k0.clone());
-            }
-            let u = (at.to_f64() - k0.time.to_f64()) / dt;
-            let u_eased = apply_easing(k0.easing, u);
-            return Some(CameraKeyframe {
-                time: at,
-                position: k0.position + (k1.position - k0.position) * u_eased as f32,
-                rotation: k0.rotation.slerp(k1.rotation, u_eased as f32),
-                roll: k0.roll + (k1.roll - k0.roll) * u_eased,
-                fov_vertical: interpolate_rational(
-                    k0.fov_vertical,
-                    k1.fov_vertical,
-                    u_eased,
-                ),
-                easing: Easing::Linear,
-            });
-        }
+    let next = track.keys.partition_point(|key| key.time < at);
+    match (next.checked_sub(1).and_then(|i| track.keys.get(i)), track.keys.get(next)) {
+        (Some(left), Some(right)) => Some(interpolate_camera_keys(left, right, at)),
+        (_, Some(first)) => Some(first.clone()),
+        _ => track.keys.last().cloned(),
     }
-    None
+}
+
+/// Sample one interval between strictly ordered camera keys.
+pub fn interpolate_camera_keys(
+    k0: &CameraKeyframe,
+    k1: &CameraKeyframe,
+    at: crate::FramePos,
+) -> CameraKeyframe {
+    if at <= k0.time {
+        return k0.clone();
+    }
+    if at >= k1.time {
+        return k1.clone();
+    }
+    let frame_delta = |end: crate::FramePos| {
+        (i128::from(end.frame()) - i128::from(k0.time.frame())) as f64
+            + (end.subframe().to_f64() - k0.time.subframe().to_f64())
+    };
+    let u = frame_delta(at) / frame_delta(k1.time);
+    let eased = apply_easing(k0.easing, u);
+    CameraKeyframe {
+        time: at,
+        position: k0.position.lerp(k1.position, eased as f32),
+        rotation: k0.rotation.slerp(k1.rotation, eased as f32),
+        roll: k0.roll + (k1.roll - k0.roll) * eased,
+        fov_vertical: interpolate_rational(k0.fov_vertical, k1.fov_vertical, eased).clamp(
+            k0.fov_vertical.min(k1.fov_vertical),
+            k0.fov_vertical.max(k1.fov_vertical),
+        ),
+        easing: Easing::Linear,
+    }
 }
 
 /// Linear extrapolation beyond the last segment.
@@ -228,7 +243,9 @@ fn interpolate_rational(a: crate::Rational, b: crate::Rational, u: f64) -> crate
     let a_f = a.to_f64();
     let b_f = b.to_f64();
     let result = a_f + (b_f - a_f) * u;
-    crate::Rational::new(result as i128, 1).unwrap_or(a)
+    const PRECISION: i128 = 1_000_000;
+    crate::Rational::new((result * PRECISION as f64).round() as i128, PRECISION)
+        .unwrap_or(a)
 }
 
 #[cfg(test)]

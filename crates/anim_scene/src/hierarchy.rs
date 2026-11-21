@@ -45,7 +45,7 @@ pub const PROPERTY_SCALE_Y: &str = "scale_y";
 pub const PROPERTY_Z: &str = "z";
 pub const PROPERTY_OPACITY: &str = "opacity";
 pub const PROPERTY_VISIBLE: &str = "visible";
-pub const PROPERTY_CAMERA: &str = "camera";
+pub use anim_project::property::PROPERTY_CAMERA;
 pub const PROPERTY_CAMERA_ZOOM: &str = "camera_zoom";
 
 /// A canonical float property read from the node's track (defaults per

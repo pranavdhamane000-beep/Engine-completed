@@ -227,3 +227,21 @@ fn restore_refuses_a_rekeyed_epoch_and_a_foreign_character() {
         "the character refusal must say so, got: {err}"
     );
 }
+
+#[test]
+fn framing_controls_lod_history_and_the_selected_key_side() {
+    use anim_character::face::FaceLod;
+    let document = face_document(true);
+    let mut stage = FaceSolveStage::from_face_data(&document.face).unwrap();
+    let wide = stage.solve_with_framing(FramePos::zero(), 0.1, false, 0).unwrap();
+    assert_eq!(wide.lod, FaceLod::L1);
+    let band = stage.solve_with_framing(FramePos::from_f64(1.0), 0.195, false, 0).unwrap();
+    assert_eq!(band.lod, FaceLod::L1);
+    assert_eq!(stage.snapshot().lod, FaceLod::L1 as u8);
+    let close = stage.solve_with_framing(FramePos::from_f64(2.0), 0.4, true, 1).unwrap();
+    assert_eq!(close.lod, FaceLod::L0);
+    assert_eq!(close.solved_key.camera_side, 1);
+    let legacy = stage.solve_at(FramePos::from_f64(3.0)).unwrap();
+    assert_eq!(legacy.lod, FaceLod::L0);
+    assert_eq!(legacy.solved_key.camera_side, 0);
+}

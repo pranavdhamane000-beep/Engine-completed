@@ -124,6 +124,34 @@ impl FaceSolveStage {
         Ok(())
     }
 
+    /// Solve with framing from the camera for this frame. The authored face
+    /// context is restored so a later legacy shot uses its original defaults.
+    pub fn solve_with_framing(
+        &mut self,
+        at: FramePos,
+        screen_height: f64,
+        close_up: bool,
+        side: u8,
+    ) -> FaceResult<FaceSolution> {
+        let saved = (
+            self.context.screen_height,
+            self.context.shot_is_close_up,
+            self.context.camera_side,
+        );
+        (
+            self.context.screen_height,
+            self.context.shot_is_close_up,
+            self.context.camera_side,
+        ) = (screen_height, close_up, side);
+        let result = self.solve_at(at);
+        (
+            self.context.screen_height,
+            self.context.shot_is_close_up,
+            self.context.camera_side,
+        ) = saved;
+        result
+    }
+
     /// Solve one frame position, advancing the shared solver state.
     ///
     /// The export loop is monotonic (`execution.rs` steps frame indices

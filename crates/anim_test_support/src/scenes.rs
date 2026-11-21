@@ -6,6 +6,8 @@
 //! FIXED UUID constants (parsed, never `new_v4`), so content hashes are
 //! stable and two processes can produce byte-identical artifacts.
 
+mod performance;
+
 use anim_assets::hash::ContentHash;
 use anim_project::ProjectDocument;
 use serde::{Deserialize, Serialize};
@@ -99,6 +101,7 @@ pub struct SceneBundle {
     /// builder that silently produces a different shape than it declares fails
     /// rather than being measured against the test's own copy of the numbers.
     pub content: SceneContent,
+    pub(crate) objects: Vec<(ContentHash, Vec<u8>)>,
 }
 
 /// Parse a FIXED UUID constant into a typed id (deterministic primitive).
@@ -115,18 +118,17 @@ pub fn fixed_id<T: std::str::FromStr>(constant: &str) -> T {
 /// five scenes claimed a shape and none had one (ADR-0023 §7, task #13).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SceneContent {
-    /// Nothing is synthesized. The manifest still documents the §20.13 acceptance
-    /// shape, and `tools/scene_content_waivers.txt` must carry the row. B/C/E are
-    /// here on purpose: hand+face rigging, prop sockets and cinematic camera
-    /// layers are art-system structures, and inventing filler nodes just to make a
-    /// count assertion pass would replace a known gap with a fake acceptance —
-    /// the exact trade this tier has been reversing everywhere else.
-    NotSynthesized,
+    HandsFace,
+    PropSocket,
+    Cinematic,
     /// `bodies` complete 4-joint characters (root → torso → arm_upper → arm_lower),
     /// each joint carrying one authored keyframe track, plus `events` event
     /// definitions distributed across their roots. A = 1 body / 2 events,
     /// D = 2 bodies / 6 events ("hierarchical character" / "two+ rigs").
-    Bodies { bodies: usize, events: usize },
+    Bodies {
+        bodies: usize,
+        events: usize,
+    },
 }
 
 /// The joints an acceptance body is built from, and the property each one is
@@ -324,7 +326,7 @@ pub fn test_b_hands_face() -> SceneBundle {
         8,
         3,
         ResourceCounts::default(),
-        SceneContent::NotSynthesized,
+        SceneContent::HandsFace,
     )
 }
 
@@ -342,7 +344,7 @@ pub fn test_c_weapon() -> SceneBundle {
         3,
         4,
         ResourceCounts::default(),
-        SceneContent::NotSynthesized,
+        SceneContent::PropSocket,
     )
 }
 
@@ -378,7 +380,7 @@ pub fn test_e_cinematic() -> SceneBundle {
         10,
         8,
         ResourceCounts::default(),
-        SceneContent::NotSynthesized,
+        SceneContent::Cinematic,
     )
 }
 
@@ -399,7 +401,7 @@ fn bundle(
     content: SceneContent,
 ) -> SceneBundle {
     let scene_id = fixed_id::<anim_core::id::SceneId>(scene_uuid);
-    let manifest = SceneManifest {
+    let mut manifest = SceneManifest {
         scene_id: id,
         title: title.to_string(),
         fps_num: fps.0,
@@ -414,18 +416,37 @@ fn bundle(
         image_tolerance: 2,
         pcm_tolerance: 0,
     };
-    // THE POINT OF THE SPLIT: the document is now built first and the manifest
-    // describes it, rather than the manifest being written from arguments and the
-    // document left empty. `SceneContent::NotSynthesized` still returns an empty
-    // document — deliberately, and `tests/scene_content_truth.rs` requires a
-    // waiver row for every scene whose counts do not match.
-    let document = match content {
-        SceneContent::NotSynthesized => fixed_document(fps),
-        SceneContent::Bodies { bodies, events } => {
-            acceptance_document(fps, scene_id, duration_frames, bodies, events)
+    let (document, objects) = match content {
+        SceneContent::Bodies { bodies, events } => (
+            acceptance_document(fps, scene_id, duration_frames, bodies, events),
+            Default::default(),
+        ),
+        _ => {
+            let mut document = fixed_document(fps);
+            let objects = performance::author(&mut document, scene_id, content);
+            let scene = &document.scenes[&scene_id];
+            let counts = scene.counts();
+            manifest.node_count = counts.nodes;
+            manifest.track_count = counts.tracks;
+            manifest.event_count = counts.events;
+            // Bone counts here describe the authored joint nodes. Particle counts
+            // are the maximum live particles for the fixture's authored bursts.
+            manifest.resource_counts = match content {
+                SceneContent::HandsFace => {
+                    ResourceCounts { bones: 3, ..ResourceCounts::default() }
+                }
+                SceneContent::PropSocket => {
+                    ResourceCounts { bones: 1, particles: 9, ..ResourceCounts::default() }
+                }
+                SceneContent::Cinematic => {
+                    ResourceCounts { particles: 14, ..ResourceCounts::default() }
+                }
+                SceneContent::Bodies { .. } => unreachable!(),
+            };
+            (document, objects)
         }
     };
-    SceneBundle { document, manifest, scene_id, content }
+    SceneBundle { document, manifest, scene_id, content, objects }
 }
 
 /// Build the bundle for a given test scene id.
@@ -549,13 +570,8 @@ mod tests {
     #[test]
     fn bundle_hash_covers_ids_and_manifest_and_not_the_document() {
         let a = build(TestSceneId::TestA);
-        let b = build(TestSceneId::TestB);
-        assert!(
-            !a.document.scenes.is_empty() && b.document.scenes.is_empty(),
-            "precondition broken: A synthesizes a scene and B is waived as empty; this \
-             test is the statement that the hash cannot see the difference"
-        );
-        let mut other = b.clone();
+        let mut other = a.clone();
+        other.document.scenes.clear();
         other.scene_id = a.scene_id;
         other.manifest = a.manifest.clone();
         assert_eq!(

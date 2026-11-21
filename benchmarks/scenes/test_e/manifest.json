@@ -7,12 +7,12 @@
   "height": 720,
   "duration_frames": 240,
   "node_count": 10,
-  "track_count": 10,
+  "track_count": 30,
   "event_count": 8,
   "resource_counts": {
     "meshes": 0,
     "bones": 0,
-    "particles": 0,
+    "particles": 14,
     "lights": 0
   },
   "image_tolerance": 2,

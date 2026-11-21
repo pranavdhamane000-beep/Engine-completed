@@ -10,7 +10,6 @@ use crate::error::{SimError, SimResult};
 use crate::random::{channel, purpose, random_f32, StreamKey};
 use crate::state::{derive_particle_id, Particle, SimState};
 use anim_core::{NodeId, Rational};
-use anim_scene::SceneCache;
 use num_bigint::BigInt;
 use std::collections::BTreeMap;
 
@@ -70,41 +69,26 @@ fn rate_times_dt(
         .map_err(|e| SimError::InvalidRate(format!("emission rational: {e}")))
 }
 
-/// Emitter world origins: evaluate the frame-0 snapshot (via the context's
-/// cache — performance only, never state) and collect emitter nodes'
-/// world translations. ADR-0009 documents the MVP limitation that emitter
-/// motion is NOT tracked mid-run (origins are frame-0 positions).
+/// Sample emitter nodes at an exact project frame position.
 fn emitter_origins(
-    context: &mut crate::state::SimulationContext,
+    cache: &mut anim_scene::SceneCache,
+    document: &anim_project::ProjectDocument,
+    scene: anim_core::SceneId,
+    at: anim_core::FramePos,
 ) -> SimResult<BTreeMap<NodeId, [f32; 3]>> {
-    let fp = anim_core::FramePos::new(0, Rational::zero())
-        .map_err(|e| SimError::TickOverflow(e.to_string()))?;
-    let mut cache = std::mem::replace(&mut context.frame_cache, SceneCache::new(0));
-    let snapshot = match cache.get_or_evaluate(&context.document, context.scene, fp) {
-        Ok(s) => s,
-        Err(e) => {
-            context.frame_cache = cache;
-            return Err(SimError::MissingInput(format!("snapshot: {e}")));
-        }
-    };
-    context.frame_cache = cache;
-    let scene = context
-        .document
-        .scenes
-        .get(&context.scene)
-        .cloned()
-        .ok_or_else(|| SimError::MissingInput(format!("scene {}", context.scene)))?;
-
-    let mut map = BTreeMap::new();
-    for node in snapshot.nodes.iter() {
-        if scene.emitters.contains_key(&node.id) {
-            map.insert(
+    let snapshot = cache
+        .get_or_evaluate(document, scene, at)
+        .map_err(|e| SimError::MissingInput(format!("snapshot: {e}")))?;
+    Ok(snapshot
+        .nodes
+        .iter()
+        .map(|node| {
+            (
                 node.id,
                 [node.world_transform[0][2] as f32, node.world_transform[1][2] as f32, 0.0],
-            );
-        }
-    }
-    Ok(map)
+            )
+        })
+        .collect())
 }
 
 /// Process ALL emitters at the current tick (spec §14.8 spawn mechanic):
@@ -123,74 +107,111 @@ pub fn process_emitters(
     let project_seed = context.settings.project_seed;
     let system_id: u16 = 1; // "particle_system" — pinned in ADR-0009
 
-    let origins = emitter_origins(context)?;
     let mut total_spawned = 0u32;
 
     let scene = context
         .document
         .scenes
         .get(&context.scene)
-        .cloned()
         .ok_or_else(|| SimError::MissingInput(format!("scene {}", context.scene)))?;
-    let emitters = scene.emitters; // owned snapshot of settings
-
-    for (emitter_id, settings) in &emitters {
-        // A dangling emitter (registered in scene.emitters but with no
-        // origin node in the evaluated frame) used to spawn silently at
-        // the WORLD ORIGIN via unwrap_or([0.0; 3]) - a fabricated
-        // position dressed as a default. Typed refusal instead
-        // (ADR-0022 T2.f item 23).
-        let origin = origins.get(emitter_id).copied().ok_or_else(|| {
+    if scene.emitters.is_empty() {
+        return Ok(0);
+    }
+    let is_event_emitter = |id| {
+        matches!(
+            scene
+                .nodes
+                .get(id)
+                .and_then(|node| node
+                    .properties
+                    .get(anim_project::property::PROPERTY_EVENT_EMITTER))
+                .and_then(|track| track.default.as_ref()),
+            Some(anim_project::PropertyValue::Bool(true))
+        )
+    };
+    let origins = emitter_origins(
+        &mut context.frame_cache,
+        &context.document,
+        context.scene,
+        anim_core::FramePos::zero(),
+    )?;
+    let event_origins = if scene.emitters.keys().any(is_event_emitter) {
+        let time = state.clock.time_of_tick(state.tick)?;
+        let at = state
+            .clock
+            .frame_rate
+            .frame_containing(time)
+            .map_err(|e| SimError::TickOverflow(e.to_string()))?;
+        emitter_origins(&mut context.frame_cache, &context.document, context.scene, at)?
+    } else {
+        BTreeMap::new()
+    };
+    let events = &context.schedule.events;
+    let first = events.partition_point(|event| event.tick < state.tick);
+    let end = events.partition_point(|event| event.tick <= state.tick);
+    for (emitter_id, settings) in &scene.emitters {
+        let triggered = is_event_emitter(emitter_id);
+        let positions = if triggered { &event_origins } else { &origins };
+        let origin = positions.get(emitter_id).copied().ok_or_else(|| {
             SimError::MissingInput(format!(
                 "emitter {emitter_id} has no origin node in the evaluated frame"
             ))
         })?;
+        let spawn_count = if triggered {
+            events[first..end].iter().filter(|event| matches!(
+                event.payload,
+                crate::events::EventPayload::Spawn { emitter } if emitter == *emitter_id
+            )).count() as u32
+        } else {
+            // ---- exact emission accumulator: emission += spawn_rate · dt ----
+            let add = rate_times_dt(settings.spawn_rate, &state.clock)?;
+            let entry = state.emission.entry(*emitter_id).or_insert(Rational::zero());
+            let current = *entry;
+            *entry = current
+                .checked_add(add)
+                .map_err(|e| SimError::InvalidRate(e.to_string()))?;
 
-        // ---- exact emission accumulator: emission += spawn_rate · dt ----
-        let add = rate_times_dt(settings.spawn_rate, &state.clock)?;
-        let entry = state.emission.entry(*emitter_id).or_insert(Rational::zero());
-        let current = *entry;
-        *entry =
-            current.checked_add(add).map_err(|e| SimError::InvalidRate(e.to_string()))?;
+            // Integer part spawns (integer_part ≥ 0: accumulator monotone).
+            let int_part = entry
+                .floor_to_i64()
+                .map_err(|e| SimError::InvalidRate(format!("emission floor: {e}")))?
+                .max(0) as u32;
+            let remainder = (*entry)
+                .checked_sub(
+                    Rational::new(int_part as i128, 1)
+                        .map_err(|e| SimError::InvalidRate(e.to_string()))?,
+                )
+                .map_err(|e| SimError::InvalidRate(e.to_string()))?;
+            // frac = remainder ∈ [0,1) as f32 from EXACT integer num/den
+            let frac = remainder.num() as f32 / remainder.den().max(1) as f32;
 
-        // Integer part spawns (integer_part ≥ 0: accumulator monotone).
-        let int_part = entry
-            .floor_to_i64()
-            .map_err(|e| SimError::InvalidRate(format!("emission floor: {e}")))?
-            .max(0) as u32;
-        let remainder = (*entry)
-            .checked_sub(
-                Rational::new(int_part as i128, 1)
-                    .map_err(|e| SimError::InvalidRate(e.to_string()))?,
-            )
-            .map_err(|e| SimError::InvalidRate(e.to_string()))?;
-        // frac = remainder ∈ [0,1) as f32 from EXACT integer num/den
-        let frac = remainder.num() as f32 / remainder.den().max(1) as f32;
+            let mut spawn_count = int_part;
+            let rate_key = StreamKey {
+                project_seed,
+                system_id,
+                entity_id: *emitter_id,
+                purpose: purpose::EMITTER_RATE,
+                stream_version: 1,
+            };
+            // rate-decision draw: tick-scoped, channel 0, lane 0 — the same
+            // address ALWAYS yields the same adoption decision for a given
+            // (emitter, tick, accumulated frac).
+            let adopt_draw = random_f32(&rate_key, state.tick, 0, 0)?;
+            if adopt_draw < frac.clamp(0.0, 1.0) {
+                spawn_count += 1;
+            }
 
-        let mut spawn_count = int_part;
-        let rate_key = StreamKey {
-            project_seed,
-            system_id,
-            entity_id: *emitter_id,
-            purpose: purpose::EMITTER_RATE,
-            stream_version: 1,
+            // Subtract EVERYTHING adopted, exactly — the accumulator carries
+            // only the un-adopted fractional remainder into later ticks.
+            let adopted = Rational::new(spawn_count as i128, 1)
+                .map_err(|e| SimError::InvalidRate(e.to_string()))?;
+            let current = *entry;
+            *entry = current
+                .checked_sub(adopted)
+                .map_err(|e| SimError::InvalidRate(e.to_string()))?;
+
+            spawn_count
         };
-        // rate-decision draw: tick-scoped, channel 0, lane 0 — the same
-        // address ALWAYS yields the same adoption decision for a given
-        // (emitter, tick, accumulated frac).
-        let adopt_draw = random_f32(&rate_key, state.tick, 0, 0)?;
-        if adopt_draw < frac.clamp(0.0, 1.0) {
-            spawn_count += 1;
-        }
-
-        // Subtract EVERYTHING adopted, exactly — the accumulator carries
-        // only the un-adopted fractional remainder into later ticks.
-        let adopted = Rational::new(spawn_count as i128, 1)
-            .map_err(|e| SimError::InvalidRate(e.to_string()))?;
-        let current = *entry;
-        *entry = current
-            .checked_sub(adopted)
-            .map_err(|e| SimError::InvalidRate(e.to_string()))?;
 
         if spawn_count == 0 {
             continue;
@@ -219,9 +240,13 @@ pub fn process_emitters(
             let speed = settings.initial_speed as f32 * (0.5 + draws[1]); // 0.5×..1.5×
             let size = (settings.size as f32) * (0.6 + draws[3] * 0.8); // 0.6×..1.4×
             let rotation = draws[4] * 2.0 * std::f32::consts::PI;
-            let jx = draws[5] - 0.5;
-            let jy = draws[6] - 0.5;
-            let jz = (draws[7] - 0.5) * 0.25; // small z depth (2D scenes)
+            let jitter = if triggered { 0.0 } else { 0.2 };
+            let jz = (draws[7] - 0.5) * 0.25;
+            let position = [
+                origin[0] + (draws[5] - 0.5) * jitter,
+                origin[1] + (draws[6] - 0.5) * jitter,
+                origin[2] + jz,
+            ];
 
             // LIFETIME_BAND: ±20% of the authored tick lifetime (≥ 1 tick)
             let band = 0.8f64 + draws[2] as f64 * 0.4;
@@ -234,12 +259,8 @@ pub fn process_emitters(
                 emitter: *emitter_id,
                 generation,
                 spawn_ordinal: ordinal,
-                position: [origin[0] + jx * 0.2, origin[1] + jy * 0.2, origin[2] + jz],
-                previous_position: [
-                    origin[0] + jx * 0.2,
-                    origin[1] + jy * 0.2,
-                    origin[2] + jz,
-                ],
+                position,
+                previous_position: position,
                 velocity: [angle.cos() * speed, angle.sin() * speed, jz],
                 age_ticks: 0,
                 lifetime_ticks: lifetime,

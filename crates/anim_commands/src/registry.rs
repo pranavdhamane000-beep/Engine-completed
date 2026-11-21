@@ -67,6 +67,20 @@ pub fn command_from_value(value: &Value) -> CommandResult<Command> {
             serde_json::from_value::<crate::models::RemoveNodePropertyKeyPayload>(payload)
                 .map(Command::from)
         }
+        "set_camera" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Payload {
+                scene_id: anim_core::SceneId,
+                node_id: anim_core::NodeId,
+                camera: Option<anim_project::schema::camera::AuthoredCamera>,
+            }
+            serde_json::from_value::<Payload>(payload).map(|p| Command::SetCamera {
+                scene_id: p.scene_id,
+                node_id: p.node_id,
+                camera: p.camera,
+            })
+        }
         "set_frame_rate" => {
             serde_json::from_value::<crate::models::SetFrameRatePayload>(payload)
                 .map(Command::from)

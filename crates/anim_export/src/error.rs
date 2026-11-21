@@ -37,12 +37,16 @@ pub enum ExportError {
     /// The driver's face solver refused one frame during a strict export.
     #[error("face solve failed: {0}")]
     FaceSolve(String),
+    #[error("camera evaluation failed: {0}")]
+    Camera(String),
     #[error("asset hash mismatch: expected {expected}, got {actual}")]
     AssetHashMismatch { expected: String, actual: String },
     #[error("simulation preparation failed: {0}")]
     SimulationFailed(String),
     #[error("GPU render failure: {0}")]
     GpuRenderFailed(String),
+    #[error("GPU telemetry failed: {0}")]
+    GpuTelemetry(String),
     #[error("memory budget exceeded: {0}")]
     MemoryBudgetExceeded(String),
     #[error("readback failure: {0}")]

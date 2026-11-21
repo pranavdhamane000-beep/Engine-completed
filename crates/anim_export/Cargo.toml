@@ -19,6 +19,7 @@ thiserror.workspace = true
 anyhow.workspace = true
 blake3.workspace = true
 wgpu.workspace = true
+glam.workspace = true
 pollster.workspace = true
 tokio.workspace = true
 which.workspace = true

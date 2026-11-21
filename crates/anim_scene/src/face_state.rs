@@ -14,12 +14,12 @@
 //! alternative is not a better lookup but no lookup at all; what makes it safe is
 //! [`CelOverrideError::CelNameCollision`], which refuses rather than picking one.
 
-use crate::face_cel_override::{select_covering, CelOverrideError};
+use crate::face_cel_override::{select_covering, select_matching, CelOverrideError};
 use anim_assets::{AssetKind, AssetManifest};
 use anim_core::{AssetId, FramePos, NodeId};
 use anim_project::schema::face_data::FaceData;
 use anim_project::schema::face_override::{
-    CelRef, DeformMask, FaceCelBlend, FaceCelLayer, OverrideId,
+    CelRef, DeformMask, FaceCelBlend, FaceCelLayer, FaceCelOverride, FaceKey, OverrideId,
 };
 use std::collections::BTreeMap;
 
@@ -82,9 +82,29 @@ pub fn publish_face_cel(
     index: &CelAssetIndex,
     at: FramePos,
 ) -> Result<Option<PublishedCelOverride>, CelOverrideError> {
-    let Some(record) = select_covering(&face.overrides, at)? else {
-        return Ok(None);
-    };
+    select_covering(&face.overrides, at)?
+        .map(|record| publish_record(face, index, at, record))
+        .transpose()
+}
+
+/// Resolve a covering record for the exact key selected by the face solver.
+pub fn publish_keyed_face_cel(
+    face: &FaceData,
+    index: &CelAssetIndex,
+    at: FramePos,
+    key: FaceKey,
+) -> Result<Option<PublishedCelOverride>, CelOverrideError> {
+    select_matching(&face.overrides, at, |record| record.key == key)?
+        .map(|record| publish_record(face, index, at, record))
+        .transpose()
+}
+
+fn publish_record(
+    face: &FaceData,
+    index: &CelAssetIndex,
+    at: FramePos,
+    record: &FaceCelOverride,
+) -> Result<PublishedCelOverride, CelOverrideError> {
     let target =
         face.target_node.ok_or(CelOverrideError::NoTargetNode { record: record.id })?;
     let (asset, kind) = match index.lookup(&record.cel) {
@@ -105,7 +125,7 @@ pub fn publish_face_cel(
     if kind != AssetKind::Image {
         return Err(CelOverrideError::CelNotImage { cel: record.cel.clone(), asset, kind });
     }
-    Ok(Some(PublishedCelOverride {
+    Ok(PublishedCelOverride {
         at,
         target,
         record: record.id,
@@ -114,5 +134,5 @@ pub fn publish_face_cel(
         layer: record.layer,
         blend: record.blend.clone(),
         cull_mask: record.cull_mask,
-    }))
+    })
 }

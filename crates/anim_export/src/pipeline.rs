@@ -28,6 +28,12 @@ pub enum PipelineStage {
     Failed,
 }
 
+pub type CameraSampler = fn(
+    &anim_project::schema::camera::AuthoredCamera,
+    anim_core::FramePos,
+    anim_core::Rational,
+) -> ExportResult<anim_render::camera::CameraView>;
+
 /// Export job context (spec §18.6).
 pub struct ExportJob {
     pub manifest: ExportManifest,
@@ -39,12 +45,15 @@ pub struct ExportJob {
     pub stage: PipelineStage,
     pub cancellation_token: CancellationToken,
     pub progress_sink: Box<dyn ProgressSink>,
+    /// Collect DXGI local-memory samples from the export process.
+    pub gpu_telemetry: bool,
     /// Strict face-cel enforcement (spec §41; CLI `--strict`). Governs ONLY
     /// the cel-key refusal (ADR-0031 R4): deform application rides the
     /// oracle, not this flag. A face-less document with `face_strict` true
     /// exports byte-identical to default (proven by the CLI test of the same
     /// claim).
     pub face_strict: bool,
+    pub camera_sampler: Option<CameraSampler>,
     /// Driver-supplied solver outputs, consulted every frame WHEN PRESENT.
     /// The driver builds one for any document with face data, strict or not -
     /// the production solver feed since #29-R4. `anim_export` may not import

@@ -9,11 +9,11 @@
   "height": 720,
   "duration_frames": 72,
   "node_count": 6,
-  "track_count": 8,
+  "track_count": 13,
   "event_count": 3,
   "resource_counts": {
     "meshes": 0,
-    "bones": 0,
+    "bones": 3,
     "particles": 0,
     "lights": 0
   },

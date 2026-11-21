@@ -11,6 +11,7 @@ pub mod error;
 mod execution;
 pub mod face_gate;
 pub mod ffmpeg;
+mod gpu_telemetry;
 pub mod manifest;
 pub mod pipeline;
 pub mod progress;
@@ -21,7 +22,7 @@ pub mod timing_isolation;
 pub mod verify;
 
 pub use error::{ExportError, ExportResult};
-pub use face_gate::{check_strict, FaceOracle, FaceSolveOutput, FaceVerdict};
+pub use face_gate::{check_strict, FaceFraming, FaceOracle, FaceSolveOutput, FaceVerdict};
 pub use manifest::{AudioExpectation, ExpectedCounts, ExportManifest, ExportReport};
 pub use pipeline::{ExportJob, ExportPipeline, PipelineStage};
 pub use progress::{CancellationToken, ConsoleProgressSink, ProgressSink};

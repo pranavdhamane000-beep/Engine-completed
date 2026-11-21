@@ -1,8 +1,43 @@
 # HANDOVER — 2D/2.5D Animation Engine (spec v3.2)
 
 **Project root**: `Fight animation/animation_engine/`
-**Branch**: main (all work committed; `Cargo.lock` frozen at 1.99.1)
-**Current phase — 2026-11-21**: the WP23 face line is CLOSED through ADR-0032 and packaging is
+**Branch** main, with E3 and the benchmark work in the working tree.
+
+**Current phase — 2026-11-21**. E2 and E3 are complete. WP23 camera and face work is recorded in [ADR-0035](docs/adr/0035_authored_camera_export.md) and STATUS items 38–46. Task #14 added original fixture art and populated
+Test B, C, and E projects under `benchmarks/scenes`. B uses a keyed finger hierarchy,
+face channels, a viseme cue, and an exact-frame close-up cel. C uses a parented
+grip socket and a particle trail emitted at the evaluated prop tip. E uses
+perspective layers, a spring-driven chime, sparks, and a synthetic dialogue cue.
+Headless export now mixes cues across the requested range and preserves earlier
+cues that overlap a mid-shot start.
+
+Regenerate the benchmark inputs from the repository root with
+`cargo test --locked -p anim_test_support --test scene_content_truth regenerate_frozen_fixtures -- --ignored`.
+The normal test compares the regenerated project, manifest, and asset objects
+with the checked-in fixture. The manifests count actual properties, including
+static offsets and scale, so the node/track/event totals are B 6/13/3,
+C 4/6/4, and E 10/30/8.
+
+Task #30 is **partially complete**. Today’s fixture and hardware validation is recorded below. Full §44 production acceptance remains open because dedicated production scenes, representative assets, approved frame/PCM references, and human review are not complete. See [ADR-0035](docs/adr/0035_authored_camera_export.md) for E3.
+The first hardware baseline is recorded in
+`D:/spare/level3_test_e_baseline/BASELINE.md`. The repeat runner
+`tools/benchmark_test_e.ps1` produced byte-identical 1080p Test E movies on the
+RTX 3050 A. Peak exporter RAM was 318 MiB and sampled DXGI local usage was
+245 MiB against a minimum sampled budget of 3308 MiB. The production scenes and their acceptance checks remain pending.
+
+The [Level 3 readiness matrix](docs/production/level-3-capability-matrix.md)
+tracks the five pending production scenes. The target-hardware fixture suite
+in `tools/benchmark_level3_fixtures.ps1` passed replay checks for A–E and
+1080p repeat and mid-scene export checks for B, C, and E. Test E also matched
+dialogue PCM sample for sample. The full exports peaked at 318 MiB exporter
+RAM and 245 MiB sampled GPU memory. Results and the source checkpoint are in
+`D:/spare/level3_fixture_verified/REPORT.md`. The first production dependency
+is full-body pose and contact integration for the walk, jump, and landing scene.
+
+Combat integration, editor camera preview, advanced camera movement, face
+cross-fades with `face.wgsl`, and body skinning remain open.
+
+**E2 handover — 2026-11-21**: the WP23 face line is CLOSED through ADR-0032 and packaging is
 proven in-run. STATUS items 38→48 in order: E1a (cel resolution → export → pixels), E1b-1
 (#37 `SetFaceParts` + the non-degenerate cull pixel test), E1b (#39 `Test-PackageProvenance` +
 in-run staging — the strict gate now stages and certifies its OWN package, five consecutive
@@ -12,7 +47,7 @@ table and `draw_bones.rs`, ADR-0031), E2a (#29-R2: the blink stream is checkpoin
 a gated append — every pinned digest measured UNCHANGED, ADR-0032), E2b (spec line 724 wired:
 `prepare_export` now load-bearing, face stream warmed across skipped frames, ADR-0033), E2c
 (blink epoch authoring command, ADR-0034). Face-line tail, each named in its ADR: camera-fed LOD inputs, cross-fade + `face.wgsl`, body skinning. Next queue: camera-first integration (unblocks LOD),
-#14 Test B/C/E content, #30 §44; #32 waits on his re-baseline call; #31 publication — bundle
+#32 waits on his re-baseline call; #31 publication — bundle
 `D:\spare\backup\engine_088de80.bundle` is 12 commits stale as of `ec1f907`, re-bundle before
 trusting it as recovery.
 **Prior phase — 2026-11-19**: WP23 Task 1, the export spine, is ACCEPTED and CERTIFIED.
@@ -23,7 +58,7 @@ could not fail), then hardened in `7dd1178`/`22cda40` and certified by
 CHECK(S)` with `long export completed (53504 bytes, 600 frames, adapter DiscreteGpu: …)`.
 **`-SkipLongExport` is no longer part of a certified run** — for the first time the gate
 actually exports a real scene. ADR-0024 holds the decisions, the contract changes and the
-remaining residuals; `HANDOVER_ASTRA.md` §4 is marked superseded. Next in order: Slice E1 (face→render,
+remaining residuals; `HANDOVER_ASTRA.md` §4 is marked superseded. Historical next step at that time: Slice E1 (face→render,
 `anim_camera`/`anim_combat` into the product, VFX arena truth — the artwork substrate they all need
 landed first, as Slice E0), Slice F (§44 Level 3),
 Slice G (packaging). **Done since then:** Slice C closed #22 + #21 (ADR-0025 — the mixer
@@ -62,9 +97,7 @@ the rest, and it is named by the spec's own file list:** the selection rule (ran
 LOD), `crates/anim_render/src/face_draw.rs`, and WP19's refusal "Missing L0 cel key blocks strict
 export" — until then the mask is stored but inert, which ADR-0028 D6 records as an open boundary
 rather than a completed feature.
-Remaining open items: #14 (B/C/E acceptance content, waived),
-#32 (the planner still fabricates cue duration/loop/gain/fades — a re-baseline decision),
-and #20's disclosed residuals in ADR-0026.
+Remaining open items for the E1a-2 implementation work described in this historical handoff:\n\n
 **Last verified**: 2026-11-18, task #13 slice (previous full-gate row: commit `7a06732`, log `D:/spare/logs/full_gate_1708c73.log`; the backslashes in that path had been eaten by an earlier PowerShell write and left a form-feed byte in this file — repaired, and paths here are now written with forward slashes so the next string interpolation cannot repeat it). **WP22 Tier 3 CLOSED — 11 of 11 items (ADR-0023), task #13 half-closed (ADR-0023 §8). Spec §20.12 end-to-end gate for this slice: 1 check FAILED that this slice owned (the orphan register went stale — see below), and it is now fixed and re-measured; the 2 checks still refusing are the standing user-decision items — `benchmarks/scenes/long_export/long_export_project.anim.json` does not exist, and no packaging tree is staged — which the gate reports as failures rather than absorbing into "passed" (earlier green runs got there by passing `-SkipLongExport -AllowUnstagedBinaries`, and the banner quoted those two as skipped).** The stale-register failure is the ratchet working: `tests/scene_content_truth.rs` began calling `determinism::frozen_scene_path()`, the item stopped being an orphan, and `tools/orphan_exports.txt` still listed it — pruned, header re-measured to 2551 declared / 1045 cross-crate / 1411 internal-only / **95** orphans, name-for-name diff showed exactly one departure and no new orphan. WP00 CAPABILITY PROBES ARE NOW GATE-INVOKED (they never persisted a report until 2026-11-18; the gate had been parsing hand-made redirects dated 2026-11-04 - ADR-0023 §7 follow-up), 3 of 11 bin targets remain allowlisted. **Per-step workspace gate GREEN** (fmt=0 / clippy=0 errors + 47 warnings == the frozen ceiling in `tools/clippy_warning_ceiling.txt` / test=0, **1270 tests**; wp00_gpu pre-gate = DiscreteGpu (RTX 3050 A, Vulkan), compute_readback_verified; G5 goldens 8/8 + smoke 2/2 live — **zero golden movement**). **ONE writer from 2026-11-17: the user stopped the parallel sessions — this checkout, branch `main`, single agent; no other session may write here, and no work is "done elsewhere".** WP22 **Tier 2** engine-semantics repair pass COMPLETE (ADR-0022, 26 commits, zero golden movement, 12 named debts); WP22 **Tier 3** blind-spot closures **10 of 11 items CLOSED** (ADR-0023, 2026-11-17, verification-only: registers + gates; WGSL layouts single-source BY CONSTRUCTION — T3.11 merged from branch `tier3-wgsl`); **T3.goldens is OPEN and re-queued here as single-writer work** — the golden rebuild another session reported never reached this repository (see the handover-measurement rule in ADR-0023). Build cache lives at `D:\spare\anim_engine_target` (2026-11-15 migration; the 37 GB C: cache was purged with explicit user approval — `export CARGO_TARGET_DIR=D:/spare/anim_engine_target` before EVERY cargo command; the repo `.cargo/config.toml` still names the old C: path and the env var takes precedence). **That rule bit again on 2026-11-19:** two `cargo clippy --all-targets` invocations run WITHOUT the export compiled into the C: cache and `C:` reached 26 MB free, so a test link died with `LNK1180: insufficient disk space` (plus `LINK 1318 / 1140` PDB-limit variants). Nothing was deleted on `C:` by that session; every cargo step was re-run with the export, and the two Slice E0 gate runs additionally exported `TMPDIR/TEMP/TMP=D:/spare/gate_tmp` so `tempfile` fixtures did not compete for the last of `C:`. Free space returned to 7.2 GB during the re-run with no action from this session, which is recorded as an observation and NOT attributed.**
 
 ---
@@ -455,8 +488,11 @@ cargo test -p anim_sim --test cross_process
 - [ ] Run `wp00_gpu` probe → confirm RTX 3050 detected
 - [ ] Run full gate: `fmt` / `clippy` / `test --workspace --locked` → all green
 - [ ] Open `STATUS.md` → read "Next actions" section
-- [ ] Start with **WP22** (spec §44 — Level 3 capability matrix + hardware envelope)
+- [ ] Continue task #30 production acceptance from full-body IK and ground-contact integration
 
 ---
 
 **Contact**: All decisions are in ADRs + STATUS.md — no chat context needed. The code is the spec.
+
+
+

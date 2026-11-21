@@ -1,7 +1,13 @@
 //! Production export orchestration. All intermediate files belong to this job.
+use crate::pipeline::CameraSampler;
 use crate::settings::{AudioMode, CodecId, FFmpegTools};
+use crate::FaceFraming;
 use crate::{ExportError, ExportJob, ExportReport, ExportResult, PipelineStage};
-use anim_scene::SceneEvaluator;
+use anim_core::{FramePos, FrameRate, Rational, SceneId};
+use anim_project::{ProjectDocument, SceneData};
+use anim_render::camera::CameraView;
+use anim_scene::{SceneEvaluator, SceneSnapshot};
+use anim_sim::state::{SimState, SimulationContext};
 use std::path::Path;
 use tokio::io::AsyncWriteExt;
 
@@ -16,16 +22,32 @@ fn prepare_export_range(
     initial: &anim_sim::state::SimState,
     schedule: &anim_sim::events::TickSchedule,
     context: &mut anim_sim::state::SimulationContext,
-    project: &anim_project::ProjectDocument,
-    fps: &anim_core::FrameRate,
+    sampling: &FrameSampling<'_>,
     oracle: Option<&mut (dyn crate::face_gate::FaceOracle + '_)>,
     first_frame: i64,
 ) -> ExportResult<anim_sim::state::SimState> {
-    let state = prepare_export_state(initial, schedule, context, first_frame)?;
+    let mut state = initial.clone();
     if let Some(oracle) = oracle {
-        warm_face_oracle(oracle, project, fps, first_frame)?;
+        for frame_index in 0..first_frame {
+            let position = sampling.position(frame_index)?;
+            let framing = if sampling.scene.authored_cameras.is_empty() {
+                None
+            } else {
+                advance_to_frame(
+                    &mut state,
+                    schedule,
+                    context,
+                    frame_index,
+                    sampling.cancel,
+                )?;
+                let snapshot = sampling.snapshot(position)?;
+                let camera = sampling.camera(&snapshot)?;
+                face_framing(camera, &sampling.project.face, &snapshot, &state)?
+            };
+            state.face = Some(oracle.solve_at(position, framing)?.stream);
+        }
     }
-    Ok(state)
+    prepare_export_state(&state, schedule, context, first_frame)
 }
 
 fn stage(job: &mut ExportJob, stage: PipelineStage) -> ExportResult<()> {
@@ -63,36 +85,102 @@ fn prepare_export_state(
         .map_err(|e| ExportError::SimulationFailed(e.to_string()))
 }
 
-/// Solve every frame the export skips, in order, so the face stream reaches
-/// the first rendered frame in the same position a full-range export would.
-///
-/// The blink stream replays deterministically from a frame position
-/// (`face_stage.rs` pins this), so this is not a pixel fix by itself: ADR-0033
-/// records the measurement. It is the parity rule — a range export may not
-/// silently skip a frame the full export would have solved. The stream is the
-/// only thing carried across: the strict L0 refusal remains bound to RENDERED
-/// frames (this helper discards each verdict), because a range that excludes a
-/// covered frame has not asked the gate to certify it.
-fn warm_face_oracle(
-    oracle: &mut dyn crate::face_gate::FaceOracle,
-    project: &anim_project::ProjectDocument,
-    fps: &anim_core::FrameRate,
-    start: i64,
-) -> ExportResult<()> {
-    for frame_index in 0..start {
-        let time = fps
-            .time_of(
-                anim_core::FramePos::new(frame_index, anim_core::Rational::zero())
-                    .map_err(|e| ExportError::InvalidSettings(e.to_string()))?,
-            )
+/// The same time conversion and camera sampling are used during warm-up and
+/// on rendered frames. Only the latter certify strict cels.
+struct FrameSampling<'a> {
+    project: &'a ProjectDocument,
+    scene: &'a SceneData,
+    scene_id: SceneId,
+    fps: FrameRate,
+    aspect: Rational,
+    sampler: Option<CameraSampler>,
+    cancel: &'a crate::CancellationToken,
+}
+
+impl FrameSampling<'_> {
+    fn snapshot(&self, position: FramePos) -> ExportResult<std::sync::Arc<SceneSnapshot>> {
+        SceneEvaluator::evaluate(self.project, self.scene_id, position)
+            .map_err(|e| ExportError::SimulationFailed(e.to_string()))
+    }
+
+    fn position(&self, frame: i64) -> ExportResult<FramePos> {
+        self.cancel.check()?;
+        let output = FramePos::new(frame, Rational::zero())
             .map_err(|e| ExportError::InvalidSettings(e.to_string()))?;
-        // The render loop maps export time to a project frame position with the
-        // same call; a different route here would warm a different domain.
-        let position = project
+        let time = self
+            .fps
+            .time_of(output)
+            .map_err(|e| ExportError::InvalidSettings(e.to_string()))?;
+        self.project
             .frame_rate
             .frame_containing(time)
+            .map_err(|e| ExportError::SimulationFailed(e.to_string()))
+    }
+
+    fn camera(&self, snapshot: &SceneSnapshot) -> ExportResult<Option<CameraView>> {
+        let Some(camera) = snapshot
+            .cameras
+            .iter()
+            .find(|camera| camera.active)
+            .and_then(|camera| self.scene.authored_cameras.get(&camera.id))
+        else {
+            return Ok(None);
+        };
+        let sample = self.sampler.ok_or_else(|| {
+            ExportError::Camera(
+                "an authored camera requires a driver camera sampler".into(),
+            )
+        })?;
+        sample(camera, snapshot.position, self.aspect).map(Some)
+    }
+}
+
+fn face_framing(
+    camera: Option<CameraView>,
+    face: &anim_project::schema::FaceData,
+    snapshot: &SceneSnapshot,
+    state: &SimState,
+) -> ExportResult<Option<FaceFraming>> {
+    let Some(camera) = camera else { return Ok(None) };
+    let node = face
+        .target_node
+        .and_then(|id| snapshot.nodes.iter().find(|node| node.id == id))
+        .ok_or_else(|| {
+            ExportError::Camera(
+                "camera-driven face LOD requires a face target in the scene".into(),
+            )
+        })?;
+    let world = match state.bodies.binary_search_by_key(&node.id, |body| body.id) {
+        Ok(index) => glam::Mat4::from_translation(glam::Vec3::from_array(
+            state.bodies[index].position,
+        )),
+        Err(_) => anim_render::draw_list::scene_node_transform(node, Some(&camera)),
+    };
+    if !world.is_finite() {
+        return Err(ExportError::Camera("nonfinite face target transform".into()));
+    }
+    Ok(Some(FaceFraming {
+        screen_height: if node.visible { camera.screen_height(world) } else { 0.0 },
+        close_up: camera.close_up,
+        side: camera.face_side(world),
+    }))
+}
+
+fn advance_to_frame(
+    state: &mut SimState,
+    schedule: &anim_sim::events::TickSchedule,
+    context: &mut SimulationContext,
+    frame: i64,
+    cancel: &crate::CancellationToken,
+) -> ExportResult<()> {
+    let tick = state
+        .clock
+        .frame_to_tick(frame)
+        .map_err(|e| ExportError::SimulationFailed(e.to_string()))?;
+    while state.tick < tick {
+        cancel.check()?;
+        anim_sim::step::step_once(state, schedule, context)
             .map_err(|e| ExportError::SimulationFailed(e.to_string()))?;
-        oracle.solve_at(position)?;
     }
     Ok(())
 }
@@ -168,12 +256,21 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
     // solves the frames it skips too. (Blink replays deterministically from a
     // position, so this is exactness/refusal parity, not a pixel fix —
     // ADR-0033 records the measurement.)
+    let aspect = Rational::new(i128::from(settings.width), i128::from(settings.height))
+        .map_err(|e| ExportError::InvalidSettings(e.to_string()))?;
     let mut state = prepare_export_range(
         &initial,
         &schedule,
         &mut context,
-        &job.project,
-        &settings.fps,
+        &FrameSampling {
+            project: &job.project,
+            scene: &job.project.scenes[&scene_id],
+            scene_id,
+            fps: settings.fps,
+            aspect,
+            sampler: job.camera_sampler,
+            cancel: &job.cancellation_token,
+        },
         job.face_oracle.as_deref_mut(),
         settings.frames.start,
     )?;
@@ -184,9 +281,20 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
     let audio_samples = if settings.audio == AudioMode::None {
         0
     } else {
-        let snapshot =
-            SceneEvaluator::evaluate_frame(&job.project, scene_id, settings.frames.start)
-                .map_err(|e| ExportError::SimulationFailed(e.to_string()))?;
+        let mut snapshot = (*SceneEvaluator::evaluate_frame(
+            &job.project,
+            scene_id,
+            settings.frames.start,
+        )
+        .map_err(|e| ExportError::SimulationFailed(e.to_string()))?)
+        .clone();
+        snapshot.audio_cues = anim_scene::events::audio_cues_before(
+            &job.project,
+            scene_id,
+            settings.frames.end,
+        )
+        .map_err(|e| ExportError::SimulationFailed(e.to_string()))?
+        .into();
         let resolver =
             anim_assets::AssetResolver::new(&job.asset_store, &job.project.assets);
         let written = anim_audio::offline::OfflineRenderer::new(audio_spec.clone())
@@ -224,6 +332,10 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
         .request_device(&wgpu::DeviceDescriptor::default())
         .await
         .map_err(|e| ExportError::GpuRenderFailed(e.to_string()))?;
+    let mut gpu_memory = job
+        .gpu_telemetry
+        .then(|| crate::gpu_telemetry::GpuMemorySampler::start(adapter))
+        .transpose()?;
     let config = anim_render::RenderConfig {
         extent: wgpu::Extent3d {
             width: settings.width,
@@ -316,6 +428,9 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
         config.output_format,
         settings.readback_slots as usize,
     )?;
+    if let Some(sampler) = &mut gpu_memory {
+        sampler.sample()?;
+    }
     stage(job, PipelineStage::StartingEncoder)?;
     let mut video_settings = settings.clone();
     video_settings.destination = video.clone();
@@ -330,16 +445,10 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
     );
     let mut encoder = crate::ffmpeg::FfmpegProcess::spawn(&tools, args, true, true)?;
     let result = async {
+        let mut last_position = None;
         stage(job, PipelineStage::RenderingFrames)?;
         for frame_index in settings.frames.start..settings.frames.end {
             job.cancellation_token.check()?;
-            let time = settings
-                .fps
-                .time_of(
-                    anim_core::FramePos::new(frame_index, anim_core::Rational::zero())
-                        .map_err(|e| ExportError::InvalidSettings(e.to_string()))?,
-                )
-                .map_err(|e| ExportError::InvalidSettings(e.to_string()))?;
             // Frames to ticks has ONE home: `SimulationClock::frame_to_tick`
             // (spec §14.6). The route this replaced re-derived the same number by
             // asking the tick-rate FrameRate `frame_containing(time)` - correct
@@ -368,16 +477,24 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
                     state.tick.0
                 )));
             }
-            let position = job
-                .project
-                .frame_rate
-                .frame_containing(time)
-                .map_err(|e| ExportError::SimulationFailed(e.to_string()))?;
-            let cel = anim_scene::face_state::publish_face_cel(
-                &job.project.face,
-                &cel_index,
-                position,
-            )?;
+            let scene = &job.project.scenes[&scene_id];
+            let sampling = FrameSampling {
+                project: &job.project,
+                scene,
+                scene_id,
+                fps: settings.fps,
+                aspect,
+                sampler: job.camera_sampler,
+                cancel: &job.cancellation_token,
+            };
+            let position = sampling.position(frame_index)?;
+            let snapshot = sampling.snapshot(position)?;
+            let camera = sampling.camera(&snapshot)?;
+            let framing = if job.face_oracle.is_some() {
+                face_framing(camera, &job.project.face, &snapshot, &state)?
+            } else {
+                None
+            };
             // #29-a strict gate + #29-R4 deform feed (spec §41 lines 2461/2468).
             // The oracle is consulted for EVERY frame of the range, covered or
             // not, strict or not: the blink stream is position-stateful and
@@ -387,7 +504,7 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
             // record covers, which is the only situation where a close-up cel
             // was expected to draw.
             let face_out = match job.face_oracle.as_deref_mut() {
-                Some(oracle) => Some(oracle.solve_at(position)?),
+                Some(oracle) => Some(oracle.solve_at(position, framing)?),
                 None if job.face_strict => {
                     return Err(ExportError::InvalidSettings(
                         "strict export requires a face solve oracle; the driver \
@@ -405,24 +522,61 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
             if let Some(out) = &face_out {
                 state.face = Some(out.stream.clone());
             }
-            if job.face_strict {
-                if let (Some(cel), Some(out)) = (&cel, &face_out) {
-                    crate::face_gate::check_strict(
-                        &out.verdict,
-                        cel.record.0,
-                        frame_index,
-                    )?;
+            let face = &job.project.face;
+            let cel = if let (Some(_), Some(out)) = (framing, &face_out) {
+                let picked = match (out.verdict.lod, out.cel_key) {
+                    (crate::FaceVerdict::L0, Some(key)) => {
+                        anim_scene::face_state::publish_keyed_face_cel(
+                            face, &cel_index, position, key,
+                        )?
+                    }
+                    _ => None,
+                };
+                if job.face_strict
+                    && out.verdict.lod == crate::FaceVerdict::L0
+                    && picked.is_none()
+                {
+                    if let Some(record) =
+                        face.overrides.iter().find(|record| record.covers(position))
+                    {
+                        return Err(ExportError::MissingL0CelKey {
+                            record: record.id.0,
+                            frame: frame_index,
+                        });
+                    }
                 }
-            }
-            let snapshot = SceneEvaluator::evaluate(&job.project, scene_id, position)
-                .map_err(|e| ExportError::SimulationFailed(e.to_string()))?;
+                picked
+            } else {
+                let picked =
+                    anim_scene::face_state::publish_face_cel(face, &cel_index, position)?;
+                if job.face_strict {
+                    if let (Some(cel), Some(out)) = (&picked, &face_out) {
+                        crate::face_gate::check_strict(
+                            &out.verdict,
+                            cel.record.0,
+                            frame_index,
+                        )?;
+                    }
+                }
+                picked
+            };
             let sim_frame = anim_sim::state::extract_frame(&state)
                 .map_err(|e| ExportError::SimulationFailed(e.to_string()))?;
-            let mut frame = anim_render::draw_list::extract_frame(
+            let timeline_cut = !scene.authored_cameras.is_empty()
+                && last_position.is_some_and(|last| {
+                    scene.markers.iter().any(|marker| {
+                        marker.kind == anim_project::MarkerKind::Cut
+                            && last < marker.at
+                            && marker.at <= position
+                    })
+                });
+            let mut frame = anim_render::draw_list::extract_frame_with_camera(
                 &snapshot,
                 &sim_frame,
                 renderer.previous_frame_state(),
                 anim_render::RenderQuality::Export,
+                camera.as_ref(),
+                timeline_cut,
             )
             .map_err(|e| ExportError::GpuRenderFailed(e.to_string()))?;
             // R4: deform the bound parts BEFORE the cel path runs, so a
@@ -442,8 +596,12 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
             let rendered = renderer
                 .render_scene(&device, &queue, &frame)
                 .map_err(|e| ExportError::GpuRenderFailed(e.to_string()))?;
+            last_position = Some(position);
             let mut bytes =
                 readback.read_texture(&device, &queue, &rendered.texture, frame_index)?;
+            if let Some(sampler) = &mut gpu_memory {
+                sampler.sample()?;
+            }
             prepare_alpha(&mut bytes, &settings)?;
             let stdin = encoder.stdin().ok_or_else(|| {
                 ExportError::EncoderWriteFailed("encoder stdin closed".into())
@@ -462,16 +620,13 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
             // only covers frames the loop actually renders, so it cannot
             // substitute for the mandated warm-up at a non-zero start.
             if frame_index + 1 < settings.frames.end {
-                let next_tick = state
-                    .clock
-                    .frame_to_tick(frame_index + 1)
-                    .map_err(|e| ExportError::SimulationFailed(e.to_string()))?
-                    .0;
-                while state.tick.0 < next_tick {
-                    job.cancellation_token.check()?;
-                    anim_sim::step::step_once(&mut state, &schedule, &mut context)
-                        .map_err(|e| ExportError::SimulationFailed(e.to_string()))?;
-                }
+                advance_to_frame(
+                    &mut state,
+                    &schedule,
+                    &mut context,
+                    frame_index + 1,
+                    &job.cancellation_token,
+                )?;
             }
         }
         Ok::<_, ExportError>(())
@@ -552,6 +707,7 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
         ffmpeg_version: tools.ffmpeg_version,
         readback_slots: settings.readback_slots,
         adapter: adapter_summary,
+        gpu_memory: gpu_memory.map(|sampler| sampler.report),
     })
 }
 
@@ -637,7 +793,7 @@ mod tests {
     //! somewhere near the target), and the face oracle must have seen every
     //! skipped frame before the first rendered one.
 
-    use super::{prepare_export_range, prepare_export_state, warm_face_oracle};
+    use super::{prepare_export_range, prepare_export_state, FrameSampling};
     use anim_core::{
         EmitterSettings, FramePos, FrameRate, NodeId, SpringEdge, SpringEdgeId,
     };
@@ -746,8 +902,15 @@ mod tests {
             &initial,
             &schedule,
             &mut context,
-            &doc,
-            &doc.frame_rate,
+            &FrameSampling {
+                project: &doc,
+                scene: &doc.scenes[&scene_id],
+                scene_id,
+                fps: doc.frame_rate,
+                aspect: anim_core::Rational::new(1, 1).unwrap(),
+                sampler: None,
+                cancel: &crate::CancellationToken::default(),
+            },
             Some(&mut oracle),
             3,
         )
@@ -774,9 +937,11 @@ mod tests {
         fn solve_at(
             &mut self,
             at: FramePos,
+            _: Option<crate::FaceFraming>,
         ) -> crate::ExportResult<crate::FaceSolveOutput> {
             self.seen.push(at);
             Ok(crate::FaceSolveOutput {
+                cel_key: None,
                 verdict: crate::FaceVerdict { lod: 0, cel_key_resolved: true },
                 deform: anim_scene::face_deform::FaceDeformPacket::default(),
                 stream: anim_sim::state::FaceStreamState {
@@ -797,9 +962,30 @@ mod tests {
 
     #[test]
     fn warm_face_oracle_solves_every_skipped_frame_in_order() {
-        let (doc, _) = sim_fixture();
+        let (doc, scene_id) = sim_fixture();
+        let mut context =
+            anim_sim::state::SimulationContext::build(doc.clone(), scene_id, 0, 1)
+                .expect("context");
+        let initial = context.initial().expect("initial state");
+        let schedule = context.schedule.clone();
         let mut oracle = RecordingOracle { seen: Vec::new() };
-        warm_face_oracle(&mut oracle, &doc, &doc.frame_rate, 4).expect("warm");
+        prepare_export_range(
+            &initial,
+            &schedule,
+            &mut context,
+            &FrameSampling {
+                project: &doc,
+                scene: &doc.scenes[&scene_id],
+                scene_id,
+                fps: doc.frame_rate,
+                aspect: anim_core::Rational::new(1, 1).unwrap(),
+                sampler: None,
+                cancel: &crate::CancellationToken::default(),
+            },
+            Some(&mut oracle),
+            4,
+        )
+        .expect("warm");
         let expected: Vec<FramePos> =
             (0..4).map(|f| FramePos::from_f64(f as f64)).collect();
         assert_eq!(

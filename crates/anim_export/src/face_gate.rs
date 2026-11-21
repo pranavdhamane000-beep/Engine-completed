@@ -64,6 +64,7 @@ impl FaceVerdict {
 /// hands both facts across the boundary without `anim_export` naming
 /// `anim_character`.
 pub struct FaceSolveOutput {
+    pub cel_key: Option<anim_project::schema::face_override::FaceKey>,
     /// The cel-key resolution facts the strict gate consumes.
     pub verdict: FaceVerdict,
     /// This frame's per-part deform, applied by `anim_render::draw_bones`
@@ -78,12 +79,23 @@ pub struct FaceSolveOutput {
     pub stream: anim_sim::state::FaceStreamState,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct FaceFraming {
+    pub screen_height: f64,
+    pub close_up: bool,
+    pub side: u8,
+}
+
 pub trait FaceOracle {
     /// Solve one frame position. The export loop calls this for EVERY frame of
     /// the range, not only frames an authored record covers, because the blink
     /// stream is stateful per position and must advance exactly as the
     /// production solve path does.
-    fn solve_at(&mut self, at: FramePos) -> ExportResult<FaceSolveOutput>;
+    fn solve_at(
+        &mut self,
+        at: FramePos,
+        framing: Option<FaceFraming>,
+    ) -> ExportResult<FaceSolveOutput>;
 }
 
 /// The ONE place the blocking sentence becomes a refusal. Unit-tested here so

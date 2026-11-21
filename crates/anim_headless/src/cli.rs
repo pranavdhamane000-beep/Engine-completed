@@ -82,6 +82,9 @@ pub enum Command {
         /// byte-identical to every run certified before #29.
         #[arg(long)]
         strict: bool,
+        /// Report the export process's DXGI GPU usage, budget, and peak RAM.
+        #[arg(long)]
+        gpu_telemetry: bool,
     },
     /// Run determinism gate on a frozen scene (spec §20.7)
     Determinism {
@@ -131,6 +134,7 @@ impl Cli {
                 overwrite,
                 timeout,
                 strict,
+                gpu_telemetry,
             } => run_export(
                 project,
                 output,
@@ -147,6 +151,7 @@ impl Cli {
                 overwrite,
                 timeout,
                 strict,
+                gpu_telemetry,
             ),
             Command::Determinism {
                 scene,
@@ -177,6 +182,7 @@ fn run_export(
     overwrite: bool,
     timeout: u64,
     strict: bool,
+    gpu_telemetry: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Parse frame range
     let frames = parse_frame_range(&frames)?;
@@ -278,7 +284,9 @@ fn run_export(
         stage: anim_export::PipelineStage::Validating,
         cancellation_token: anim_export::CancellationToken::default(),
         progress_sink: Box::new(anim_export::ConsoleProgressSink::new()),
+        gpu_telemetry,
         face_strict,
+        camera_sampler: Some(crate::camera::sample),
         face_oracle,
     };
     let runtime = tokio::runtime::Runtime::new()?;
@@ -289,7 +297,13 @@ fn run_export(
         )
         .await
     })??;
-    println!("{}", serde_json::to_string(&report)?);
+    if gpu_telemetry {
+        let mut report = serde_json::to_value(&report)?;
+        report["peak_rss_bytes"] = peak_rss_bytes()?.into();
+        println!("{report}");
+    } else {
+        println!("{}", serde_json::to_string(&report)?);
+    }
 
     Ok(())
 }
@@ -309,17 +323,25 @@ impl anim_export::FaceOracle for StageOracle {
     fn solve_at(
         &mut self,
         at: anim_core::FramePos,
+        framing: Option<anim_export::FaceFraming>,
     ) -> Result<anim_export::FaceSolveOutput, anim_export::ExportError> {
-        let solution = self
-            .stage
-            .solve_at(at)
-            .map_err(|e| anim_export::ExportError::FaceSolve(e.to_string()))?;
+        let solution = match framing {
+            Some(framing) => self.stage.solve_with_framing(
+                at,
+                framing.screen_height,
+                framing.close_up,
+                framing.side,
+            ),
+            None => self.stage.solve_at(at),
+        }
+        .map_err(|e| anim_export::ExportError::FaceSolve(e.to_string()))?;
         let deform = anim_character::face::deform::face_deform_plan(
             &solution,
             self.stage.rig(),
             &self.parts,
         );
         Ok(anim_export::FaceSolveOutput {
+            cel_key: solution.override_key,
             verdict: anim_export::FaceVerdict {
                 lod: solution.lod as u8,
                 cel_key_resolved: solution.override_key.is_some(),

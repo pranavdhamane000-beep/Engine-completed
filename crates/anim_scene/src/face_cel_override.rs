@@ -65,13 +65,22 @@ pub enum CelOverrideError {
 ///
 /// Returns `Ok(None)` when nothing covers the frame — the ordinary case for every
 /// project written so far, and for every frame outside an authored close-up.
-pub fn select_covering<'a>(
-    overrides: &'a [FaceCelOverride],
+pub fn select_covering(
+    overrides: &[FaceCelOverride],
     at: FramePos,
-) -> Result<Option<&'a FaceCelOverride>, CelOverrideError> {
-    let mut best: Option<&'a FaceCelOverride> = None;
+) -> Result<Option<&FaceCelOverride>, CelOverrideError> {
+    select_matching(overrides, at, |_| true)
+}
+
+pub(crate) fn select_matching(
+    overrides: &[FaceCelOverride],
+    at: FramePos,
+    matches: impl Fn(&FaceCelOverride) -> bool,
+) -> Result<Option<&FaceCelOverride>, CelOverrideError> {
+    let mut best: Option<&FaceCelOverride> = None;
     let mut tied: Vec<OverrideId> = Vec::new();
-    for candidate in overrides.iter().filter(|record| record.covers(at)) {
+    for candidate in overrides.iter().filter(|record| record.covers(at) && matches(record))
+    {
         match best {
             None => {
                 tied.push(candidate.id);

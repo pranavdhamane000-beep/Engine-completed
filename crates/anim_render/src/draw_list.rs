@@ -146,6 +146,19 @@ pub fn mat4_from_mat3(m: &Mat3) -> Mat4 {
 }
 
 /// Pure translation matrix (particles/bodies carry exact positions).
+/// Apply scene layer depth to perspective artwork. Higher layer values are
+/// closer to the authored camera, which looks along local +Z.
+pub fn scene_node_transform(
+    node: &anim_scene::snapshot::EvaluatedNode,
+    camera: Option<&crate::camera::CameraView>,
+) -> Mat4 {
+    let mut world = mat4_from_mat3(&node.world_transform);
+    if camera.is_some_and(|camera| camera.perspective) {
+        world.w_axis.z = -(node.z as f32);
+    }
+    world
+}
+
 fn translation_mat4(p: [f32; 3]) -> Mat4 {
     Mat4::from_translation(Vec3::from_array(p))
 }
@@ -168,6 +181,19 @@ pub fn extract_frame(
     previous: &PreviousFrameState,
     quality: RenderQuality,
 ) -> RenderResult<RenderFrame> {
+    extract_frame_with_camera(scene, sim, previous, quality, None, false)
+}
+
+/// Extract with an authored camera sample and any timeline cut since the last
+/// rendered frame. A cut marker may name the same camera as the previous shot.
+pub fn extract_frame_with_camera(
+    scene: &SceneSnapshot,
+    sim: &anim_sim::state::SimulationFrame,
+    previous: &PreviousFrameState,
+    quality: RenderQuality,
+    authored: Option<&crate::camera::CameraView>,
+    timeline_cut: bool,
+) -> RenderResult<RenderFrame> {
     // ---- 1. active camera (exactly one or none) ----
     let actives: Vec<&anim_scene::snapshot::EvaluatedCamera> =
         scene.cameras.iter().filter(|c| c.active).collect();
@@ -178,13 +204,17 @@ pub fn extract_frame(
         )));
     }
     let active = actives.first().copied();
-    let camera = CameraMatrices::eval2d(active, previous.viewport_aspect)?;
+    let view_proj = match authored {
+        Some(camera) => camera.view_proj,
+        None => CameraMatrices::eval2d(active, previous.viewport_aspect)?.current_view_proj,
+    };
 
     // ---- 2. cut detection (identity change against the last valid frame) ----
     let active_id = active.map(|c| c.id);
     let cut = previous.history.valid
-        && previous.previous_camera_id.is_some()
-        && previous.previous_camera_id != active_id;
+        && (timeline_cut
+            || (previous.previous_camera_id.is_some()
+                && previous.previous_camera_id != active_id));
 
     // ---- 3. material items ----
     let mut items: Vec<DrawItem> = Vec::new();
@@ -221,7 +251,7 @@ pub fn extract_frame(
                 b.current[2],
             ),
             None => {
-                let current = mat4_from_mat3(&node.world_transform);
+                let current = scene_node_transform(node, authored);
                 let previous_xform = previous
                     .previous_node_transforms
                     .get(&entity)
@@ -242,7 +272,9 @@ pub fn extract_frame(
             draw_index: 0,
             layer_order,
             material_pass: MATERIAL_ORDERED_2D,
-            view_depth,
+            view_depth: authored.map_or(view_depth, |camera| {
+                camera.view.transform_point3(current.w_axis.truncate()).z
+            }),
             current_transform: current,
             previous_transform: previous_xform,
             // MVP material contract: unlit textured quad, straight-alpha
@@ -277,7 +309,9 @@ pub fn extract_frame(
             draw_index: 0,
             layer_order: crate::graph::PARTICLE_LAYER_ORDER,
             material_pass: MATERIAL_TRANSPARENT,
-            view_depth: p.position[2],
+            view_depth: authored.map_or(p.position[2], |camera| {
+                camera.view.transform_point3(Vec3::from_array(p.position)).z
+            }),
             current_transform: particle_transform(p.position, p.rotation, p.size),
             previous_transform: particle_transform(p.previous_position, p.rotation, p.size),
             alpha_mode: AlphaMode::Premultiplied,
@@ -313,11 +347,13 @@ pub fn extract_frame(
         tick: sim.tick,
         items,
         camera: CameraMatrices {
-            current_view_proj: camera.current_view_proj,
-            previous_view_proj: if previous.history.valid {
+            current_view_proj: view_proj,
+            previous_view_proj: if previous.history.valid
+                && !(cut && (timeline_cut || authored.is_some()))
+            {
                 previous.history.previous_view_proj
             } else {
-                camera.current_view_proj
+                view_proj
             },
         },
         camera_id: active_id,
@@ -862,6 +898,57 @@ mod tests {
         )
         .unwrap();
         assert!(!no_cut.cut);
+    }
+
+    #[test]
+    fn authored_camera_motion_uses_only_submitted_history_and_resets_at_a_cut() {
+        let cam = active_camera(NodeId::new_v4());
+        let scene = snapshot(Vec::new(), vec![cam]);
+        let sample = |x| crate::camera::CameraView {
+            view_proj: Mat4::from_translation(Vec3::new(x, 0.0, 0.0)),
+            view: Mat4::IDENTITY,
+            close_up: false,
+            perspective: false,
+        };
+        let extract = |previous: &PreviousFrameState, x, tick, cut| {
+            extract_frame_with_camera(
+                &scene,
+                &sim_frame(tick, Vec::new(), Vec::new()),
+                previous,
+                RenderQuality::Export,
+                Some(&sample(x)),
+                cut,
+            )
+            .unwrap()
+        };
+        let mut previous = PreviousFrameState::fresh();
+        let first = extract(&previous, 0.0, 0, false);
+        assert_eq!(first.camera.current_view_proj, first.camera.previous_view_proj);
+        previous.record_successful_submission(&first, 0);
+        let dropped = extract(&previous, -0.25, 1, false);
+        let pan = extract(&previous, -0.5, 2, false);
+        assert_ne!(dropped.camera.current_view_proj, pan.camera.previous_view_proj);
+        assert_eq!(pan.camera.previous_view_proj, first.camera.current_view_proj);
+        assert_eq!(
+            pan.camera.current_view_proj.w_axis.x - pan.camera.previous_view_proj.w_axis.x,
+            -0.5
+        );
+        let cut = extract(&previous, 0.75, 3, true);
+        assert!(cut.cut);
+        assert_eq!(cut.camera.current_view_proj, cut.camera.previous_view_proj);
+        previous.record_successful_submission(&cut, 0);
+        let next = extract(&previous, 0.5, 4, false);
+        assert_eq!(next.camera.previous_view_proj, cut.camera.current_view_proj);
+
+        for reason in [
+            crate::camera::HistoryInvalidation::ProjectionChange,
+            crate::camera::HistoryInvalidation::TargetResize,
+            crate::camera::HistoryInvalidation::DiscontinuousSeek,
+        ] {
+            previous.history.invalidate(&reason);
+            let frame = extract(&previous, -0.75, 5, false);
+            assert_eq!(frame.camera.current_view_proj, frame.camera.previous_view_proj);
+        }
     }
 
     #[test]

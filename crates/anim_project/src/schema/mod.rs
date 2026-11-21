@@ -11,6 +11,7 @@ use std::path::Path;
 
 pub mod actions;
 pub mod annotations;
+pub mod camera;
 pub mod dialogue;
 pub mod expression_library;
 pub mod face_blink;
@@ -121,6 +122,20 @@ pub fn validate_document(doc: &ProjectDocument) -> Result<(), ProjectError> {
                 }
                 track.validate()?;
             }
+        }
+        for (node_id, camera) in &scene.authored_cameras {
+            let role = scene
+                .nodes
+                .get(node_id)
+                .and_then(|node| node.properties.get(crate::property::PROPERTY_CAMERA));
+            if !role.is_some_and(|track| {
+                track.default == Some(crate::PropertyValue::Bool(true))
+            }) {
+                return Err(ProjectError::Validation(format!(
+                    "authored camera {node_id}: expected a camera node in the scene"
+                )));
+            }
+            camera.validate()?;
         }
         for (track_id, track) in &scene.tracks {
             if track_id.0.is_nil() {

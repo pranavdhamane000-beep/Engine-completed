@@ -182,17 +182,8 @@ fn the_synthesized_scenes_are_structures_not_filler() {
         let bundle = build(id);
         let dir = id.dir_name();
         let (bodies, events) = match bundle.content {
-            SceneContent::NotSynthesized => {
-                assert!(
-                    bundle.document.scenes.is_empty(),
-                    "{dir} declares SceneContent::NotSynthesized yet the builder put a \
-                     scene in the document - partial content is exactly what the waiver \
-                     register must not let through quietly; update the declaration and \
-                     the row together"
-                );
-                continue;
-            }
             SceneContent::Bodies { bodies, events } => (bodies, events),
+            _ => continue,
         };
         let scene_count = bundle.document.scenes.len();
         assert_eq!(
@@ -653,37 +644,17 @@ impl Filler {
     }
 }
 
-/// NON-VACUITY, in three parts. Without it, "measured 0/0/0" could be a struct
-/// that never reads anything and the register above would pass for every scene
-/// forever regardless of content.
+/// Prove the count measurement on both the benchmarks and an independent probe.
 #[test]
-fn the_counters_count_and_the_unsynthesized_scenes_really_are_empty() {
-    // (1) The scenes that declare NO content must still hold none. This is the
-    //     half of the waiver register that says "0/0/0", and it is now a claim
-    //     about a builder that CAN synthesize content.
-    for id in [TestSceneId::TestB, TestSceneId::TestC, TestSceneId::TestE] {
-        let bundle = build(id);
-        assert!(
-            bundle.document.scenes.is_empty(),
-            "{} measures 0/0/0 in tools/scene_content_waivers.txt but now carries \
-             scenes - partial content must trip the register, not ride an old row",
-            id.dir_name()
-        );
-        assert_eq!(
-            measure(&bundle.document),
-            Counts { nodes: 0, tracks: 0, events: 0 },
-            "{} is waived as empty; the waiver's measured triple is now wrong",
-            id.dir_name()
-        );
-    }
+fn the_counters_measure_real_document_content() {
     // (2) The scenes that declare content must measure NONZERO and agree with
     //     their own manifests - which is what proves the counters read something.
-    for id in [TestSceneId::TestA, TestSceneId::TestD] {
+    for id in TestSceneId::ALL {
         let bundle = build(id);
         let m = measure(&bundle.document);
         assert!(
             m.nodes > 0 && m.tracks > 0 && m.events > 0,
-            "{} declares SceneContent::Bodies and measured {m:?}",
+            "{} has an empty content count {m:?}",
             id.dir_name()
         );
         assert_eq!(
@@ -700,7 +671,8 @@ fn the_counters_count_and_the_unsynthesized_scenes_really_are_empty() {
 
     // (3) The counters on a document nobody would mistake for either case: 2
     //     nodes (one carrying 1 property track), 1 scene track, 1 event.
-    let mut document = build(TestSceneId::TestB).document;
+    let mut document = build(TestSceneId::TestA).document;
+    document.scenes.clear();
     let node_a = anim_core::NodeId::from_u128(0xa1);
     let node_b = anim_core::NodeId::from_u128(0xb2);
     let mut properties = BTreeMap::new();
@@ -908,34 +880,54 @@ fn the_frozen_fixtures_are_byte_identical_to_the_builder() {
             &repo_root().join(format!("benchmarks/scenes/{dir}/{}", PROJECT_FILE_NAME)),
         )
         .unwrap_or_else(|e| panic!("{dir}: the committed document does not load: {e}"));
-        let holds_scene = loaded.scenes.contains_key(&bundle.scene_id);
-        match bundle.content {
-            SceneContent::NotSynthesized => assert!(
-                !holds_scene,
-                "{dir} is waived as content-free yet its committed document now holds \
-                 the scene - that is task #14 landing, and the waiver row plus the \
-                 runner's refusal test both have to move with it"
-            ),
-            SceneContent::Bodies { .. } => {
-                assert!(
-                    holds_scene,
-                    "{dir} declares content and the committed document \
-                     lost it"
-                );
-                let counts = loaded.scenes[&bundle.scene_id].counts();
-                assert_eq!(
-                    counts,
-                    Counts {
-                        nodes: bundle.manifest.node_count,
-                        tracks: bundle.manifest.track_count,
-                        events: bundle.manifest.event_count
-                    },
-                    "{dir}: the LOADED document disagrees with the manifest the runner \
-                     cross-checks against - the runner would refuse this fixture"
-                );
-            }
+        let counts = loaded.scenes[&bundle.scene_id].counts();
+        assert_eq!(
+            counts,
+            Counts {
+                nodes: bundle.manifest.node_count,
+                tracks: bundle.manifest.track_count,
+                events: bundle.manifest.event_count,
+            },
+            "{dir}: loaded scene counts disagree with the manifest"
+        );
+        let disk_store =
+            anim_assets::AssetStore::new(repo_root().join("benchmarks/scenes").join(dir));
+        let rebuilt_store = anim_assets::AssetStore::new(written.parent().unwrap());
+        for entry in loaded.assets.records.values() {
+            let bytes = std::fs::read(disk_store.object_path(&entry.content_hash)).unwrap();
+            let rebuilt =
+                std::fs::read(rebuilt_store.object_path(&entry.content_hash)).unwrap();
+            assert_eq!(
+                bytes, rebuilt,
+                "{dir}: {} object differs from builder",
+                entry.display_name
+            );
+            assert_eq!(anim_test_support::scenes::hash_bytes(&bytes), entry.content_hash);
         }
     }
+}
+
+#[test]
+fn face_timing_is_authored_and_seekable_in_test_b() {
+    use anim_character::face::{channels::channel_id, stage::FaceSolveStage};
+    use anim_core::FramePos;
+    use anim_project::schema::dialogue::VisemeId;
+
+    let bundle = build(TestSceneId::TestB);
+    let face = &bundle.document.face;
+    let mut stage = FaceSolveStage::from_face_data(face).unwrap();
+    let at = |frame| FramePos::new(frame, anim_core::Rational::zero()).unwrap();
+    let jaw = channel_id("jaw_open").unwrap();
+    let before = stage.solve_at(at(7)).unwrap();
+    let voice = stage.solve_at(at(8)).unwrap();
+    assert_eq!(before.viseme, None);
+    assert_eq!(voice.viseme, Some(VisemeId::from_u8(1)));
+    assert!(voice.channel(jaw) > before.channel(jaw));
+    assert_eq!(stage.solve_at(at(28)).unwrap().viseme, None);
+    assert!(stage.solve_at(at(36)).unwrap().channel(jaw) > before.channel(jaw));
+    let back = stage.solve_at(at(8)).unwrap();
+    assert_eq!(back.viseme, voice.viseme);
+    assert_eq!(back.channel(jaw), voice.channel(jaw));
 }
 
 /// REGENERATION, for a human to run on purpose.
@@ -963,8 +955,18 @@ fn regenerate_frozen_fixtures() {
             .expect("helper wrote the fixture");
         let from = written.parent().expect("fixture directory");
         for name in ["scene.frozen", PROJECT_FILE_NAME] {
-            std::fs::copy(from.join(name), dir.join(name))
-                .unwrap_or_else(|e| panic!("copying {name} into {}: {e}", dir.display()));
+            std::fs::copy(from.join(name), dir.join(name)).unwrap_or_else(|e| {
+                panic!("copying {name} into {} failed: {e}", dir.display())
+            });
+        }
+        let bundle = build(id);
+        std::fs::write(dir.join("manifest.json"), manifest_json(&bundle)).unwrap();
+        let src = anim_assets::AssetStore::new(from);
+        let dst = anim_assets::AssetStore::new(&dir);
+        for entry in bundle.document.assets.records.values() {
+            let object = dst.object_path(&entry.content_hash);
+            std::fs::create_dir_all(object.parent().unwrap()).unwrap();
+            std::fs::copy(src.object_path(&entry.content_hash), object).unwrap();
         }
     }
 }

@@ -141,4 +141,17 @@ pub struct ExportReport {
     /// GPU was indistinguishable from one produced on the discrete card. The
     /// release gate asserts this names the adapter its own pre-gate recorded.
     pub adapter: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_memory: Option<GpuMemoryReport>,
+}
+
+/// Samples of the correlated adapter's DXGI local segment in the export process.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GpuMemoryReport {
+    pub adapter_luid: i64,
+    pub dedicated_memory_bytes: u64,
+    pub samples: u64,
+    pub sampled_peak_usage_bytes: u64,
+    pub sampled_min_budget_bytes: u64,
+    pub sampled_max_over_budget_bytes: u64,
 }

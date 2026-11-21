@@ -31,7 +31,7 @@ the code, the code is right and this file is the defect.
 **Treat every doc row as a claim to re-measure, not as a capability.** Two measured
 examples, one each way: `HANDOVER.md`'s "Where We Are" table marks §17–§18
 `✅ Deterministic offline audio, headless export (FFmpeg)`, while §4 below is the export
-path having no working entry point at all; and `ROADMAP.md:68` marks WP22 §44 "**NEXT**",
+path having no working entry point at all; and `ROADMAP.md` now marks §44 hardware fixture validation complete with production acceptance open,
 which is honest — §44 really is unstarted. This file's own numbers came from `ls`, `grep`,
 `git archive` and gate logs run today, not from those tables. Where this file and the code
 disagree, the code wins and this file is the defect.
@@ -143,7 +143,7 @@ and saturates); `--readback-slots` still has no consumer (#20); `write_wav` stil
 ignores `range.start` (#21); the ProRes pixel bound (`max<=12, mean<=1.0`) is still an
 unexplained pair of numbers, though export reproducibility is now a measured property
 (two fresh processes produce `.mov` files with identical sha256) rather than a hope; and
-spec §44 Level 3 remains untouched.
+Spec §44 Level 3 has since received fixture and hardware validation. Production acceptance remains open; see `docs/production/level-3-capability-matrix.md`.
 
 The rest of this section is kept as the record of what was found, because *how* the stub
 was discovered is the reusable part.
@@ -249,7 +249,7 @@ masking a stub, not a formality.
   2.5D layers are WP12+ art systems. Matching three counters with anonymous nodes would
   produce a fake acceptance scene — that is explicitly the wrong fix.
 
-**Task 4 — spec §44 (WP22 Level 3) + delivery.** §44 is **not started**: `MISSING` for
+**Task 4 — spec §44 (WP22 Level 3) + delivery.** At the time of this handoff §44 was **not started**: `MISSING` for
 `docs/production/`, `config/production_envelopes.json`,
 `crates/anim_test_support/src/{level3,scene_budget,performance_telemetry}.rs`,
 `tests/production/`, and `benchmarks/scenes/level3_*` (that directory holds only
@@ -319,3 +319,5 @@ publication.
   escape damage (a `\f` already injected a form-feed byte into `HANDOVER.md`).
 - `cargo` output is long; log to a file and grep the banner/step lines. Never summarize a
   build stream from memory.
+
+

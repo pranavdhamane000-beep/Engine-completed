@@ -16,6 +16,18 @@
 #   * an entry HERE that no longer orphaned fails the gate, so the register must
 #     be pruned and can only shrink deliberately.
 #
+# Measured 2026-11-21 with: tools/verify_release.ps1 -DeadSurfaceReport (Test E DXGI baseline)
+#   declared pub items      2633
+#   consumed cross-crate    1177
+#   internal-only           1363
+#   orphans (this file)      93
+# Export telemetry now consumes anim_render::hints_from_adapter.
+# Measured 2026-11-21 with: tools/verify_release.ps1 -DeadSurfaceReport (WP23 E3)
+#   declared pub items      2632
+#   consumed cross-crate    1175
+#   internal-only           1363
+#   orphans (this file)      94
+# Orphan names are unchanged. The headless driver now consumes camera evaluation.
 # Measured 2026-11-21 with: tools/verify_release.ps1 -DeadSurfaceReport (WP23 Slice E2c, blink epoch authoring)
 #   declared pub items      2615
 #   consumed cross-crate    1146
@@ -422,7 +434,6 @@ anim_project::channel_by_name
 anim_project::cues_at
 anim_project::normal_at
 anim_render::bake_vfx_plan
-anim_render::hints_from_adapter
 anim_render::invalidate_history
 anim_render::readback_source
 anim_render::reload_required_unknown

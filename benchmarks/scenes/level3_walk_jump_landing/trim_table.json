@@ -1,0 +1,718 @@
+{
+    "schema_version":  1,
+    "canvas":  [
+                   1024,
+                   1536
+               ],
+    "viewport":  [
+                     1920,
+                     1080
+                 ],
+    "view_height_world":  10,
+    "units_per_pixel":  0.0092592593,
+    "note":  "Trimmed from the supplied 1024x1536 masters by tools/crop_rig_parts.ps1. pivot/offset_px/scale_units are the values anim_test_support reads; the atlas holds trimmed cells because 26 untrimmed canvases exceed 4096x4096.",
+    "parts":  [
+                  {
+                      "part":  "contact_shadow_near",
+                      "source":  "benchmarks/scenes/level3_walk_jump_landing/source/support/contact_shadow_near.png",
+                      "canvas":  [
+                                     1024,
+                                     1536
+                                 ],
+                      "trim":  [
+                                   292,
+                                   475,
+                                   159,
+                                   458
+                               ],
+                      "pivot":  [
+                                    516,
+                                    730
+                                ],
+                      "opaque_pixels":  3992,
+                      "offset_px":  [
+                                        -144.5,
+                                        -26
+                                    ],
+                      "scale_units":  [
+                                          1.4722222222,
+                                          4.2407407407
+                                      ]
+                  },
+                  {
+                      "part":  "cuff_lining_far",
+                      "source":  "benchmarks/scenes/level3_walk_jump_landing/source/support/cuff_lining_far.png",
+                      "canvas":  [
+                                     1024,
+                                     1536
+                                 ],
+                      "trim":  [
+                                   649,
+                                   780,
+                                   95,
+                                   52
+                               ],
+                      "pivot":  [
+                                    644,
+                                    573
+                                ],
+                      "opaque_pixels":  3160,
+                      "offset_px":  [
+                                        52.5,
+                                        233
+                                    ],
+                      "scale_units":  [
+                                          0.8796296296,
+                                          0.4814814815
+                                      ]
+                  },
+                  {
+                      "part":  "cuff_lining_near",
+                      "source":  "benchmarks/scenes/level3_walk_jump_landing/source/support/cuff_lining_near.png",
+                      "canvas":  [
+                                     1024,
+                                     1536
+                                 ],
+                      "trim":  [
+                                   254,
+                                   776,
+                                   186,
+                                   62
+                               ],
+                      "pivot":  [
+                                    368,
+                                    573
+                                ],
+                      "opaque_pixels":  7282,
+                      "offset_px":  [
+                                        -21,
+                                        234
+                                    ],
+                      "scale_units":  [
+                                          1.7222222222,
+                                          0.5740740741
+                                      ]
+                  },
+                  {
+                      "part":  "foot_far",
+                      "source":  "benchmarks/scenes/level3_walk_jump_landing/source/cutouts/foot_far.png",
+                      "canvas":  [
+                                     1024,
+                                     1536
+                                 ],
+                      "trim":  [
+                                   525,
+                                   1319,
+                                   166,
+                                   136
+                               ],
+                      "pivot":  [
+                                    550,
+                                    1346
+                                ],
+                      "opaque_pixels":  13457,
+                      "offset_px":  [
+                                        58,
+                                        41
+                                    ],
+                      "scale_units":  [
+                                          1.537037037,
+                                          1.2592592593
+                                      ]
+                  },
+                  {
+                      "part":  "foot_far_heel_contact",
+                      "source":  "benchmarks/scenes/level3_walk_jump_landing/source/foot_variants/foot_far_heel_contact.png",
+                      "canvas":  [
+                                     1024,
+                                     1536
+                                 ],
+                      "trim":  [
+                                   528,
+                                   1319,
+                                   159,
+                                   140
+                               ],
+                      "pivot":  [
+                                    550,
+                                    1346
+                                ],
+                      "opaque_pixels":  12453,
+                      "offset_px":  [
+                                        57.5,
+                                        43
+                                    ],
+                      "scale_units":  [
+                                          1.4722222222,
+                                          1.2962962963
+                                      ]
+                  },
+                  {
+                      "part":  "foot_far_toe_off",
+                      "source":  "benchmarks/scenes/level3_walk_jump_landing/source/foot_variants/foot_far_toe_off.png",
+                      "canvas":  [
+                                     1024,
+                                     1536
+                                 ],
+                      "trim":  [
+                                   528,
+                                   1319,
+                                   159,
+                                   136
+                               ],
+                      "pivot":  [
+                                    550,
+                                    1346
+                                ],
+                      "opaque_pixels":  11110,
+                      "offset_px":  [
+                                        57.5,
+                                        41
+                                    ],
+                      "scale_units":  [
+                                          1.4722222222,
+                                          1.2592592593
+                                      ]
+                  },
+                  {
+                      "part":  "foot_near",
+                      "source":  "benchmarks/scenes/level3_walk_jump_landing/source/cutouts/foot_near.png",
+                      "canvas":  [
+                                     1024,
+                                     1536
+                                 ],
+                      "trim":  [
+                                   322,
+                                   1358,
+                                   174,
+                                   163
+                               ],
+                      "pivot":  [
+                                    361,
+                                    1387
+                                ],
+                      "opaque_pixels":  17254,
+                      "offset_px":  [
+                                        48,
+                                        52.5
+                                    ],
+                      "scale_units":  [
+                                          1.6111111111,
+                                          1.5092592593
+                                      ]
+                  },
+                  {
+                      "part":  "foot_near_heel_contact",
+                      "source":  "benchmarks/scenes/level3_walk_jump_landing/source/foot_variants/foot_near_heel_contact.png",
+                      "canvas":  [
+                                     1024,
+                                     1536
+                                 ],
+                      "trim":  [
+                                   327,
+                                   1358,
+                                   164,
+                                   164
+                               ],
+                      "pivot":  [
+                                    361,
+                                    1387
+                                ],
+                      "opaque_pixels":  16181,
+                      "offset_px":  [
+                                        48,
+                                        53
+                                    ],
+                      "scale_units":  [
+                                          1.5185185185,
+                                          1.5185185185
+                                      ]
+                  },
+                  {
+                      "part":  "foot_near_toe_off",
+                      "source":  "benchmarks/scenes/level3_walk_jump_landing/source/foot_variants/foot_near_toe_off.png",
+                      "canvas":  [
+                                     1024,
+                                     1536
+                                 ],
+                      "trim":  [
+                                   331,
+                                   1358,
+                                   160,
+                                   163
+                               ],
+                      "pivot":  [
+                                    361,
+                                    1387
+                                ],
+                      "opaque_pixels":  14349,
+                      "offset_px":  [
+                                        50,
+                                        52.5
+                                    ],
+                      "scale_units":  [
+                                          1.4814814815,
+                                          1.5092592593
+                                      ]
+                  },
+                  {
+                      "part":  "forearm_far",
+                      "source":  "benchmarks/scenes/level3_walk_jump_landing/source/cutouts/forearm_far.png",
+                      "canvas":  [
+                                     1024,
+                                     1536
+                                 ],
+                      "trim":  [
+                                   604,
+                                   493,
+                                   140,
+                                   320
+                               ],
+                      "pivot":  [
+                                    644,
+                                    573
+                                ],
+                      "opaque_pixels":  18756,
+                      "offset_px":  [
+                                        30,
+                                        80
+                                    ],
+                      "scale_units":  [
+                                          1.2962962963,
+                                          2.962962963
+                                      ]
+                  },
+                  {
+                      "part":  "forearm_near",
+                      "source":  "benchmarks/scenes/level3_walk_jump_landing/source/cutouts/forearm_near.png",
+                      "canvas":  [
+                                     1024,
+                                     1536
+                                 ],
+                      "trim":  [
+                                   254,
+                                   499,
+                                   190,
+                                   322
+                               ],
+                      "pivot":  [
+                                    368,
+                                    573
+                                ],
+                      "opaque_pixels":  40952,
+                      "offset_px":  [
+                                        -19,
+                                        87
+                                    ],
+                      "scale_units":  [
+                                          1.7592592593,
+                                          2.9814814815
+                                      ]
+                  },
+                  {
+                      "part":  "hand_far",
+                      "source":  "benchmarks/scenes/level3_walk_jump_landing/source/cutouts/hand_far.png",
+                      "canvas":  [
+                                     1024,
+                                     1536
+                                 ],
+                      "trim":  [
+                                   663,
+                                   753,
+                                   59,
+                                   172
+                               ],
+                      "pivot":  [
+                                    687,
+                                    788
+                                ],
+                      "opaque_pixels":  6432,
+                      "offset_px":  [
+                                        5.5,
+                                        51
+                                    ],
+                      "scale_units":  [
+                                          0.5462962963,
+                                          1.5925925926
+                                      ]
+                  },
+                  {
+                      "part":  "hand_near",
+                      "source":  "benchmarks/scenes/level3_walk_jump_landing/source/cutouts/hand_near.png",
+                      "canvas":  [
+                                     1024,
+                                     1536
+                                 ],
+                      "trim":  [
+                                   328,
+                                   746,
+                                   71,
+                                   178
+                               ],
+                      "pivot":  [
+                                    354,
+                                    777
+                                ],
+                      "opaque_pixels":  9020,
+                      "offset_px":  [
+                                        9.5,
+                                        58
+                                    ],
+                      "scale_units":  [
+                                          0.6574074074,
+                                          1.6481481481
+                                      ]
+                  },
+                  {
+                      "part":  "head_neck",
+                      "source":  "benchmarks/scenes/level3_walk_jump_landing/source/cutouts/head_neck.png",
+                      "canvas":  [
+                                     1024,
+                                     1536
+                                 ],
+                      "trim":  [
+                                   343,
+                                   45,
+                                   269,
+                                   316
+                               ],
+                      "pivot":  [
+                                    520,
+                                    319
+                                ],
+                      "opaque_pixels":  45871,
+                      "offset_px":  [
+                                        -42.5,
+                                        -116
+                                    ],
+                      "scale_units":  [
+                                          2.4907407407,
+                                          2.9259259259
+                                      ]
+                  },
+                  {
+                      "part":  "inner_cloak_lining",
+                      "source":  "benchmarks/scenes/level3_walk_jump_landing/source/cutouts/inner_cloak_lining.png",
+                      "canvas":  [
+                                     1024,
+                                     1536
+                                 ],
+                      "trim":  [
+                                   358,
+                                   750,
+                                   337,
+                                   544
+                               ],
+                      "pivot":  [
+                                    516,
+                                    730
+                                ],
+                      "opaque_pixels":  137634,
+                      "offset_px":  [
+                                        10.5,
+                                        292
+                                    ],
+                      "scale_units":  [
+                                          3.1203703704,
+                                          5.037037037
+                                      ]
+                  },
+                  {
+                      "part":  "outer_cloak_far",
+                      "source":  "benchmarks/scenes/level3_walk_jump_landing/source/cutouts/outer_cloak_far.png",
+                      "canvas":  [
+                                     1024,
+                                     1536
+                                 ],
+                      "trim":  [
+                                   546,
+                                   669,
+                                   207,
+                                   625
+                               ],
+                      "pivot":  [
+                                    573,
+                                    732
+                                ],
+                      "opaque_pixels":  57400,
+                      "offset_px":  [
+                                        76.5,
+                                        249.5
+                                    ],
+                      "scale_units":  [
+                                          1.9166666667,
+                                          5.787037037
+                                      ]
+                  },
+                  {
+                      "part":  "outer_cloak_near",
+                      "source":  "benchmarks/scenes/level3_walk_jump_landing/source/cutouts/outer_cloak_near.png",
+                      "canvas":  [
+                                     1024,
+                                     1536
+                                 ],
+                      "trim":  [
+                                   191,
+                                   674,
+                                   377,
+                                   632
+                               ],
+                      "pivot":  [
+                                    552,
+                                    733
+                                ],
+                      "opaque_pixels":  144204,
+                      "offset_px":  [
+                                        -172.5,
+                                        257
+                                    ],
+                      "scale_units":  [
+                                          3.4907407407,
+                                          5.8518518519
+                                      ]
+                  },
+                  {
+                      "part":  "pelvis",
+                      "source":  "benchmarks/scenes/level3_walk_jump_landing/source/cutouts/pelvis.png",
+                      "canvas":  [
+                                     1024,
+                                     1536
+                                 ],
+                      "trim":  [
+                                   400,
+                                   697,
+                                   168,
+                                   203
+                               ],
+                      "pivot":  [
+                                    506,
+                                    799
+                                ],
+                      "opaque_pixels":  28274,
+                      "offset_px":  [
+                                        -22,
+                                        -0.5
+                                    ],
+                      "scale_units":  [
+                                          1.5555555556,
+                                          1.8796296296
+                                      ]
+                  },
+                  {
+                      "part":  "rear_collar",
+                      "source":  "benchmarks/scenes/level3_walk_jump_landing/source/support/rear_collar.png",
+                      "canvas":  [
+                                     1024,
+                                     1536
+                                 ],
+                      "trim":  [
+                                   517,
+                                   225,
+                                   123,
+                                   235
+                               ],
+                      "pivot":  [
+                                    516,
+                                    730
+                                ],
+                      "opaque_pixels":  14161,
+                      "offset_px":  [
+                                        62.5,
+                                        -387.5
+                                    ],
+                      "scale_units":  [
+                                          1.1388888889,
+                                          2.1759259259
+                                      ]
+                  },
+                  {
+                      "part":  "shin_far",
+                      "source":  "benchmarks/scenes/level3_walk_jump_landing/source/cutouts/shin_far.png",
+                      "canvas":  [
+                                     1024,
+                                     1536
+                                 ],
+                      "trim":  [
+                                   504,
+                                   976,
+                                   148,
+                                   378
+                               ],
+                      "pivot":  [
+                                    551,
+                                    1037
+                                ],
+                      "opaque_pixels":  26414,
+                      "offset_px":  [
+                                        27,
+                                        128
+                                    ],
+                      "scale_units":  [
+                                          1.3703703704,
+                                          3.5
+                                      ]
+                  },
+                  {
+                      "part":  "shin_near",
+                      "source":  "benchmarks/scenes/level3_walk_jump_landing/source/cutouts/shin_near.png",
+                      "canvas":  [
+                                     1024,
+                                     1536
+                                 ],
+                      "trim":  [
+                                   316,
+                                   1024,
+                                   170,
+                                   373
+                               ],
+                      "pivot":  [
+                                    431,
+                                    1069
+                                ],
+                      "opaque_pixels":  36738,
+                      "offset_px":  [
+                                        -30,
+                                        141.5
+                                    ],
+                      "scale_units":  [
+                                          1.5740740741,
+                                          3.4537037037
+                                      ]
+                  },
+                  {
+                      "part":  "thigh_far",
+                      "source":  "benchmarks/scenes/level3_walk_jump_landing/source/cutouts/thigh_far.png",
+                      "canvas":  [
+                                     1024,
+                                     1536
+                                 ],
+                      "trim":  [
+                                   492,
+                                   798,
+                                   100,
+                                   253
+                               ],
+                      "pivot":  [
+                                    548,
+                                    843
+                                ],
+                      "opaque_pixels":  19170,
+                      "offset_px":  [
+                                        -6,
+                                        81.5
+                                    ],
+                      "scale_units":  [
+                                          0.9259259259,
+                                          2.3425925926
+                                      ]
+                  },
+                  {
+                      "part":  "thigh_near",
+                      "source":  "benchmarks/scenes/level3_walk_jump_landing/source/cutouts/thigh_near.png",
+                      "canvas":  [
+                                     1024,
+                                     1536
+                                 ],
+                      "trim":  [
+                                   375,
+                                   797,
+                                   143,
+                                   300
+                               ],
+                      "pivot":  [
+                                    464,
+                                    843
+                                ],
+                      "opaque_pixels":  31308,
+                      "offset_px":  [
+                                        -17.5,
+                                        104
+                                    ],
+                      "scale_units":  [
+                                          1.3240740741,
+                                          2.7777777778
+                                      ]
+                  },
+                  {
+                      "part":  "upper_arm_far",
+                      "source":  "benchmarks/scenes/level3_walk_jump_landing/source/cutouts/upper_arm_far.png",
+                      "canvas":  [
+                                     1024,
+                                     1536
+                                 ],
+                      "trim":  [
+                                   544,
+                                   339,
+                                   117,
+                                   235
+                               ],
+                      "pivot":  [
+                                    601,
+                                    391
+                                ],
+                      "opaque_pixels":  12548,
+                      "offset_px":  [
+                                        1.5,
+                                        65.5
+                                    ],
+                      "scale_units":  [
+                                          1.0833333333,
+                                          2.1759259259
+                                      ]
+                  },
+                  {
+                      "part":  "upper_arm_near",
+                      "source":  "benchmarks/scenes/level3_walk_jump_landing/source/cutouts/upper_arm_near.png",
+                      "canvas":  [
+                                     1024,
+                                     1536
+                                 ],
+                      "trim":  [
+                                   312,
+                                   321,
+                                   146,
+                                   261
+                               ],
+                      "pivot":  [
+                                    420,
+                                    354
+                                ],
+                      "opaque_pixels":  27798,
+                      "offset_px":  [
+                                        -35,
+                                        97.5
+                                    ],
+                      "scale_units":  [
+                                          1.3518518519,
+                                          2.4166666667
+                                      ]
+                  },
+                  {
+                      "part":  "upper_torso_collar",
+                      "source":  "benchmarks/scenes/level3_walk_jump_landing/source/cutouts/upper_torso_collar.png",
+                      "canvas":  [
+                                     1024,
+                                     1536
+                                 ],
+                      "trim":  [
+                                   371,
+                                   224,
+                                   267,
+                                   501
+                               ],
+                      "pivot":  [
+                                    516,
+                                    730
+                                ],
+                      "opaque_pixels":  106058,
+                      "offset_px":  [
+                                        -11.5,
+                                        -255.5
+                                    ],
+                      "scale_units":  [
+                                          2.4722222222,
+                                          4.6388888889
+                                      ]
+                  }
+              ]
+}

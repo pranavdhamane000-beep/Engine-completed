@@ -245,3 +245,46 @@ fn framing_controls_lod_history_and_the_selected_key_side() {
     assert_eq!(legacy.lod, FaceLod::L0);
     assert_eq!(legacy.solved_key.camera_side, 0);
 }
+
+/// Task 02 of the production blueprint: the crate's NORMAL dependency graph
+/// must not reach `anim_sim`. The checkpoint block it snapshots is now
+/// `anim_project::schema::face_blink::FaceStreamState`, so the stage can name
+/// it without the edge that used to make `anim_sim -> anim_character` a cycle
+/// (ADR-0030 D1). A dev-dependency may still reach the sim; `cargo tree -e
+/// normal` is the contract this pins.
+///
+/// `include_str!` embeds the manifest, so re-adding the dependency cannot
+/// pass this test without also rebuilding it.
+#[test]
+fn the_normal_dependency_graph_does_not_reach_anim_sim() {
+    let manifest = include_str!("../Cargo.toml");
+    let keys = normal_dependency_keys(manifest);
+    assert!(
+        !keys.iter().any(|key| key == "anim_sim"),
+        "anim_character lists anim_sim under [dependencies]; the face stage must \
+         name anim_project::schema::face_blink::FaceStreamState directly instead \
+         of routing the checkpoint type through the sim crate. Keys: {keys:?}"
+    );
+}
+
+fn normal_dependency_keys(manifest: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    let mut in_dependencies = false;
+    for line in manifest.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            if let Some(rest) = line.strip_prefix("[dependencies.") {
+                keys.push(rest.trim_end_matches(']').trim().to_string());
+            }
+            in_dependencies = line == "[dependencies]";
+            continue;
+        }
+        if !in_dependencies || line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((key, _)) = line.split_once('=') {
+            keys.push(key.trim().to_string());
+        }
+    }
+    keys
+}

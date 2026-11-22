@@ -7,8 +7,8 @@
 //! D executable while keeping weapons, hands, body poses, trails, effects and
 //! audio on shared event-driven contracts.
 //!
-//! Depends on anim_core, anim_character (WP12), anim_project, anim_commands,
-//! anim_scene and anim_sim. Produces data consumed by VFX, audio and render.
+//! Depends on anim_core, anim_character (WP12), anim_project, anim_commands
+//! and anim_scene. Produces data consumed by VFX, audio and render.
 //! Must not invoke consumer crates directly or use physical simulation.
 
 #![deny(clippy::all)]

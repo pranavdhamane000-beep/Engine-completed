@@ -270,3 +270,41 @@ fn registries_without_inputs_refuse_instead_of_fabricating() {
         "weapon event emission without an owning node must be Unsupported, not a fabricated all-zero Note, got {r2:?}"
     );
 }
+
+/// Task 02 of the production blueprint: combat's NORMAL dependency graph must
+/// not reach `anim_sim`. The face checkpoint block it does not use moved to
+/// `anim_project`, so the old manifest edge is dead weight that would put the
+/// sim crate back under this library (ADR-0030 D1).
+#[test]
+fn the_normal_dependency_graph_does_not_reach_anim_sim() {
+    let manifest = include_str!("../Cargo.toml");
+    let keys = normal_dependency_keys(manifest);
+    assert!(
+        !keys.iter().any(|key| key == "anim_sim"),
+        "anim_combat lists anim_sim under [dependencies] and uses none of it; \
+         remove the edge so the normal graph is combat -> character -> project. \
+         Keys: {keys:?}"
+    );
+}
+
+fn normal_dependency_keys(manifest: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    let mut in_dependencies = false;
+    for line in manifest.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            if let Some(rest) = line.strip_prefix("[dependencies.") {
+                keys.push(rest.trim_end_matches(']').trim().to_string());
+            }
+            in_dependencies = line == "[dependencies]";
+            continue;
+        }
+        if !in_dependencies || line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((key, _)) = line.split_once('=') {
+            keys.push(key.trim().to_string());
+        }
+    }
+    keys
+}

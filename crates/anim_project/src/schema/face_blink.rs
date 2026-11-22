@@ -139,6 +139,58 @@ pub fn blink_stream_signature(character_id: u64, epoch: u32) -> u64 {
     ])
 }
 
+/// The checkpointed face stream position (spec §41 line 2429: "Only blink
+/// scheduling has a stream position. Its seed, epoch and consumed draw count
+/// are checkpointed. A seek restores those fields and replays forward").
+///
+/// Plain data, owned by `anim_project`, so BOTH the solver (`anim_character`)
+/// and the simulation that checkpoints it (`anim_sim`) can name it without a
+/// dependency edge between them (ADR-0030 D1). `BlinkEvent` and the signature
+/// function are authored data in this module, so this struct reuses them
+/// rather than mirroring them; the LOD tier crosses as its `u8` discriminant
+/// because `FaceLod` is a solver type and the checkpoint stores a number.
+///
+/// `stream_signature` is `blink_stream_signature(character_id, epoch)`
+/// captured at snapshot time; [`FaceStreamState::verify_blink_stream`]
+/// recomputes it, which is what makes §41:2470's "Blink stream mismatch"
+/// a DETECTABLE condition rather than a hope — a checkpoint whose epoch was
+/// corrupted (or taken for another character) fails here BEFORE its weights
+/// are trusted, and the holder responds by replaying forward from a position
+/// it does trust.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FaceStreamState {
+    /// Layout version of this block inside the checkpoint payload.
+    pub version: u32,
+    /// The character the blink stream is keyed to (Philox seed material).
+    pub character_id: u64,
+    /// The blink epoch — bumping it re-keys the whole sequence.
+    pub epoch: u32,
+    /// Blink events drawn from the stream so far.
+    pub draws: u32,
+    /// The blink in progress at the snapshot, if any.
+    pub active: Option<BlinkEvent>,
+    /// The rate multiplier applied to intervals.
+    pub rate_multiplier: f64,
+    /// The frame the next blink starts on.
+    pub next_start: FramePos,
+    /// The solver's LOD hysteresis input (0 = L0 … 3 = L3).
+    pub lod: u8,
+    /// `blink_stream_signature(character_id, epoch)` at snapshot time.
+    pub stream_signature: u64,
+}
+
+impl FaceStreamState {
+    pub const VERSION: u32 = 1;
+
+    /// Recompute and compare the stream signature (§41:2470's detectable
+    /// condition). `false` means this snapshot's key material disagrees with
+    /// itself — it was corrupted or taken from another character/epoch — and
+    /// the caller MUST NOT resume the stream from it.
+    pub fn verify_blink_stream(&self) -> bool {
+        blink_stream_signature(self.character_id, self.epoch) == self.stream_signature
+    }
+}
+
 fn counter(draw: u32) -> [u32; 4] {
     [draw, 0, 0, 0]
 }

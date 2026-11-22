@@ -11,7 +11,6 @@ anim_character = { path = "../anim_character" }
 anim_project = { path = "../anim_project" }
 anim_commands = { path = "../anim_commands" }
 anim_scene = { path = "../anim_scene" }
-anim_sim = { path = "../anim_sim" }
 serde = { workspace = true, features = ["derive"] }
 thiserror = { workspace = true }
 glam = { workspace = true, features = ["serde"] }

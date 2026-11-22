@@ -1,13 +1,12 @@
 //! The face-solve stage: the production loop's window onto the solver.
 //!
 //! The spec puts this file under `anim_sim/src/stages/` (its WP19 file list,
-//! extract line 2395). That home is a measured hard cycle, not a style call:
-//! `anim_character` already depends on `anim_sim`, so `anim_sim` importing
-//! `eval_face` would close the loop. The `ActionPhaseStage` precedent only
-//! works because its math sits BELOW `anim_sim` (`anim_actions`); the face
-//! solver sits above it, so the stage lives here and the driver — `anim_headless`,
-//! which depends on both — wires it to `anim_export::face_gate::FaceOracle`.
-//! ADR-0030 records the deviation and its evidence.
+//! extract line 2395), but the stage drives `eval_face`, which lives in this
+//! crate, so the stage stays here. The checkpoint block it snapshots
+//! (`FaceStreamState`) is authored data in `anim_project`, so naming it costs
+//! no `anim_sim` edge; the driver — `anim_headless`, which depends on both —
+//! wires the stage to `anim_export::face_gate::FaceOracle`. ADR-0030 records
+//! the stage-placement deviation.
 //!
 //! Output leaves this crate only as plain data plus the published
 //! `FaceSolution`; nothing here touches `SimState`, so every §20.7 hash is
@@ -17,6 +16,7 @@ use super::{
     eval_face, BlinkState, FaceContext, FaceLod, FaceResult, FaceSolution, FaceSolverState,
 };
 use anim_core::FramePos;
+use anim_project::schema::face_blink::{blink_stream_signature, FaceStreamState};
 use anim_project::schema::face_data::FaceData;
 use anim_project::schema::face_rig::FaceRig;
 use anim_project::schema::face_timeline::FaceTimeline;
@@ -62,15 +62,15 @@ impl FaceSolveStage {
         &self.rig
     }
 
-    /// Snapshot the stage's stream position into the sim-owned plain-data
+    /// Snapshot the stage's stream position into the project-owned plain-data
     /// block (spec §41 line 2429: seed, epoch and consumed draws are what a
     /// checkpoint must carry). The signature is computed from the SAME key
     /// material being stored — not copied from a cache — so a restore
     /// verifies the epoch↔signature RELATIONSHIP, which is the only thing
     /// that can actually be corrupted.
-    pub fn snapshot(&self) -> anim_sim::state::FaceStreamState {
-        anim_sim::state::FaceStreamState {
-            version: anim_sim::state::FaceStreamState::VERSION,
+    pub fn snapshot(&self) -> FaceStreamState {
+        FaceStreamState {
+            version: FaceStreamState::VERSION,
             character_id: self.context.character_id,
             epoch: self.state.blink.epoch,
             draws: self.state.blink.draws,
@@ -78,7 +78,7 @@ impl FaceSolveStage {
             rate_multiplier: self.state.blink.rate_multiplier,
             next_start: self.state.blink.next_start,
             lod: self.state.lod as u8,
-            stream_signature: anim_project::schema::face_blink::blink_stream_signature(
+            stream_signature: blink_stream_signature(
                 self.context.character_id,
                 self.state.blink.epoch,
             ),
@@ -90,9 +90,8 @@ impl FaceSolveStage {
     /// replay" resolves in the CALLER as a fresh forward solve (which the
     /// `solve_at` reset rule already performs); what must never happen is a
     /// silent resume from a stream position the checkpoint cannot vouch for.
-    pub fn restore(&mut self, stream: &anim_sim::state::FaceStreamState) -> FaceResult<()> {
+    pub fn restore(&mut self, stream: &FaceStreamState) -> FaceResult<()> {
         use super::FaceError;
-        use anim_project::schema::face_blink::blink_stream_signature;
         if stream.character_id != self.context.character_id {
             return Err(FaceError::StreamMismatch {
                 reason:

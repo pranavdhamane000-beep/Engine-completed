@@ -54,10 +54,13 @@ pub const UNITS_PER_PIXEL: f64 = 10.0 / 1080.0;
 /// first export of this clip ignored this and rendered the character exactly
 /// twice as large as intended — a macro shot of one cloak panel.
 pub const QUAD_EXTENT_WORLD: f64 = 2.0;
-/// Whole-figure scale: the standing pose trims to 562×1476 px, and 1476 px at
-/// native size would overflow a 1080-px frame. 0.66 puts the character at
-/// ~974 px tall with headroom.
-pub const CLIP_SCALE: f64 = 0.66;
+/// Whole-figure scale. The standing pose trims to 562×1476 px, so the figure
+/// is `1476 × CLIP_SCALE` pixels tall on a 1080-px frame — and that number
+/// decides how much room the jump has. At 0.66 the character is 974 px tall,
+/// which leaves 36 px of headroom once the feet are on the ground line: no
+/// airborne pose fits, and the apex cropped the head out of frame. 0.46 makes
+/// the figure 679 px tall and buys ~120 px of clearance for the jump.
+pub const CLIP_SCALE: f64 = 0.46;
 /// Authored rotation values are written in the artist's handedness (positive
 /// = the way the pose references bend). Because scene space keeps the canvas's
 /// y-down direction, world rotation runs the other way, so every authored
@@ -83,12 +86,11 @@ pub const VIRTUAL_ROOT_NAME: &str = "character_root";
 /// translation_y is measured from here, so 0.0 means "feet on the ground".
 pub const ROOT_ORIGIN: [f64; 2] = [512.0, 1536.0];
 /// Where the ground line sits in the shot, in world units below the viewport
-/// centre. The figure is 1476 px tall at `CLIP_SCALE` (974 px), so putting the
-/// feet 470 px below centre lands the head ~40 px from the top edge. Without
-/// this the character is authored around the viewport centre and the whole
-/// body draws above the frame — which is what the first correctly-registered
-/// render of this clip showed.
-pub const GROUND_Y_UNITS: f64 = 470.0 * UNITS_PER_PIXEL;
+/// centre. The figure is 1476 px tall at `CLIP_SCALE` (679 px), so putting the
+/// feet 260 px below centre lands the head ~120 px from the top edge — which is
+/// the clearance the jump needs. The first framing used 470 px at a larger
+/// scale and the apex pushed the head out of frame.
+pub const GROUND_Y_UNITS: f64 = 260.0 * UNITS_PER_PIXEL;
 
 /// Fixed ids — never `new_v4`: the document and every asset object must be
 /// byte-stable across fresh processes, which is what makes the export
@@ -240,12 +242,14 @@ impl MotionKeys {
             "translation_y" => &[
                 (0, GROUND_Y_UNITS),
                 (30, GROUND_Y_UNITS),
-                (60, GROUND_Y_UNITS + 0.34),
-                (71, GROUND_Y_UNITS + 0.40),
-                (79, GROUND_Y_UNITS - 1.55),
-                (86, GROUND_Y_UNITS - 1.60),
-                (96, GROUND_Y_UNITS + 0.42),
-                (104, GROUND_Y_UNITS + 0.10),
+                (60, GROUND_Y_UNITS + 0.22),
+                (71, GROUND_Y_UNITS + 0.34),
+                (75, GROUND_Y_UNITS + 0.10),
+                (79, GROUND_Y_UNITS - 0.95),
+                (86, GROUND_Y_UNITS - 1.05),
+                (92, GROUND_Y_UNITS - 0.30),
+                (96, GROUND_Y_UNITS + 0.30),
+                (104, GROUND_Y_UNITS + 0.12),
                 (119, GROUND_Y_UNITS),
             ],
             _ => return None,
@@ -283,18 +287,25 @@ impl MotionKeys {
             "head_neck" => {
                 vec![(0, 0.02), (30, -0.03), (60, 0.05), (86, -0.06), (119, 0.0)]
             }
-            // Near leg.
+            // Near leg. Crouch loads the hip, takeoff extends it, the air tucks
+            // it, and the landing reaches down before absorbing. Knee flexion
+            // carries the OPPOSITE sign to hip flexion: the thigh lifts forward
+            // and the shin folds back under it. The first airborne keys gave
+            // both the same direction, which is why the legs rendered as one
+            // straight plank sticking out in front of the body.
             "thigh_near" => vec![
                 (0, 0.30),
                 (15, 0.02),
                 (30, -0.28),
                 (45, -0.05),
-                (60, -0.18),
-                (71, -0.30),
-                (79, -0.75),
-                (88, -0.55),
-                (96, -0.22),
-                (110, -0.02),
+                (60, -0.20),
+                (71, -0.58),
+                (75, 0.18),
+                (79, -0.88),
+                (86, -0.92),
+                (92, -0.30),
+                (96, -0.62),
+                (104, -0.24),
                 (119, 0.0),
             ],
             "shin_near" => vec![
@@ -302,27 +313,40 @@ impl MotionKeys {
                 (15, -0.35),
                 (30, -0.05),
                 (45, -0.55),
-                (60, -0.45),
-                (71, -0.60),
-                (79, -1.10),
-                (88, -0.70),
-                (96, -0.35),
-                (110, -0.05),
+                (60, -0.80),
+                (71, -1.10),
+                (75, -0.30),
+                (79, 0.62),
+                (86, 0.70),
+                (92, -0.20),
+                (96, -0.95),
+                (104, -0.45),
                 (119, 0.0),
             ],
-            "foot_near" => vec![(0, 0.05), (15, 0.28), (30, -0.05), (96, 0.10), (119, 0.0)],
+            "foot_near" => vec![
+                (0, 0.05),
+                (15, 0.28),
+                (30, -0.05),
+                (71, 0.30),
+                (75, 0.55),
+                (79, 0.35),
+                (96, 0.10),
+                (119, 0.0),
+            ],
             // Far leg, a half cycle out of phase.
             "thigh_far" => vec![
                 (0, -0.26),
                 (15, -0.04),
                 (30, 0.30),
                 (45, 0.03),
-                (60, 0.12),
-                (71, -0.26),
-                (79, -0.60),
-                (88, -0.40),
-                (96, -0.14),
-                (110, -0.01),
+                (60, 0.14),
+                (71, -0.50),
+                (75, 0.10),
+                (79, -0.72),
+                (86, -0.78),
+                (92, -0.20),
+                (96, -0.50),
+                (104, -0.18),
                 (119, 0.0),
             ],
             "shin_far" => vec![
@@ -330,15 +354,26 @@ impl MotionKeys {
                 (15, -0.50),
                 (30, -0.12),
                 (45, -0.30),
-                (60, -0.30),
-                (71, -0.50),
-                (79, -1.00),
-                (88, -0.60),
-                (96, -0.30),
-                (110, -0.04),
+                (60, -0.55),
+                (71, -0.95),
+                (75, -0.20),
+                (79, 0.50),
+                (86, 0.58),
+                (92, -0.15),
+                (96, -0.80),
+                (104, -0.35),
                 (119, 0.0),
             ],
-            "foot_far" => vec![(0, -0.04), (15, 0.10), (30, 0.26), (96, 0.08), (119, 0.0)],
+            "foot_far" => vec![
+                (0, -0.04),
+                (15, 0.10),
+                (30, 0.26),
+                (71, 0.25),
+                (75, 0.45),
+                (79, 0.28),
+                (96, 0.08),
+                (119, 0.0),
+            ],
             // Arms: near and far swing opposite the matching legs.
             "upper_arm_near" => vec![
                 (0, -0.22),
@@ -407,11 +442,13 @@ impl MotionKeys {
     fn pelvis_offset() -> Vec<(i64, f64)> {
         vec![
             (0, 0.0),
-            (60, 0.0),
-            (71, 0.18),
-            (79, -0.10),
-            (88, 0.06),
-            (96, 0.22),
+            (60, 0.10),
+            (71, 0.22),
+            (75, 0.05),
+            (79, -0.18),
+            (86, -0.20),
+            (96, 0.26),
+            (104, 0.10),
             (119, 0.0),
         ]
     }

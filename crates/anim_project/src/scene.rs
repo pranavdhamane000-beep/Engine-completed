@@ -96,6 +96,11 @@ pub struct SceneData {
     /// never exported.
     #[serde(default)]
     pub annotations: crate::schema::annotations::TimingAnnotations,
+    /// Saved character rig bindings (blueprint task 03), keyed by the owner
+    /// node. Ordered by NodeId; `serde(default)` keeps pre-feature documents
+    /// byte-identical (the field is omitted when empty).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub characters: BTreeMap<NodeId, crate::schema::character::CharacterBinding>,
 }
 
 /// What an event occurrence MEANS downstream (kept in the authoritative
@@ -221,6 +226,7 @@ impl SceneData {
             bake_records: BTreeMap::new(),
             timing: crate::schema::timing::TimingData::new(),
             annotations: crate::schema::annotations::TimingAnnotations::new(),
+            characters: BTreeMap::new(),
         }
     }
 

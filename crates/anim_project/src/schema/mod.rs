@@ -7,11 +7,13 @@
 
 use crate::document::{check_schema_version, ProjectDocument};
 use crate::ProjectError;
+use anim_core::NodeId;
 use std::path::Path;
 
 pub mod actions;
 pub mod annotations;
 pub mod camera;
+pub mod character;
 pub mod dialogue;
 pub mod expression_library;
 pub mod face_blink;
@@ -33,6 +35,11 @@ pub use actions::{
     ActionPhaseEvent, ActionPhaseLeg, ActionTick, BakeRecord, ChannelWrite,
     ConflictResolution, CorrectionKind, MechanicInstance, MechanicKeyValue, ParamValue,
     RootKey,
+};
+pub use character::{
+    ArtBinding, BoneRest, CharacterBinding, CharacterBone, ContactPin, ContactSpan, IkChainSpec,
+    IkTargetKey, MechanicOwner, SocketLocal, SocketSpec, WireFaceSocketKind, WireJointLimit,
+    WirePoleSource, WireSocketKind, WireSolverKind, CHARACTER_SCHEMA_VERSION,
 };
 pub use dialogue::{
     CueSource, DialogueLine, DialogueScript, StableId, VisemeCue, VisemeId,
@@ -136,6 +143,20 @@ pub fn validate_document(doc: &ProjectDocument) -> Result<(), ProjectError> {
                 )));
             }
             camera.validate()?;
+        }
+        // Saved character rigs (blueprint task 03): one tree of scene pivots
+        // per owner, no pivot shared with another rig, and no pivot used as a
+        // spring endpoint. Per-binding rules live on `CharacterBinding`.
+        let mut bone_owner: std::collections::BTreeMap<NodeId, NodeId> = std::collections::BTreeMap::new();
+        for (owner, binding) in &scene.characters {
+            binding.validate(*owner, scene)?;
+            for bone_node in binding.bones.keys() {
+                if let Some(previous) = bone_owner.insert(*bone_node, *owner) {
+                    return Err(ProjectError::Validation(format!(
+                        "character {owner}: pivot node {bone_node} is already owned by character {previous}"
+                    )));
+                }
+            }
         }
         for (track_id, track) in &scene.tracks {
             if track_id.0.is_nil() {

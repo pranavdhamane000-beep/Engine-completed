@@ -1,0 +1,497 @@
+# Production character and camera integration blueprint
+
+**Planning snapshot · 22 November 2026 · Rust workspace · Windows / RTX 3050 A**
+
+This is a set of instructions for a later implementation. Numbers, tolerances and proposed wire formats below are design decisions unless explicitly attributed to the current code. No implementation or test run is implied. All paths are relative to the directory containing Cargo.toml. In file lists, `directory/{a,b}` means those exact sibling paths. **Create** denotes a proposed file or target. All other file lists refer to the checkout. Proposed symbol names in procedures and pseudocode are contracts to implement, not APIs to look up.
+
+## What exists and where the work starts
+
+- Inspected main at `9d885f34f33bc7862341590f8c2bce4aac3d4eed`. E3 release certification belongs to `81415aa`. Two subsequent E4-a commits added and assembled the supplied character. The working tree also contained edits to `crates/anim_test_support/src/scenes/clip.rs` and `benchmarks/scenes/level3_walk_jump_landing/project.anim.json`. Preserve the live changes. The 120-frame, 24 fps project with its own trimmed images, original source, asset objects, trim table, pivot nodes and child artwork is the starting scene. Its keyed motion and foot-image swaps alone cannot prove IK. The five §44 scenarios still require separate evidence.
+- `anim_project::SceneData` owns nodes, property tracks, emitters, springs, colliders, mechanic instances, bake records, camera tracks and editor metadata. Face data lives on ProjectDocument. SceneEvaluator::evaluate resolves immutable Arc snapshots at rational frame positions. Its events array owns a **whole frame** even when sampled at a subframe. Never send the entire array once per subtick. `anim_scene/src/hierarchy.rs` and character pose math both multiply row-major affine matrices by column vectors.
+- `SimulationContext::build → initial → initial_state` constructs tick zero. `advance`, seek replay and export warm-up use `step_once`, which advances scheduled event cursor, emitters, particles and springs. `SimulationFrame` currently publishes particles and spring body translations. `extract_frame_with_camera` draws visible asset-bearing nodes; spring body translations replace node matrices. Neither this replacement nor scene z is a complete bone transform.
+- `CharacterState` already has skeleton, local controls, chains, targets, root, locks and sockets. `solve_ik` dispatches four solvers; `solve_full_body` always returns Unsupported. FK computes parent × rest × control. The planar decomposition currently loses depth. `stabilize_contacts` applies XY errors as local translations up a chain. `anim_actions::contacts::contact_locks` can default a missing FK point to the origin. Reusing those behaviors blindly produces sliding or stretched limbs.
+- `anim_character → anim_sim` exists for the blink checkpoint transfer in face/stage.rs. `anim_combat → anim_sim` is declared but has no executable src reference. `anim_camera → anim_sim` is real. These three cases need different integration. Preserve scene and commands below the solvers. Avoid a second simulation loop in a CLI or editor.
+- Headless CLI constructs ExportJob, FaceOracle and CameraSampler. `execution.rs` samples the snapshot and authored camera, computes face framing, solves face, publishes the cel, extracts sim and render frames, applies face part deformation then cel replacement, renders, reads back and encodes. Audio is rendered in a separate **earlier** phase. A combat cue appended in the video loop will be silent. E3 binds +Z-authored camera to a -Z projection with an explicit flip; keep it exactly once.
+- The ordered 2D pass uses a shared quad, sorted draw slots, a camera group, instance group and artwork atlas. draw_bones currently transforms face-part quads. It does not skin vertices. FaceCelBlend already carries CrossFade { frames: Rational }, but face_draw rejects it. Full/partial Replace, cull masks, L0 key checks and blink state are working contracts. ADRs 0030 through 0035 record the tested boundaries.
+- MovementController has a real step and reset, and stateful trauma/smoothing. Some updates only set bookkeeping. Collision/occlusion currently refuse, dolly distance is static, and occlusion::resolved_position reconstructs offsets with unit constants. The choreography planner has four typed stubs. The winit App creates an empty document and requests another redraw on RedrawRequested; there is no viewport presentation there. A new editor panel alone cannot deliver preview.
+
+## Execution sequence and dependency graph
+
+Use task order 01–28 as a serial implementation schedule. The arrows below are input dependencies, not instructions to use concurrent writers. Commit coherent tested slices under the repository's normal process. Do not clean or stage someone else's working files. If HEAD has advanced, first compare the specific symbols and assertions in the task against the new code and record an already-satisfied task only with its tests.
+
+```text
+01 → 02 → 03 → 04 → 05 → 06 → 07 → 08 → 09
+03 → 10; 06 + 10 → 11; 07 + 11 → 12 → 13; 08 + 12 → 14
+08 → 15 → 16 → 17; 08 → 18 → 19
+01 → 20; 07 + 20 → 21 → 22; 12 + 22 → 23
+19 + 23 → 24 → 25; 24 → 26; 25 + 26 → 27
+09 + 13 + 14 + 17 + 19 + 27 → 28
+```
+
+**Test convention.** Run all commands from the engine root in PowerShell. Each named new test is a specification to add in that task. When using a cargo test name filter, require a line with the exact test name and `ok`; zero matches is a failure. `cargo test --locked -p PACKAGE` includes the existing package tests. Expected assertions below are independent oracles. Avoid expected values computed by invoking the production function a second time. Use exact rational comparisons for time, exact integer/ID comparisons, 1e-8 world-unit tolerance for small analytic f64 examples and 1e-5 for f32 projections unless a task specifies another scale. Check unchanged legacy cases at their existing tolerances. Product evidence means a real saved input read by the normal executable.
+
+```powershell
+$env:CARGO_TARGET_DIR = 'D:\spare\anim_engine_target'
+$env:TEMP = 'D:\spare\gate_tmp'
+$env:TMP = $env:TEMP
+$env:TMPDIR = $env:TEMP
+New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
+git status --short --branch
+git rev-parse HEAD
+cargo run --locked --bin wp00_gpu
+```
+
+Run the GPU probe before GPU suites and verify the selected NVIDIA discrete device and compute readback. The final release script uses Windows PowerShell 5.1. The separate fixture script uses ConvertFrom-Json -AsHashtable and needs PowerShell 7 or a tested port. Check the installed shells at execution time. Change Cargo.lock with Cargo only when a manifest changes, then use --locked again. A workspace warning ceiling, frozen shaders/layout oracles, dead export and crate-linkage registers exist. Measure departures, review them by name and remove stale entries when the gate calls them out. Do not raise a ceiling or bless a digest to silence a failure.
+
+## 01. Record baseline and exercise the actual rig
+
+1. **Objective.** Establish the project, binary and numeric baseline for comparisons.
+2. **Prerequisites.** Current checkout.
+3. **Files.** Read `HANDOVER.md`, `docs/adr/0035_authored_camera_export.md`, `docs/production/level-3-capability-matrix.md`, `crates/anim_test_support/{src/scenes/clip.rs,tests/character_clip.rs}`, and `benchmarks/scenes/level3_walk_jump_landing/{project.anim.json,trim_table.json}`.
+4. **Procedure.** Record `git diff --stat`, fingerprint both modified files and the fixture project (Get-FileHash). Run character_clip without the ignored regeneration test. Inspect the actual clip's frame keys and pivots before choosing contact intervals. Keep upstream FK-only behavior reproducible as a control.
+5. **Reference implementation.** Capture a small image and raw decoded RGBA at rest, crouch, apex and landing using the existing export_pipeline harness and fixture path. Record the decoded format and command in the implementation evidence. Use frame 0, 71, 86 and 96 for the inspected 120-frame clip.
+6. **Integration.** Use clip::build and its manifest assets. Reuse the source/trimmed art in the repo. Do not import Downloads again.
+7. **Verification.** `cargo test --locked -p anim_test_support --test character_clip`; `cargo test --locked -p anim_headless --test export_pipeline`; `git diff --stat`.
+8. **Expected result.** An auditable baseline or a named pre-existing failure. Existing tests cover one visible foot variant and builder/fixture equality.
+9. **Complete when** The source of the reference images, working changes and any failing baseline assertion are accounted for.
+
+## 02. Break the body/combat dependency cycle
+
+1. **Objective.** Allow simulation to depend on the math crates while preserving the face stream ABI.
+2. **Prerequisites.** 01.
+3. **Files.** `crates/anim_project/src/schema/face_blink.rs`, `crates/anim_character/{Cargo.toml,src/face/stage.rs}`, `crates/anim_sim/src/state.rs`, `crates/anim_combat/{Cargo.toml,src/lib.rs}`, `Cargo.lock`.
+4. **Procedure.** Move the existing FaceStreamState declaration, VERSION and verify_blink_stream implementation verbatim to face_blink next to blink_stream_signature. Update local imports. Keep `pub use anim_project::schema::face_blink::FaceStreamState` in sim::state. Point character::face::stage snapshot/restore at the moved type. Remove normal anim_sim dependencies from character and combat. Keep camera's dependency. Update stale module comments.
+5. **Reference implementation.** Do not add serialization or change the signature algorithm, payload layout, checkpoint version or discriminant solely for this move. No ownership change to the running face solver.
+6. **Integration.** Normal graph becomes sim → character and later sim → combat → character. Add those forward edges only in the first tasks that actually use them.
+7. **Verification.** `cargo check --workspace --all-targets`; `cargo tree -p anim_character -e normal`; `cargo tree -p anim_combat -e normal`; `cargo test --locked -p anim_sim -p anim_character`.
+8. **Expected result.** Neither normal dependency tree includes anim_sim. Face stream restore, corruption and hash tests retain their meanings.
+9. **Complete when** Cargo resolves the graph and all pre-existing face checkpoints encode identically.
+
+## 03. Save a versioned rig binding and validate it
+
+1. **Objective.** Define stable inputs using existing scene pivot nodes and their separate artwork children.
+2. **Prerequisites.** 02.
+3. **Files.** `crates/anim_project/src/{scene.rs,schema/mod.rs}`, create `crates/anim_project/src/schema/character.rs` and `crates/anim_project/tests/character_schema.rs`. Read `crates/anim_character/src/{schema.rs,types.rs,socket/mod.rs}`.
+4. **Procedure.** Add optional omitted-empty `SceneData.characters: BTreeMap<NodeId, CharacterBinding>` keyed by the owner node. Initialize in SceneData::new. Use version 1, deny_unknown_fields, BTreeMaps. Use NodeId as wire bone identity, exact same UUID as runtime BoneId; socket/chain/rig ids use UUIDs, not positional indices. One owner has one rig instance. Persist bones (pivot node, parent, rest xy/rotation/depth, length, limit, deform), sockets (id, bone, local TRS, kind), bindings (art node → bone), chains (ordered bones, effector, solver settings, blend), target keys, ground contact spans and optional mechanic owner/phase binding. Mirror the four SolverKind variants and limits using project-owned wire types. Keep pose controls in existing node PropertyTracks. Persist positive unit conversion in the fixture only; solver is in world units.
+5. **Reference implementation.** Validate one root, actual parent relationships, acyclic connected tree, member/effector adjacency, two links for TwoBone, unique effector for locked chain, all references including actual target nodes, no dual ownership by springs/other rigs. Finite positive articulated lengths, unit bone scales for v1 IK, invertible rests; allow ordinary art child scale. Keep keyed world targets separate from optional heel/toe effector-local anchors. Contact interval [start,end), explicit plane normal/distance, optional pin; overlapping spans for one effector invalid. Validate solver parameters at load, not per iteration.
+6. **Integration.** Call new validator alongside authored_cameras in schema/mod.rs; use typed ProjectError::Validation with owner/field/id. Missing field round-trips using existing schema version rules.
+7. **Verification.** `cargo test --locked -p anim_project --test character_schema`. Cases: valid nonconsecutive UUIDs, missing/cyclic bone, zero segment on active chain, duplicate ownership, reversed keys, bad solver params, wrong foot. Round-trip pre-feature saved document and compare canonical bytes.
+8. **Expected result.** Old JSON omits characters. A malformed rig fails prior to runtime state or asset upload.
+9. **Complete when** A saved two-link fixture can describe rotated root, off-center art, reachable target and a timed lock.
+
+## 04. Author bodies through commands
+
+1. **Objective.** Provide create/edit/remove operations through the document's single writer.
+2. **Prerequisites.** 03.
+3. **Files.** `crates/anim_commands/src/{command.rs,registry.rs,commands/mod.rs}`, create `crates/anim_commands/src/commands/character.rs` and `crates/anim_commands/tests/character_commands.rs`; use `crates/anim_commands/tests/camera_commands.rs` as harness.
+4. **Procedure.** Model SetCharacterBinding after SetCamera with scene_id, owner and Option<binding>. Implement spec edit names SetBoneControl, SetIkTarget, SetIkFkBlend, SetContactLock, SetRootTransform, AddSocket, RemoveSocket. Edit a cloned candidate. Convert FK/root keys to existing pivot property writes. Target/blend/contact edits replace keyed records by exact position/stable id. Validate candidate document before commit. Reject conflicting bone deletion/reference use atomically.
+5. **Reference implementation.** Return previous binding or exact previous property key (including None and original easing); for several writes use the existing transaction/inverse machinery. New commands must dispatch by JSON and return stable command names.
+6. **Integration.** Reuse processor apply/dry_run/undo/redo and its existing revision/notifications; no direct editor storage mutation.
+7. **Verification.** `cargo test --locked -p anim_commands --test character_commands`; dispatch each command through registry, compare before/undo and after/redo excluding expected revision metadata. Failed removal of a referenced socket must leave document and both history depths unchanged.
+8. **Expected result.** A script can author the complete small leg fixture and reopen it.
+9. **Complete when** Every persistent edit affecting this feature has an inverse that restores the actual previous value.
+
+## 05. Implement the pure full-body solve
+
+1. **Objective.** Resolve a complete bounded local/world pose with sockets.
+2. **Prerequisites.** 03, 04.
+3. **Files.** `crates/anim_character/src/{ik/mod.rs,ik/switch.rs,pose/mod.rs,motion/mod.rs,types.rs,error.rs}`, `crates/anim_character/tests/{ik_stubs.rs,ik_truth.rs}`. Reuse `crates/anim_character/src/socket/mod.rs`.
+4. **Procedure.** Keep solve_full_body signature. Clone current_pose. For each chain in BTreeMap order aggregate simultaneous authored positive target weights into a weighted centroid and shortest-arc orientation about the first target; use effective alpha = chain.blend × min(1,sum(weights)). Reject negative/nonfinite weights, skip weight zero. Active pin overrides that effector target at full blend. Transform world target by inverse owner root before calling solve_ik; FK world inside that solver is rig-local. Run solve_ik on scratch, blend_ik_fk from input pose, project limits, and compute actual FK residuals. Use terminal orientation on the effector as a separate local rotation after parent solution. Keep best finite iterate for a bounded nonconverged solution with diagnostic; propagate structural/NaN errors.
+5. **Reference implementation.** FK depth = parent.depth + rest.depth + local.depth; final world = owner_root × rig_world, depth includes owner once. Fill ResolvedCharacter {skeleton_id: skeleton.rig_id(), pose, world_pose, root_transform, contacts, sockets, frame:at, diagnostics}. Resolve sockets on final world. Before law-of-cosines clamp, validate epsilon-adjusted max≥min for tiny segments. Initialize identity control deltas for missing locals; assigning rest to local would double rest.
+6. **Integration.** Call existing individual solvers, preserving their inner limit enforcement. Keep solve transactional for caller. Task 06 adds pelvis stabilization.
+7. **Verification.** `cargo test --locked -p anim_character --test ik_truth`; `cargo test --locked -p anim_character --test ik_stubs`. Replace Unsupported test with rest-FK result and malformed-chain typed refusal. Two unit segments + target (1,1), rotated/translated owner, both pole signs, blend 0/1 and intermediate, duplicate weights, nested socket depth, unreachable finite diagnostics.
+8. **Expected result.** Endpoint hits a reachable target, weights and limits affect the measured result, original state stays identical.
+9. **Complete when** All four SolverKind choices run through the public dispatcher; result sockets reflect the solved pose.
+
+## 06. Implement stance, sole offsets and pelvis stabilization
+
+1. **Objective.** Keep the contact point on the ground as the owner translates.
+2. **Prerequisites.** 05.
+3. **Files.** `crates/anim_character/src/{motion/mod.rs,ik/mod.rs,types.rs}`, `crates/anim_actions/src/contacts.rs`, create `crates/anim_character/tests/ground_contact.rs`.
+4. **Procedure.** Represent each active ground constraint with explicit chain, local sole offset, orientation at contact, acquisition pin and release. Normalize the authored plane at validation. At acquisition compute sole = ankleWorld × localAnchor; pin = sole − n*(dot(n,sole)−distance). Keep pin until release. To solve IK target ankle = pin − rotate(world foot orientation,soleOffset). For a heel-to-toe roll, end one span and acquire the other at authored time. On swing or jump release before solving; no projection in flight. Manual explicit pins override projected pins.
+5. **Reference implementation.** For stabilization replace ancestor stretching with bounded pelvis translation and re-solve. In owner-local space, for each locked leg compute hip→ankle excess beyond reachable annulus; propose hip displacement toward target by excess (away when too close). Average in stable id order, cap total correction by authored pelvis limit, then solve locked chains again. Keep iterate with smallest maximum sole residual; stop at existing tolerance/iteration cap. Hold authored root motion separately. Report residuals and conflicts for impossible two-foot spans. Keep LockRelease::Frame exact, Manual explicit, unsupported named Condition rejected during binding until mapped to an actual authored event. Ensure missing FK names in runtime contact proposals produce an error, never ground at origin.
+6. **Integration.** Bake-phase contact inputs must resolve to authored stable rig IDs; use WP20 phase windows as triggers, not per-tick rebakes. Rig-specific anchor coordinates come from measured soles in trim coordinates.
+7. **Verification.** `cargo test --locked -p anim_character --test ground_contact`; `cargo test --locked -p anim_actions`. Move owner 0.2 units over two reachable unit links; assert sole stays within solver tolerance for every tick, link lengths unchanged. Include two incompatible pins, mirrored pole, inclined plane, offset heel, explicit subframe release and zero active locks.
+8. **Expected result.** A planted sole stays fixed despite root travel and the same foot clears ground after release.
+9. **Complete when** Removing pin persistence or reapplying ancestor translations makes the tests fail.
+
+## 07. Run the solver at canonical simulation ticks and checkpoint it
+
+1. **Objective.** Give preview, seek, determinism runner and export the same solved state, including initial frame.
+2. **Prerequisites.** 02–06.
+3. **Files.** `crates/anim_sim/{Cargo.toml,src/state.rs,src/step.rs,src/checkpoint.rs,src/seek.rs,src/clock.rs,src/error.rs,src/stages/mod.rs}`, create `crates/anim_sim/src/stages/character.rs` and `crates/anim_sim/tests/character_replay.rs`; `crates/anim_sim/src/events.rs` (input-version contract), `Cargo.lock`. Read `crates/anim_core/src/sim_config.rs` for shared settings.
+4. **Procedure.** Add sim → character. Compile immutable runtime Skeleton, chains and socket registries once per SimulationContext revision. From SceneEvaluator snapshot get owner world and pivot world. Local control = inverse(rest) × inverse(parentWorld) × pivotWorld, where first pivot parent is owner. Sole owners, pivot nodes and artwork children must be distinct. Use character matrix helpers, finite inverses and unit-scale skeleton checks; art child may be nonuniform. Sample enabled mechanic instances and anchored BakeRecord only once per logical channel; keys already applied to scene tracks are authoritative. An explicit root motion curve without node keys samples RootKey.time in project seconds, using enclosing keys and linear interpolation. Disallow double ownership rather than adding both displacements.
+5. **Reference implementation.** At t=0 evaluate once in initial_state. For state at k stepping to k+1: compute next rig inputs at (k+1)/N frames exactly using clock.time_of_tick and frame_rate.frame_containing; process releases then acquisitions, then solve. Stage new values before mutating canonical state, including event cursors and spring/particle state if later stages can fail. Use scratch/swap for feature scenes first, keep old fast path for empty scenes. Derive thin PartialEq packets with local/world matrices, sockets, pins, diagnostics and node bindings, leaving compiled skeleton out. Persist all causal state and any current output required by extract_frame on an exact checkpoint hit. Encode optional tagged/versioned length-prefixed block only when present in checkpoint::encode_state; order IDs, encode finite float bits and exact rationals. Include capture/verify/restore, revision-scoped cache invalidation; enforce supported block version. Keep legacy state hash bytes. Correct advance/seek frame-capture boundary checks to test the tick actually captured after stepping.
+6. **Integration.** Expose immutable results via SimulationFrame (not by mutating authored SceneSnapshot). Consumers needing scene+sim use a pair. Ensure exact-checkpoint seek does not depend on a previously warmed in-memory cache.
+7. **Verification.** `cargo check -p anim_sim`; `cargo test --locked -p anim_sim --test character_replay`; `cargo test --locked -p anim_headless --test determinism`. Use N=4; first lock at frame 1+1/2 is tick 6. Compare cold forward, warm-up, seek-from-zero, seek-to-checkpoint and seek-one-after. Corrupt one pin bit, verify refusal/replay. Perturb target and require different character hash. Compare no-rig bytes against existing G4 oracles.
+8. **Expected result.** At tick 6 all entry points see the same pin/pose, and frame 0 already has a drawable pose.
+9. **Complete when** Restore reproduces the current frame without one extra solve or hidden mutable driver state.
+
+## 08. Publish rigid bone transforms to artwork and face framing
+
+1. **Objective.** Make solved movement visible in existing production textured quads.
+2. **Prerequisites.** 07.
+3. **Files.** `crates/anim_render/src/{draw_list.rs,draw_bones.rs}`, `crates/anim_export/src/execution.rs`, `crates/anim_render/tests/extract_pipeline_truth.rs`, `crates/anim_headless/tests/export_pipeline.rs`.
+4. **Procedure.** For every bound artwork child compute its authored pivot-relative transform from the same snapshot. Compose solvedPivotWorld × inverse(authoredPivotWorld) × authoredArtWorld. Replace the XY part in the current draw transform prior to view-depth computation/sort; retain evaluated z mapping from scene_node_transform, apply authored bone depth delta once. Skip hidden variants through the existing visibility filter. Refuse duplicate spring/rig drivers. Use previous successfully submitted final transform for motion history; cuts invalidate it. For face framing, use the exact same world lookup for the target bound to a head.
+5. **Reference implementation.** Identity oracle: solvedPivot==authoredPivot implies child transform unchanged. Translation-only substitution loses rest rotation and trimmed cell offsets; keep full affine. Hoist the lookup into one function for bounds, framing and extraction.
+6. **Integration.** This is rigid attachment for pivot/art pairs. A vertex mesh uses task 16 instead. Existing headless renderer.render_scene, readback and encoder stay the verifying path.
+7. **Verification.** `cargo test --locked -p anim_render --test extract_pipeline_truth`; `cargo test --locked -p anim_headless --test export_pipeline`. Fixture: non-centered colored toe marker on rotated shin, static prop beside it. Change only world IK target. Decode export and assert marker moves into specified pixel region, prop pixels remain fixed.
+8. **Expected result.** The same PNG follows the solved joint; face target bounds follow a solved head.
+9. **Complete when** Removing the sim pose lookup fails the decoded output assertion.
+
+## 09. Convert the existing locomotion project to a contact acceptance scene
+
+1. **Objective.** Make the supplied rig exercise the production solver through walk, run, takeoff, flight and landing.
+2. **Prerequisites.** 08.
+3. **Files.** `crates/anim_test_support/src/scenes/clip.rs`, `crates/anim_test_support/tests/character_clip.rs`, `benchmarks/scenes/level3_walk_jump_landing/project.anim.json`; create `benchmarks/scenes/level3_walk_jump_landing/manifest.json`; `docs/production/level-3-capability-matrix.md`.
+4. **Procedure.** Build characters from RIG_STACK, node_slot and art_slot; derive segment lengths from consecutive pivots in world units. Keep RIG_STACK draw order, CLIP_SCALE/QUAD_EXTENT_WORLD, rotation sign and trim offsets. Separate decorative panels from articulated bones. Measure ankle→sole offsets from heel/toe art relative to ankle pivot. Foot visibility windows choose pictures; author separate stance intervals confirmed against FK/render. Preserve a baseline clip for comparison in the test. Include a short run phase with flight between footfalls; extend duration/keys/tests if 120 frames cannot cover all beats. Add mechanic instances/valid bakes and link their phases to stance spans. During airborne frames both locks must be inactive.
+5. **Reference implementation.** Per-tick trace: owner, near/far contact id, requested pin, achieved sole, max residual, ankle angles, active variant, action phase. Assert lateral slide under 1 projected pixel at original 1080p shot throughout feasible stance; height above ground positive during flight in the declared plane convention. Test landing compression followed by recovery.
+6. **Integration.** Use clip::write_fixture via its ignored regeneration test. Preserve original PNGs; include measured counts from SceneData::counts and describe semantics independently in manifest. Keep status provisional pending task 28.
+7. **Verification.** `cargo test --locked -p anim_test_support --test character_clip regenerate_clip_fixture -- --ignored`; `cargo test --locked -p anim_test_support --test character_clip`; review git diff for only expected generated changes. Test removing one lock, moving one target and removing one leg binding separately.
+8. **Expected result.** Builder reproduces committed artifacts, animation travels, pixels and trace distinguish grounded from airborne intervals.
+9. **Complete when** A reviewer can point to an exact planted, passing, running, airborne, touchdown and recovered frame.
+
+## 10. Persist authored choreography and attachments
+
+1. **Objective.** Create an optional, versioned scene-owned CombatData with complete operands.
+2. **Prerequisites.** 03.
+3. **Files.** `crates/anim_project/src/{scene.rs,schema/mod.rs}`, create `crates/anim_project/src/schema/combat.rs`; `crates/anim_commands/src/{command.rs,registry.rs}`, create `crates/anim_commands/tests/combat_commands.rs`; read `crates/anim_combat/src/types.rs`.
+4. **Procedure.** Use UUID-keyed BTreeMaps for participants(owner node + rig), weapons(entity node, owner, tip local offset, anchor socket, capsules, trail), grips, action records, shared contact markers, timing links, authored free trajectories and reaction envelopes. Persist the existing combat record field semantics, excluding runtime flags like events_emitted. Direction, impulse, recovery duration and bone-angle envelope must be explicit for corresponding reaction kinds. Arcs/trajectories reference time-keyed planar position/angle samples. Include optional second hand effector, accepted root corrections and typed body capsules attached to bones. Contact cue ids reference existing EventDefinition templates; combat is the sole scheduler of its marker occurrence. Preserve unrelated explicit event times.
+5. **Reference implementation.** Wire types use project-owned arrays and IDs; domain adapter converts once on load (same UUID bytes). Omit empty section; version 1. Reject unknown members, reference cycles, mismatched grip.weapon, missing sockets/tips, negative radii, overlapping exclusive actions, invalid transitions and contradictory timing links. Validate entire replacement in `set_combat_sequence` command plus atomic replacement/removal of registries via `set_combat_data`.
+6. **Integration.** Validate in schema::validate_document; registry and exact inverse through CommandProcessor; keep project free of anim_combat imports.
+7. **Verification.** `cargo test --locked -p anim_commands --test combat_commands`. Build one weapon, two distinct participant and scene-node UUIDs. Save/load/edit/undo; unknown actor/action reference or deleting a used grip fails without mutation.
+8. **Expected result.** A saved sequence unambiguously identifies the two actors, props, times, positions and visual/cue assets.
+9. **Complete when** Reopening reconstructs all operands without global registries or fabricated defaults.
+
+## 11. Compile action timing and exact occurrence identities
+
+1. **Objective.** Make frame windows, trigger events and timing links predictable for seek and subframe sampling.
+2. **Prerequisites.** 06, 10.
+3. **Files.** `crates/anim_combat/src/{types.rs,combat/mod.rs,combat/ordering.rs,combat/paired_tracks.rs,weapon/actions.rs,error.rs}`, `crates/anim_combat/tests/combat_truth.rs`; create `crates/anim_combat/src/combat/timeline.rs`.
+4. **Procedure.** Compile validated actions once. Call apply_timing_links to detect cycles, then traverse DAG in topological order, id-sorted ready set. effectiveStart(target)=effectiveStart(source)+offset (rational frame units). Multiple incoming requirements must agree. Use valid_transition table per weapon in effective-time order. Distinguish active [start,start+duration) intervals from once-only entry, release and reaction triggers; zero-duration marker triggers once. Provide a new rich per-interval event API with source action/participant/weapon/marker/cue definition and exact FramePos. Keep the current per-frame build_frame_events contract for callers that need window occupancy, repair lossy f64 membership/hash with a versioned change.
+5. **Reference implementation.** Trigger ownership: initial tick includes time 0; for k>0 take (time(k−1), time(k)]. ID = truncated domain_hash over fixed-size sequence/participant/action/marker UUID bytes + event role + canonical numerator/denominator at authored onset. Use length-prefix for variable-size fields. No per-output-frame float bits. Sort internal triggers by (authored time,participant,action,role ordinal,marker id). Map to actual participant.entity and preserve id through adapters.
+6. **Integration.** Give step_weapon_state a new typed record-aware entry point supplying IDs and prior state. Keep or deprecate insufficient signatures with an explicit error for legacy callers; use new API exclusively in runtime. Change stub tests only when their replacement behavior is exercised.
+7. **Verification.** `cargo test --locked -p anim_combat --test combat_truth`; `cargo test --locked -p anim_combat --lib`. Chain C→B→A with IDs in reverse order, diamond conflict, simultaneous block and clash, 3-tick window, tick zero, shuffled authoring, two very close rationals indistinguishable as f64.
+8. **Expected result.** Three active ticks produce exactly one entry cue. Linked actions acquire exact expected starts regardless of map ordering.
+9. **Complete when** A mutant using window-membership as trigger or participant UUID as node address fails.
+
+## 12. Connect attachments, reactions and combat state to simulation
+
+1. **Objective.** Publish posed participants and props on the same tick as their actions.
+2. **Prerequisites.** 07, 10, 11.
+3. **Files.** `crates/anim_sim/{Cargo.toml,src/stages/mod.rs,src/state.rs,src/checkpoint.rs,src/step.rs,src/events.rs}`, create `crates/anim_sim/src/stages/combat.rs` and `crates/anim_sim/tests/combat_replay.rs`; `crates/anim_combat/src/{weapon/attachment.rs,combat/reactions.rs,combat/anti_penetration.rs,combat/root_align.rs,combat/manual_override.rs}`, `tools/unlinked_crates_allowed.txt`, `Cargo.lock`.
+4. **Procedure.** Add sim → combat. At tick k compile active actions/reaction offsets from T11. Apply accepted root overrides and authored reaction deltas before T07's body solve. Resolve dominant hand socket from final character, call resolve_weapon_attachment using real registries. For blended attachments take the authored free/trajectory pose at blend start, interpolate translation/depth/scale and shortest angle to attached transform. For detached evaluate trajectory at k. For second hand project actual prop anchor as a secondary IK target, solve only off-hand chain once, refresh sockets, keep dominant hand fixed. Manual pose overrides win by authored field; do not apply an automatic proposal twice.
+5. **Reference implementation.** For Hit/Block, animate authored bone-angle offsets with weight=intensity×clamped envelope. For Dodge/Knockback, consume typed direction/displacement or impulse/duration from T10; use exact action-relative time and bounded recovery. Compute tip and capsule endpoints by transform, use check_anti_penetration on world coordinates. Use unit/uniform simulation scale for capsule radii in v1. Log depth and separation direction; zero-distance fallback axis from stable capsule orientation. Auto-separation only when saved auto_resolve enables it, bounded by saved distance/pass caps, manual pins protected. Rerun affected participants and attachments after accepted corrections. Never mutate project data in step.
+6. **Integration.** Store current prop pose/tip, reaction/recovery, active IDs and bounded trail history in optional checkpoint block following T07. Extend SimulationFrame and T08 lookup for weapon nodes. Remove combat allowlist entry with the live edge. Version SIMULATION_INPUT_VERSION if compiled schedule changes; distinguish envelope rejection from inactive-scene state-byte stability.
+7. **Verification.** `cargo check -p anim_sim`; `cargo test --locked -p anim_sim --test combat_replay`. Test a rotated socket with nonzero local offset, detached non-origin start blending across ±π, visible reaction then recovery, contact through seek, distinct participant IDs. Disable auto-correction and assert roots identical.
+8. **Expected result.** Frame and checkpoint restore contain identical participant, weapon and reaction state.
+9. **Complete when** Unlinking attachment or reaction from step_once fails the product-path test.
+
+## 13. Route authored contact cues into audio and effects
+
+1. **Objective.** Deliver one audible/visible cue per authored contact in full and partial exports.
+2. **Prerequisites.** 11, 12.
+3. **Files.** `crates/anim_sim/src/{events.rs,stages/combat.rs}`, `crates/anim_scene/src/events.rs`, `crates/anim_export/src/execution.rs`, `crates/anim_headless/tests/export_pipeline.rs`, `crates/anim_sim/src/{particles.rs,steps/vfx_step.rs}`.
+4. **Procedure.** Expose deterministic compiled trigger data from SimulationContext. Adapt cue definition asset/parameters to the same AudioCue shape composed by audio_cues_before; merge/deduplicate by stable occurrence id before offline mixing, preserving cues that start before range.start but overlap. Extend schedule compilation for effect cue events with exact ceil(t×tickRate) and real emitter ID. Use the existing emission path once; if an impact effect is attached to a prop, resolve its origin from the T12 posed point for this tick before emission. Keep effective time for audio at authored sample, even between ticks. Merge/sort once before dispatch. Preserve non-combat schedule order.
+5. **Reference implementation.** At 24 fps / 48 kHz a marker at frame 3.5 starts at PCM sample 7000. Cue lasting 3000 samples is still audible at start of frame 4 (offset 1000 into cue). Author a distinctive stereo impulse pattern spanning this boundary. Verify exactly one impact sprite and one audio onset.
+6. **Integration.** Feed video events from T11 and offline audio from the same compiled trigger list. Reorder only affected feature-scene staging if current emitters consume pre-solve positions. Keep original step ordering for legacy scenes.
+7. **Verification.** `cargo test --locked -p anim_headless --test export_pipeline combat_cue`; `cargo test --locked -p anim_sim --test combat_replay`. Add `combat_cue_overlaps_subrange` and a missing cue asset case. Compare decoded PCM exactly for a lossless audio codec.
+8. **Expected result.** Source timing and visual impact correlate at the authored contact across repeated/partial exports.
+9. **Complete when** Removing cue-to-mixer or cue-to-emitter connection independently causes an assertion failure.
+
+## 14. Draw the prop trail in the existing sorted scene
+
+1. **Objective.** Make the trail follow the evaluated tip including subframe motion.
+2. **Prerequisites.** 08, 12.
+3. **Files.** `crates/anim_combat/src/weapon/trail.rs`, `crates/anim_sim/src/{state.rs,stages/combat.rs,checkpoint.rs}`, `crates/anim_render/src/{draw_list.rs,device.rs,passes/ordered_2d.rs,passes/mod.rs}`, `crates/anim_vfx/src/stylized/sword_trail.rs`, `crates/anim_headless/tests/export_pipeline.rs`.
+4. **Procedure.** Append one scene-space tip sample per fixed tick while enabled. Bound deque by authored max_points and age. Clear on discontinuity/detach policy specified in scene, skip coincident positions. Fix sample_trail's frame_pos_to_f64 dt (currently frame units despite its comment) with a rate-aware path using FrameRate::time_of, reject decreasing times; match legacy API via explicit unit policy. Validate width >0 and consistent clamp bounds. For each point pair make ribbon vertices p±0.5*width*unitPerp(tangent); skip zero-length tangents, join with bounded bevels. Stable index order; fade opacity by authored age. Reuse sword_trail tessellation if it implements that geometry from samples.
+5. **Reference implementation.** Publish geometry with explicit draw key (weapon entity, reserved draw_index) on the prop's painter layer. Allocate/bind actual per-frame vertex/index buffers, submit in sorted slot order; a CPU arena or pass log alone is insufficient. Count memory via renderer's allocator. Two samples minimum, empty on stop when completely faded.
+6. **Integration.** Use time/pose that produced the prop; replay restores bounded history. Connect the actual ordered pass and device pipeline before declaring a visible trail.
+7. **Verification.** `cargo test --locked -p anim_combat --lib`; `cargo test --locked -p anim_headless --test export_pipeline combat_trail`. Render a bright curved trail and occluding foreground card. Assert pixels on curve, missing behind card, absent with disabled trail, same after mid-window warm-up.
+8. **Expected result.** Trail lies behind the foreground and moves if only the grip offset changes.
+9. **Complete when** Width at same physical speed agrees at two tick rates within documented quantization.
+
+## 15. Define mesh binding and a CPU skinning reference
+
+1. **Objective.** Give body artwork an optional indexed weighted mesh with a numerical reference.
+2. **Prerequisites.** 08.
+3. **Files.** Create `crates/anim_project/src/schema/skin.rs`, `crates/anim_render/src/skinning.rs`, `crates/anim_render/tests/skin_reference.rs`; `crates/anim_project/src/{schema/mod.rs,schema/character.rs}`, `crates/anim_render/src/lib.rs`.
+4. **Procedure.** Per bound art node store bind-local XY, local UV [0,1] for trimmed cell, triangle indices, sorted bone IDs and 1–4 weights per vertex. Store inverse binds derived once from canonical rest hierarchy and rest art transform, never from clip frame zero if it has a pose. Canonical influence matrix = inverse(restBoneWorld) × restArtWorld. Validate index range, distinct vertices/nonzero area, finite weights >0 summing to 1 within 1e-6, no duplicate influences, deform-enabled bones of same owner, finite nonsingular bind matrices. Reject overflow against adapter/configured buffer limits before allocation. No skin field means rigid.
+5. **Reference implementation.** Reference vertex pWorld = Σ wᵢ · solvedBoneWorldᵢ · inverseBindᵢ · [x,y,1]. At rest output = restArtWorld·p for every vertex. Depth follows the art layer plus agreed bone depth delta. One-bone weight 1 matches rigid, without a second art transform. Previous position uses previous submitted pose with same topology or current on invalidation.
+6. **Integration.** Include mesh data in T04 binding replace command; keep runtime weights immutable/shareable. Use normalized weights only after accepting within tolerance; normalize once in canonical order.
+7. **Verification.** `cargo test --locked -p anim_render --test skin_reference`; `cargo test --locked -p anim_project --test character_schema`. Two translated bones (+2,0),(0,+4), weights .25/.75 at bind origin → (.5,3). Test 90° rotation around off-center pivot, bad weight sum, singular bind and two owners.
+8. **Expected result.** Exact vertex positions/UVs available for rendering; invalid mesh rejected before GPU work.
+9. **Complete when** Numerical oracle fails if inverse bind is omitted or bone transform applied twice.
+
+## 16. Render weighted meshes in order with stable UVs
+
+1. **Objective.** Rasterize the weighted geometry and avoid deformation seams.
+2. **Prerequisites.** 15.
+3. **Files.** `crates/anim_render/src/{skinning.rs,device.rs,draw_list.rs,passes/mod.rs,passes/ordered_2d.rs,shaders/ordered_2d.wgsl,texture.rs}`, `crates/anim_render/tests/skin_reference.rs`, `crates/anim_headless/tests/export_pipeline.rs`.
+4. **Procedure.** Use CPU linear blend skinning for v1 from T15; GPU rasterizes dynamically positioned vertices. One reusable grow-only vertex/index allocation per renderer generation; checked offsets, bounded sizes, upload used range once/frame. Vertex POD fields current world XYZ, previous XYZ, local UV; indices u32 triangle list. Create mesh pipeline with an explicit vertex layout; reuse group 0/1/2, generated instance block, alpha rules and texture sampling. Use local UV mapped through atlas uv_rect. Keep typed geometry keyed by entity/draw_index outside Copy DrawItem if needed. In ordered loop choose quad draw_item_slot or set mesh pipeline/vertex/index and draw_indexed with instance range slot..slot+1. Restore proper pipeline/bindings on next switch.
+5. **Reference implementation.** New mesh vertex entry takes world coordinates directly. Rigid vertex entry continues taking generated CORNERS2D. Preserve scene depth compare, NoWrite for painter order, crop from restArt not full 1024×1536. Test switching mesh→quad→mesh. For any later MRT mesh pass reuse the same current/previous vertices; for ordered art expose explicit depth/velocity via T23 if post needs it.
+6. **Integration.** Reuse trimmed Itachi cloak with a deliberately small grid and artist-authored bone weights, e.g. top row torso only, hem mixed with hip bone. Use command JSON and fixture builder. No claim that rigid cutouts automatically contain mesh weights.
+7. **Verification.** `cargo test --locked -p anim_render --test skin_reference`; `cargo test --locked -p anim_headless --test export_pipeline weighted_mesh`. Render UV checker, compare center of two triangles to CPU reference, alpha edges to reference at rest, bent hem to rigid control.
+8. **Expected result.** A vertex between two bones takes an intermediate position and checker texture follows it.
+9. **Complete when** Changing a weight moves the predicted exported pixels while adjacent rigid art stays registered.
+
+## 17. Stress deformation and preserve GPU history
+
+1. **Objective.** Bound deformation memory and ensure previous geometry belongs to the displayed pose.
+2. **Prerequisites.** 16.
+3. **Files.** `crates/anim_render/src/{device.rs,draw_list.rs,memory/allocator.rs,skinning.rs}`, `crates/anim_render/tests/extract_pipeline_truth.rs`, `crates/anim_test_support/tests/character_clip.rs`.
+4. **Procedure.** Key history by scene revision, generation and stable mesh key plus topology version. Swap previous vertex data only after successful submission; invalidate on new mesh, seek, cut, resize or device recovery. Explicitly clear stale entries for removed meshes. Reuse stable geometry buffers for static topology. On budget exhaustion follow renderer's existing typed path; no dropping meshes from export. Charge both old and new live buffers during growth until retire/fence.
+5. **Reference implementation.** Cases: frame A submitted, attempted B refused pre-submit, C valid → prev(C)=A. Change index list at constant vertex count → history invalid. End-to-end test with two translucent skins and reversed authored layer order.
+6. **Integration.** Wire into existing Renderer::invalidate_history, resize, PreviousFrameState::record_successful_submission and memory manager. Keep existing no-mesh goldens.
+7. **Verification.** `cargo test --locked -p anim_render`; `cargo test --locked -p anim_test_support --test character_clip`. Count requested bytes across 120 constant-topology frames; after first allocation capacity stays flat.
+8. **Expected result.** Stable memory with fixed mesh count and no ghost triangles after seek.
+9. **Complete when** Simulated failure and resize each recover to expected pixels; actual rendered mesh passes T16 on target GPU.
+
+## 18. Resolve exact face fade weights and preserve strict selection
+
+1. **Objective.** Publish a deterministic blend between deformed base artwork and the winning override.
+2. **Prerequisites.** 08.
+3. **Files.** `crates/anim_project/src/{schema/face_override.rs,schema/mod.rs}`, `crates/anim_scene/src/{face_state.rs,face_cel_override.rs}`, `crates/anim_export/src/{face_gate.rs,execution.rs}`, `crates/anim_headless/tests/export_pipeline.rs`.
+4. **Procedure.** Keep inclusive FaceCelOverride::covers, existing ambiguity refusals, cull masks, legacy selection and keyed L0 strict semantics. Proposed v1 interpretation of CrossFade{frames}: symmetric entry/exit ramps against the base; no extra time beyond the record. Validate positive duration; require a positive-length range for a fade. Resolve weight from absolute project frame position at publication. Carry weight and range in PublishedCelOverride (or carry weight only and test range at producer). Use rational arithmetic through final division. Short ranges may never reach full weight; document and preview that intent. Replace = weight 1 even on a one-frame record.
+5. **Reference implementation.** u = min(1,(at−start)/frames,(end−at)/frames), limited to [0,1]. With [10,18], frames=2, frames 10..18 produce 0,.5,1,1,1,1,1,.5,0. Ties/LOD are resolved first; zero opacity does not bypass missing-image/strict-key diagnostics.
+6. **Integration.** Both publish_face_cel and publish_keyed_face_cel must populate the value. Keep FaceSolveStage blink/LOD advancing exactly once per logical sample. Keep apply_face_deform before face substitution.
+7. **Verification.** `cargo test --locked -p anim_scene`; `cargo test --locked -p anim_headless --test export_pipeline`. Add unit test `fade_range_is_exact` for subframe/short ranges and end points, strict ambiguity/missing key, and seek directly to 11.5 (weight .75).
+8. **Expected result.** Range export yields same selection and weight as full export.
+9. **Complete when** Tests distinguish exact frame units from seconds and an absolute sample from a call-count ramp.
+
+## 19. Composite a full or masked face fade in linear light
+
+1. **Objective.** Produce correct blended pixels even when a partial override culls several transparent parts.
+2. **Prerequisites.** 18.
+3. **Files.** `crates/anim_render/src/{face_draw.rs,device.rs,targets.rs,passes/mod.rs,passes/ordered_2d.rs}`, create `crates/anim_render/src/shaders/face.wgsl` and `crates/anim_render/tests/face_fade.rs`; `crates/anim_headless/tests/export_pipeline.rs`.
+4. **Procedure.** Retain fast paths weight=0 (original), weight=1 (existing apply_face_cel Replace plan). Intermediate weights: build two ordered draw variants of the same already-deformed frame, A=base, B=existing validated replacement/cull outcome. Composite matched linear premultiplied HDR images once before common post/transfer. Render complete ordered context in both variants so interleaved occluding layers remain correct. Same snapshot, sim, face state, camera matrices, lights and output history; no second evaluation or history commit. Draw passes take an explicit target set. Start with two reusable HDR targets, no readback. Count temporary targets in MemoryManager, reuse/release on resize. Declare which variant supplies non-color channels (dominant at .5, invalidate divergent velocity on ownership change).
+5. **Reference implementation.** WGSL fragment: `return mix(textureLoad(base,p,0), textureLoad(replaced,p,0), fade);` in linear premultiplied space. Two source-over draws with independent opacities create an alpha dip. Do not sample an attachment while writing it. Share cameras/slots and render post once; no in-place mutation of caller frame on invalid bindings.
+6. **Integration.** Introduce a frame render recipe for alternate item lists/blend; legacy render_scene delegates to single-list recipe. This same pre-post branch primitive will compose camera transitions. Apply shader using actual pipeline creation and bind group, independently of whether a file named face.wgsl exists.
+7. **Verification.** `cargo test --locked -p anim_render --test face_fade`; `cargo test --locked -p anim_headless --test export_pipeline face_fade`. Reference on interior texels: opaque red→blue .5 = linear (.5,0,.5,1). Include semi-transparent base+foreground, partial mouth mask with visible eye, full mask, atlas padding, same target at both endpoints. Decode actual export and compare with codec tolerance measured against lossless reference.
+8. **Expected result.** Correct alpha and stable foreground; masked parts fade progressively without instantly disappearing at entry.
+9. **Complete when** A single-opacity overlay, sRGB-space mix or skipped face shader each fails a pixel test.
+
+## 20. Extract the shared authored-camera sampler and save advanced inputs
+
+1. **Objective.** Supply identical base lens math to desktop and headless, and a typed wire format for movement.
+2. **Prerequisites.** 01.
+3. **Files.** `crates/anim_headless/src/{camera.rs,cli.rs}`, `crates/anim_camera/src/{lib.rs,motion/mod.rs,motion/rail.rs,spline.rs,track.rs}`, create `crates/anim_camera/src/authored.rs`; `crates/anim_project/src/{schema/camera.rs,schema/mod.rs,scene.rs}`, `crates/anim_commands/src/{command.rs,registry.rs}`, `crates/anim_commands/tests/camera_commands.rs`.
+4. **Procedure.** Move E3 base key conversion, interpolation and view/projection calculation from headless camera::sample into anim_camera::authored. Return camera-owned numeric matrices/pose/lens; retain headless wrapper mapping to ExportError/CameraView. Put view-projection conversion in one function. Save optional versioned per-camera movement settings, ordered shot intervals, subject node IDs, explicit occluding segments, collision collider IDs, named channel overrides, focal target, authored distance keys and post controls. Keep empty maps omitted. Persist layer settings using typed project-side DTOs mirroring concrete config fields (rational for frame/time/FOV, arrays for vectors); exhaustive conversion to MovementConfig in camera, no serde_json::Value bag. Runtime StreamKey/SimTick stay outside saved schema. Validate every enabled layer's inputs, e.g. positive distance, time scales, near/far, focus bounds, valid nodes, finite offsets. Limit overlap to two shots with declared transition.
+5. **Reference implementation.** Map NodeId UUID to stable camera stream id with full-ID domain hash, detect u64 collisions per scene (never UUID low bits alone). Build domain config from versioned wire values; legacy authored track alone invokes exact E3 evaluation. Use SetCamera replacement for per-camera settings and add SetShotBoard with exact inverse for scene-wide edits.
+6. **Integration.** Script commands must survive save/reopen and trigger revision invalidation. Move E3 projection tests with sampler and retain a wrapper test in headless.
+7. **Verification.** `cargo test --locked -p anim_commands --test camera_commands`; `cargo test --locked -p anim_camera`; `cargo test --locked -p anim_headless --test export_pipeline`. Check legacy identity, roll, projection signs, portrait aspect, invalid layers and undo.
+8. **Expected result.** Advanced settings persist and the old camera produces the same sampled matrices.
+9. **Complete when** No renderer or export dependency is introduced into anim_camera.
+
+## 21. Evaluate movement at fixed ticks against real subjects
+
+1. **Objective.** Make each movement layer affect the specified output under actual scene inputs.
+2. **Prerequisites.** 07, 20.
+3. **Files.** `crates/anim_camera/src/movement/{types.rs,config.rs,controller.rs,lead_follow.rs,adaptive_framing.rs,dolly_zoom.rs,speed_ramp.rs,rack_focus.rs,lens.rs}`, `crates/anim_camera/src/authored.rs`, `crates/anim_camera/tests/{movement.rs,camera_truth.rs}`.
+4. **Procedure.** Extend MovementInput with exact shot-relative time, tick duration, canonical impact events, solved subject bounds/velocity, protected channel mask and actual base lens. Derive bounds from T08 transformed art corners and T15 mesh vertices if present (provide at adapter boundary as arrays; camera must not depend on render). At new shot initialize center, base distance/FOV and focus from actual samples. Evaluate active layers in controller's documented order. Feed orbital center from subject, adaptive frame from union bounds, lead offset = subject velocity × authored lead seconds, smooth once per tick. Pick smallest distance/ortho size satisfying both axes and margin. Drive dolly distance from authored keys; FOV = 2 atan(tan(baseFov/2)×baseDistance/newDistance). Rack between authored start/target focus over local duration. Lens preset affects focal settings. Apply continuous overrides last by protected channel. Whip/arc/crane use segment-local elapsed. Freeze last known subject then fade toward base over explicitly saved fallback frames.
+5. **Reference implementation.** Speed ramp retimes the movement curve only. Integrate piecewise-linear positive scale in rational shot time (segment trapezoids) or use analytic integral for chosen curve; scene/action/audio time stays canonical. Velocity = (p−prev)/tickSeconds; angular velocity = axisAngle(qNow×inverse(qPrev))/dt, shortest arc. On first tick/cut history invalid and velocities zero. Use solved impact origin and intensity, with existing authored Note fallback for legacy tests. Reject nonfinite before committing a controller update.
+6. **Integration.** Keep current MovementController entry points where possible, add evaluated-input overload for tests/callers relying on old input. Retain dry_run_at clone semantics; snapshot state plus history and shot entry clock for later replay.
+7. **Verification.** `cargo test --locked -p anim_camera --test movement`; `cargo test --locked -p anim_camera --test camera_truth`. Table-test each layer independently: non-origin subject orbit, subject moves 2 units/s, duration start at frame 48, distance 10→5 with expected FOV, 2× speed with unchanged event tick, different focus targets, ±π rotation. Disable layer as negative control.
+8. **Expected result.** Each enabled layer changes its intended pose, lens or post field at a specified tick; disabled layers preserve base values.
+9. **Complete when** A history-dependent effect repeats after replay and continuous movement does not introduce an accidental cut.
+
+## 22. Supply collision geometry and solve occlusion with tested candidates
+
+1. **Objective.** Resolve camera obstructions from explicit scene geometry and report unsatisfied framing.
+2. **Prerequisites.** 21.
+3. **Files.** `crates/anim_camera/src/movement/{collision.rs,occlusion.rs,controller.rs,types.rs}`, `crates/anim_project/src/schema/{camera.rs,secondary.rs}`, `crates/anim_camera/tests/movement.rs`.
+4. **Procedure.** Distinguish unavailable geometry from a known empty geometry set. Look up declared collider IDs in SceneData.colliders in sorted order; use ColliderShape signed distance for endpoint tests. Use swept movement to prevent tunneling: segment-vs-expanded circle/capsule/half-plane intersections; ellipsoid use transformed unit circle with conservative padding on axes, or bounded conservative advancement with conservative distance lower bound. Return earliest hit; ties by ID. Correct along surface normal by padding and backtrack to last valid point if still inside. Report missing source and apply documented fallback. Preserve depth for planar corrections.
+5. **Reference implementation.** For sight lines, explicit segment occluders in world XY; handle collinear overlap and zero-length rays. Evaluate ordered vertical offset, horizontal after vertical, then authored fallback; test both clearance and sight for each candidate. Return the actual winning XY and diagnostics, not response names synthesized into unit offsets. On total failure keep last safe camera and lower framing weight. Feed chosen point into final pose before history/velocity.
+6. **Integration.** Update present Unsupported tests to retain a missing-input case plus a populated positive case. No geometry may be inferred from arbitrary sprite opacity.
+7. **Verification.** `cargo test --locked -p anim_camera --test movement`; `cargo test --locked -p anim_camera --lib`. Sphere at origin, a segment crossing it with exterior endpoints, nonunit offsets (.25,2.5), coincident start, reordering IDs, unreachable subject, clear ray, blocked fallback. Assert numeric final position and clearance.
+8. **Expected result.** A wall changes final framing predictably and an unsatisfied constraint is diagnosable.
+9. **Complete when** Removing actual collider lookup or substituting +1 offsets fails the tests.
+
+## 23. Publish lens and post channels to rendered pixels
+
+1. **Objective.** Give shutter, rack focus and camera velocity real image-space effects.
+2. **Prerequisites.** 12, 22.
+3. **Files.** `crates/anim_render/src/{camera.rs,draw_list.rs,targets.rs,device.rs,graph.rs,passes/post.rs,passes/post_chain.rs,shaders/post.wgsl,passes/ordered_2d.rs,shaders/ordered_2d.wgsl}`, `crates/anim_camera/src/movement/{post_params.rs,controller.rs}`, create `crates/anim_render/tests/camera_post.rs`.
+4. **Procedure.** Carry typed optional per-camera post data alongside the sampled matrices and exact project FramePos. `render_scene` currently treats frame.tick.0 as a frame index for post; pass the original sample position to resolve_render_post_settings. Keep PINNED_POST_PROFILE when movement post is absent. Do not silently consume arbitrary PostEffectRequest.parameters. Add optional linear view-depth and screen-velocity attachments for visible ordered artwork; v1 use a separate sorted motion/depth prepass with same coverage/alpha rejection to avoid changing existing HDR blend and G5 oracles. Use solved previous mesh/rig and camera matrices, previous-minus-current convention matched to post shader. Preserve transparent edges using alpha-aware weighted sampling. Cut/seek invalidates shutter samples. Set focus/blur shader uniforms through existing generated WGSL layout path.
+5. **Reference implementation.** CoC pixels = clamp(apertureGain * abs(z−focus)/max(z,epsilon),0,configuredCap); aperture 0 bypasses. Add finite capped symmetric taps with depth rejection (prevent near art bleeding into focus plane). Apply DoF in linear HDR before final tone mapping. Shutter scales existing velocity by shutterDegrees/360; at 0 use sharp frame. Never apply transfer twice.
+6. **Integration.** RenderFrame camera post values come from MovementFrame. Full-quality preview uses same post sequence as export. Expose explicit preview-quality downgrade through existing policy. Enable effects only with appropriate data.
+7. **Verification.** `cargo test --locked -p anim_render --test camera_post`. Two high-frequency cards at z=3,9, focus toggled, measure edge contrast on inner texels; test velocity on moving rigid and weighted art, 0° vs 180°, cut reset, ticks_per_frame=4 and a one-frame post interval. Include baseline empty movement profile.
+8. **Expected result.** Changing focal distance changes which card stays sharp, and changing shutter affects only motion.
+9. **Complete when** Both visual tests fail if uniforms are uploaded but the real pipeline ignores them.
+
+## 24. Share frame assembly, camera replay and two-shot compositing
+
+1. **Objective.** Build once and use the same canonical frame recipe in export and desktop.
+2. **Prerequisites.** 19, 21–23.
+3. **Files.** Create `crates/anim_playback/{Cargo.toml,src/lib.rs,src/frame.rs,src/camera.rs,src/face.rs}` and `crates/anim_playback/tests/frame_parity.rs`; `Cargo.toml`, `Cargo.lock`, `crates/anim_export/{Cargo.toml,src/execution.rs,src/pipeline.rs,src/face_gate.rs,src/lib.rs}`, `crates/anim_headless/src/{cli.rs,camera.rs}`, `crates/anim_camera/src/transitions.rs`, `crates/anim_render/src/{device.rs,targets.rs}`, `crates/anim_sim/src/{step.rs,seek.rs}`, `crates/anim_character/src/face/{stage.rs,eval.rs}`.
+4. **Procedure.** Add small workspace library above sim/scene/render/camera/character and below export/app; it cannot depend on export, FFmpeg, winit or editor. Move neutral face oracle/framing/output contracts into it and re-export from anim_export for compatibility. Move StageOracle from CLI, the E3 adapter, FrameSampling's domain math, face selection and rendering recipe there. Map typed playback errors to existing ExportError variants, retaining strict messages. Keep export cancellation, I/O, timing isolation and asset publication in export. Extract in three passes: move old behavior with existing tests green; introduce stateful camera session alongside legacy function pointer; switch both new-shot consumers. Retain legacy CameraSampler for existing constructed ExportJobs including fake samplers in tests.
+5. **Reference implementation.** PlaybackSession owns SimulationContext, current state, per-camera movement/history and face-stage state. At each fixed tick: solve body/combat, gather actual bounds/events, resolve active camera(s), step applicable controllers once. At project frame boundary evaluate shared face performance once; derive per-view LOD/cel selection when two views differ. Separate stochastic blink state from per-view hysteresis so two views do not consume two draws. Snapshot all causal state at coherent ticks incl. shot-local elapsed/history/face; key by document revision, scene, aspect and settings. Simple correct first version for seek: rebuild session from tick zero, then add paired cache checkpoints verified against uncached replay. On failure do not advance session. `prepare_export` remains the shared warm-up entry: extend advance with a tick observer used in normal/warm modes; call it for every intervening tick incl. first frame 0, suppress duplicate evaluations. Where motion vectors/post sample preceding submitted frames, pre-roll the immediately needed render history through the same recipe into offscreen targets; no encoding. First output of range must equal the corresponding full-shot frame. Preserve supported equal project/export frame rate rule.
+6. **Integration.** Cuts naming the same camera still invalidate history. For blends/wipes evaluate two explicitly active cameras on the same solved world; independent previous matrices and view-specific post effects. Composite linear HDR after per-view optical effects, before single output transfer/tone map. HardCut picks incoming on boundary. MatchCut uses continuity check then cut/reset. Linear/radial/iris wipes use normalized pixel coordinates and duration; first/last frames equal outgoing/incoming. Face A/B blends nested inside a camera blend require scheduling scratch targets sequentially with no write/read alias. For inactive shots respect simulate_when_inactive; on re-entry reset or restore by this policy.
+7. **Verification.** `cargo check --workspace --all-targets`; `cargo test --locked -p anim_playback --test frame_parity`; `cargo test --locked -p anim_headless --test export_pipeline`. Test A→A cut, two aspect ratios, N=4, mid-shutter range start, inactive camera with trauma, dual-shot differing LOD and shared blink, wipe endpoints. Compare decoded reference subrange and simulation trace against full play.
+8. **Expected result.** One display call produces a deterministic recipe regardless of caller, including inside a transition.
+9. **Complete when** Bypassing warm-up or sharing one camera history across transition views fails parity.
+
+## 25. Complete action-aware planning and protected edits
+
+1. **Objective.** Implement dry_run, run, replan_all and replan_from with editable persisted outcomes.
+2. **Prerequisites.** 24.
+3. **Files.** `crates/anim_camera/src/{choreography/mod.rs,framing.rs,continuity.rs,transitions.rs}`, `crates/anim_camera/tests/{planner_surface.rs,choreography.rs}`, `crates/anim_playback/src/camera.rs`, `crates/anim_commands/src/{command.rs,registry.rs}`.
+4. **Procedure.** Replace placeholder commands Vec<String> with a typed proposal including camera track and shot board changes, target scene and base revision. Add an immutable planning input spanning requested interval (samples or read-only query supplied by playback); a single SceneSnapshot cannot predict future poses. Preserve old methods as one-sample adapters or migrate all callers in this slice. Gather candidate boundaries from authored cuts, effective contact/action starts and overrides. First sample and explicit cuts are compulsory. Merge derived candidates closer than min_cut_gap_frames; retain higher priority, then earliest time/stable ID. Subject preference: authored subject, active contact pair, active actor, marked beat, stable visible character. Missing subject yields an explicit diagnostic; never choose a hidden arbitrary node.
+5. **Reference implementation.** Union subject bounds, apply DistanceLevel multiplier and fit both axes at output aspect, clamp camera Z. Carry prior camera side across cuts by check_180_crossing unless protected override specifies crossing. Record winners/suppressed rules via ConflictRecord. Split at override entry/exit, preserve only protected channels in range. Deterministic segment IDs from camera and boundary/event ID. rebuild(from) starts with previous adjoining segment for continuity, extends until segment + state match unchanged suffix. Replan-all is correctness reference. `run` validates source revision, applies one CommandProcessor transaction then publishes plan state; failed edit leaves both unchanged. dry_run must neither mutate the planner nor issue commands.
+6. **Integration.** Wire accepted output to SetCamera/SetShotBoard. Never automatically author a plan on opening or scrubbing a scene. Persist manual overrides and restore them on reopening.
+7. **Verification.** `cargo test --locked -p anim_camera --test planner_surface`; `cargo test --locked -p anim_camera --test choreography`. Change earlier stub expectations to observable positive results; test preserved manual FOV, contact framed at two aspects, min gap, conflicting protected cut, dry run vs committed output, failed transaction, undo, partial vs full replan.
+8. **Expected result.** Animator receives reviewable stable proposals that survive save/undo/redo.
+9. **Complete when** Running plan twice on identical inputs requires no further document edits.
+
+## 26. Drive a preview session from document and transport
+
+1. **Objective.** Feed the live project to the shared playback library with revision-safe caching.
+2. **Prerequisites.** 24.
+3. **Files.** `crates/anim_editor/{Cargo.toml,src/lib.rs,src/session.rs,src/transport.rs}`, `crates/anim_app/{Cargo.toml,src/main.rs}`, create `crates/anim_app/src/preview.rs`, `crates/anim_playback/tests/frame_parity.rs`.
+4. **Procedure.** Expose read-only Arc<ProjectDocument> and transport/quality/revision together from EditorSession, caching the document clone by revision. Acquire mutex only to clone data, release before evaluation/GPU work. Add optional app `--project PATH` and optional scene ID; load using same document reader/asset-store parent convention as CLI. No input keeps current blank-session launch. Keep a playback session per selected scene/revision. Advance to desired project frame. Repeated redraw of paused frame uses cached output; backward seek/undo rebuilds or restores a matching checkpoint. Space toggles play/pause; arrow keys step paused frames; stop at scene end. Use audio preview clock when available; a monotonic UI clock requests target frames but never supplies solver dt.
+5. **Reference implementation.** For missed UI frames, evaluate skipped canonical ticks and required face/camera history. Quality changes affect resolution/post policy only; preview at full quality and equal aspect uses export-equivalent camera, atlas and scene recipe. Include scene id, output size and quality in render cache key. Preserve same asset validation as exporter.
+6. **Integration.** On edit use CommandSink/CommandProcessor and invalidate old playback generation. Do not expose mutable ProjectDocument to panels. Display actionable errors from missing assets, invalid camera or refused solve.
+7. **Verification.** `cargo test --locked -p anim_editor`; `cargo test --locked -p anim_playback --test frame_parity`; `cargo test --locked -p anim_app`. Test play 0→8, pause+5 redraws, seek 2→8, undo camera edit while paused, load missing asset. Compare numeric matrices, face selection and frame tick with shared export reference.
+8. **Expected result.** Repeated paused redraw consumes zero solver ticks; undo restores prior image inputs.
+9. **Complete when** App opens a real project and produces the correct offscreen RenderedScene for its transport position.
+
+## 27. Present the viewport and test it against offline output
+
+1. **Objective.** Replace the redraw loop with a functioning camera viewport.
+2. **Prerequisites.** 25, 26.
+3. **Files.** `crates/anim_app/src/{main.rs,window.rs,preview.rs}`, create `crates/anim_app/src/present.wgsl`; `crates/anim_render/src/{device.rs,targets.rs}`, `crates/anim_editor/src/session.rs`, `crates/anim_headless/tests/export_pipeline.rs`.
+4. **Procedure.** Keep an Arc<Window> with wgpu surface; choose compatible adapter via existing preference and display actual adapter. Request device and configure supported format/extent once. Load packed atlas via renderer.set_atlas, issue shared recipe render, then fullscreen blit RenderedScene.texture into acquired surface view and present. Ensure output texture has TEXTURE_BINDING or use compatible same-format copy if supported. Use a non-sRGB presentation view for already encoded bytes, or decode once in final blit when surface sRGB conversion is unavoidable. Letterbox to project aspect. Add actual camera/shot selector, seek and playback controls via existing input routing; edits use SetCamera, preview selection is transient. Handle Lost/Outdated reconfigure and invalidate history, Timeout skips presentation, OutOfMemory typed stop. Zero-size window suspends surface.
+5. **Reference implementation.** Separate WindowRouter's request-redraw action from redraw-now/present. Only request next on dirty state or playback deadline. On resize update renderer extent/aspect, generation and histories. Never hold a SurfaceTexture across event-loop iterations. Drop device resources and pause cleanly on close.
+6. **Integration.** Capture an offscreen preview before display blit and compare to export's pre-encoder buffer at same size/quality/position. Manual visual check must also exercise a real displayed window; equal offscreen results alone cannot catch a missing present.
+7. **Verification.** `cargo test --locked -p anim_app`; `cargo run --locked -p anim_app -- --project benchmarks/scenes/level3_walk_jump_landing/project.anim.json` (new argument in T26). Check play/pause/step, resize/minimize/restore, seek across cut, modify/undo camera key and verify viewport updates. Compare color card quadrants to catch inversion/double gamma.
+8. **Expected result.** Preview shows the project with the same framing and motion as the exported frames.
+9. **Complete when** A real window presents nonblank pixels, paused CPU does not spin and the verified capture matches full-quality export.
+
+## 28. Run independent release and five-scene production gates
+
+1. **Objective.** Distinguish completed engineering, passing A–E regression fixtures, target hardware results and production approval.
+2. **Prerequisites.** 09, 13, 14, 17, 19, 27.
+3. **Files.** `tools/{benchmark_level3_fixtures.ps1,verify_release.ps1}`, create `tools/verify_level3_production.ps1`, `docs/production/level-3-capability-matrix.md`, `STATUS.md`, `HANDOVER.md`; use `benchmarks/scenes/level3_walk_jump_landing/`, create `benchmarks/scenes/{level3_basic_weapon_attack,level3_two_character_exchange,level3_dodge_roll_expression,level3_cinematic_reaction}/` with project.anim.json, manifest.json, referenced asset objects and review record for each.
+4. **Procedure.** Build one scene at a time. Walk/run/jump uses T09. Prop shot uses authored grip, path, measured tip, contact spark and trail. Two-actor exchange uses distinct participant IDs, synchronized contact, block and recovery. Dodge/roll has released feet, controlled root turn and visible expression fade. Cinematic reaction uses at least three depth layers, a tracked close-up, secondary follow-through, camera transition, readable face and timed cue. Provide editable rig/action inputs, exact expected events, pose/foot/socket bounds, reference sample numbers, independent approved frames and hardware limits in manifests. Use representative art; leave human review explicitly pending until provided. Prior fixtures and the supplied partial art pack cannot supply approvals or missing hand/face/second actor drawings.
+5. **Reference implementation.** Implement runner as a wrapper of production CLI and tests: validate actual inputs, run two fresh processes, use seek/replay tests covering these documents (do not feed unfrozen project JSON to `determinism --scene`), compare decoded frame hashes on approved stack and PCM sample-for-sample; compare interior subranges incl. active contact, transition and fade. Record observed counts, peak RSS/DXGI, sampled minimum budget, timings, version/hash of binary, source, codec and adapter. Enforce min(4GiB,dynamic DXGI budget) and configured RAM/VRAM headroom on the target 16GB system; missing samples = incomplete. Assert per-scene semantic evidence separate from self-generated counts. Include a negative control with rig disabled, combat cues suppressed, weights changed and camera frozen, separately.
+6. **Integration.** Keep A–E suite intact and add separate production gate invocation to strict release path. Make nonzero on missing scene, missing review, missing telemetry, mismatch or unsupported capability; print a separate status for valid engineering but pending acceptance. No stale E3 certificate attributed to new commits.
+7. **Verification.** Run the final commands below. Use lossless reference path from export_pipeline and actual codec settings from fixture runner. Verify against independent reference frames, cue samples and user-reviewed shot annotations including action, reaction and expression change.
+8. **Expected result.** Five machine-readable reports plus genuine review records, or a named outstanding requirement per scene. No release readiness claim on missing evidence.
+9. **Complete when** All 5 scenes pass semantics, seek, repeat, resource limits and review on target; A–E and strict release gate pass on the same source.
+
+## Reference contracts and checkpoints inside the larger tasks
+
+These instructions belong to the numbered tasks above. Complete each lettered increment and its check before starting the next. Expressions below are proposed contracts.
+
+### Body data, spaces and time (03–09)
+
+```text
+CharacterBindingV1 {
+  version, rig_uuid, owner: NodeId (or implied map key),
+  bones: map<pivot_node,BoneRest>, sockets: map<uuid,SocketBinding>,
+  chains: map<uuid,ChainBinding>, art: map<art_node,pivot_node>,
+  target_tracks: map<chain_id,ordered Vec<TargetKey>>,
+  contacts: ordered Vec<ContactSpan>, pelvis_correction_limit_world,
+  pose_layers: ordered Vec<PoseLayer>, skins: optional map<art_node,SkinBindingV1>
+}
+ContactSpan = {id, chain, start, end, ground_normal, ground_distance,
+               sole_local_xy, foot_world_angle, explicit_world_pin?, mechanic_phase?}
+TargetKey = {at, world_xy OR target_node_plus_local_offset, orientation, weight, easing}
+PoseLayer = {id, order, weight_keys, bone_mask, per_bone_local_control_keys}
+```
+
+(a) Load empty optional data, then one actual pivot chain. (b) Convert identity-controlled skeleton to the same FK as scene nodes. (c) Add one moving target, then one timed pin. (d) Add multiple chains, masks and phases. Implement mask blending in `crates/anim_character/src/pose/mod.rs`: start from sampled FK, apply layers in (order,id) order; per-bone alpha = layerWeight × maskWeight. Blend XY, scale and depth linearly, rotation by shortest wrapped difference. Hold end keys; an exact key chooses that key. Test a masked arm while independently keyed legs and root keep moving. Validate every target/mask reference before sampling.
+
+Root exercise: owner at (10,2) rotated +90°, two unit links along +X. Target world (9,3) becomes rig-local (1,1). Expected effector world (9,3), or (10,4) in the unbent rest pose. This catches transpose and double-root bugs. Keep nonuniform artwork-child scale out of the skeleton. The actual matrix translation lives in [0][2] and [1][2]. Use `clock.frame_rate.frame_containing(clock.time_of_tick(tick)?)` for an exact subframe. ActionTick(frame) is an authored frame ordinal. Never pass raw subtick 6 as action frame 6 when ticks_per_frame=4. RootKey.time is seconds. Release old pins before acquisition at shared boundaries. Rebuild caches on project revision change. Store a stable span ID alongside each pin so checkpoint restore doesn't reacquire it.
+
+### Combat action semantics and test timeline (10–14)
+
+Use actor P bound to node A, actor Q to node B, prop W to node C, all IDs distinct. Ready→Swing on W starts at frame 2, Ready→Block on Q is linked at +1, shared marker M at 3.5 lasts two frames, cue D carries a distinct audio asset. Check four outputs separately: window occupancy, one-shot cue, posed reaction and recovery.
+
+T11(a) Compile graph/time only, testing shuffled inputs. (b) Compile triggers and their IDs. Preserve combat tuple order separately from the sim schedule's (tick,priority,source,local_seq,occurrence) contract. (c) Validate transitions. In the current table Catch/Clash/Throw have outgoing states with incomplete entry routes. Add Ready→Throw only with a trajectory and Swing/Thrust/Block→Clash only with an authored shared contact. Reject Idle→Clash. For Draw/Sheathe use authored attachment envelope; Idle/Ready/Block hold authored pose. Swing/Thrust compose hand × grip × sampled authored arc. Throw/Drop follow authored free trajectory after release; Catch blends from precisely that pose. Test every action enum in a reachable authored sequence.
+
+T12(a) Rigid attachment first. (b) Blend/detach and off-hand solve. (c) Reaction and correction. (d) Checkpoint round-trip after each new causal field. The existing manual_override::apply_manual_override accepts a string and returns success without applying a stored edit. root_align::accept_root_correction lacks a document writer. Route acceptance through a typed T10 command with contact, affected participant, correction XY and window, preserving exact inverse. Compare pre-accept, accepted and undone root matrices. For visible digit bindings route the published wrist/grip targets to the existing hand solve in `crates/anim_character/src/hand/{solve.rs,grips.rs,contacts.rs}`. Author length/limits, publish digit transforms to bound art, and pass covered prop/hand blockers to face only for their active intervals. Test moving one finger target and check the affected digit rather than all fingers moving together.
+
+T13(a) Compile trigger to AudioCue {definition,occurrence,name,asset,at}; verify partial-range PCM. (b) Compile effect cue and verify actual posed origin. (c) Compare overlap audio and impact pixels. T14(a) Produce trail samples at physical tick times; (b) restore bounded ring; (c) draw and place an occluder over half the curve. Preserve explicit unrelated event times on a template. Reject ambiguous duplicate trigger ownership unless it refers to one shared occurrence.
+
+### Weighted geometry and face compositing (15–19)
+
+Use a 3-column × 2-row mesh in art-local space. UV = (xy+1)/2. Left column wholly bone A, right wholly B, middle 50/50. Translate B by one unit holding A: the middle moves half as far as the right and the left stays fixed. A rigid quad cannot pass this test. Use asymmetric four-color UV art and reference samples strictly inside triangles. Upload once per frame: checked sum of vertex/index counts, validate mesh-local indices, offset by base vertex, grow under budget, upload used ranges and draw each sorted item's span. Avoid staging pointers in immutable frames.
+
+T19(a) Build alternative item lists; test cull slots. (b) Render both into independent HDR targets, same geometry and visible foreground. (c) Bind both to the new shader. (d) Verify final movie with only one tone/output pass. Charge temporary targets to existing GPU budget. DeformMask selects parts; it is not a grayscale image mask. Body depth/motion and atlas layout must agree between branches. Use device::wgsl_source conventions for shared blocks and existing Naga validation tests for GPU ABI changes.
+
+### Camera composition, replay and edit transactions (20–25)
+
+In T20 also persist WP15 MotionLayer records and path-id → ordered spline points in the project-side wire types. Existing helpers: `crates/anim_camera/src/{motion/mod.rs,motion/rail.rs,spline.rs,track.rs}`. T21 samples active spans at exact FramePos boundaries. Apply stable (priority,id) ordering. Transform local offsets by base orientation, subject-relative offsets by the solved subject transform, leave world offsets unchanged. Pan/tilt/roll rotate about their declared axes; truck/pedestal/dolly use local X/Y/Z; zoom drives FOV. Rail uses CatmullRomSpline::new then evaluate_at_distance on authored path-distance keys. Test a path with uneven segment lengths and a moving subject with a stationary base. Ensure one saved orbit/shake instruction is applied once. Check the §30–32 vocabulary in `docs/spec/des_v3.2_extract.txt` for authored units and reference frames.
+
+T23 increments: (a) inspect actual depth under a perspective draw; (b) nonzero velocity for moving ordered artwork and zero across a cut; (c) real shutter effect; (d) focal plane effect; (e) two cameras in T24. Perspective fit distance = max(halfHeight/tan(FOVy/2), halfWidth/(aspect*tan(FOVy/2))) × marginFactor. Orthographic fit height = 2×max(halfHeight,halfWidth/aspect)×marginFactor. Keep near-plane clipping before perspective division. Preserve protected lens keys even when they cause framing conflict; report it.
+
+```text
+T24.A  Extract legacy E3 frame assembly verbatim; old regression suite stays green.
+    B  Add a typed batch of one or two views. Empty authored track map → existing 2D.
+    C  Add tick observer to sim advance/prepare_export for dynamic playback, including
+       zero once and every intervening completed tick. Drawing never advances state.
+    D  At frame boundary advance the face timeline once. Derive view LOD/key from
+       pre-face body bounds and actual camera; keep separate per-view hysteresis.
+    E  Create each view from the same immutable snapshot + solved simulation output.
+    F  Render each view's face fade and optical effects. Mix transitions in linear HDR,
+       then common tone/output. Never interpolate projection matrices for a dissolve.
+    G  Compare first and all later decoded subrange frames with full run, including
+       first-frame shutter. Add paired caches only after zero-origin replay passes.
+```
+
+Warm-up must step movement even when no face oracle exists. Do not hide mutable state in a function pointer or process-wide singleton. Preserve the export validator's equal project/output fps rule; test 24000/1001 as a **project** rate as well as 24/1. For gaze-dependent body motion, drive body from authored targets, then derive face from the solved head, published hand blockers and pre-face camera framing. This breaks the camera/face feedback loop. During two-shot transitions stochastic face performance is shared, view-specific LOD and cel selection are derived independently.
+
+T25 planner tie rules follow RuleSource: protected override, eyeline, screen direction, beat, distance transition, default. Same-priority rule uses stable shot/node IDs. Build one CommandEnvelope::new(document,label,commands); only apply via processor.apply after validation. A read-only playback query supplies future actor poses to the planner. Add a binding for authored subject selection/beat tags rather than selecting a subject by human-readable name or interpreting arbitrary note text.
+
+### Desktop and production checks (26–28)
+
+T27(a) Open a saved project and display one stationary frame. (b) Add timeline stepping and viewport fit. (c) Verify adjacent-frame history, paused repeat and seek. (d) Check restore/resize/device loss. Add an action-router test that RedrawRequested presents once, and a paused clean frame requests no additional redraw. An offscreen test alone misses a failure to present a surface texture.
+
+For T28, implement one scenario per increment. Record which actual action/contact/face/prop/camera controls a reviewer edited in a reopened document and confirm undo. Use missing specialized artwork, missing capabilities and unapproved references as explicit per-scenario outstanding requirements. Engineering work can proceed with small originals or synthetic test art while production evidence awaits representative material.
+
+## Release commands
+
+Future acceptance commands, not results from this planning session. Check native exit status after each command. Keep each run's evidence in a fresh directory.
+
+```powershell
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets
+cargo test --workspace --locked
+cargo build --locked --release -p anim_headless --bin anim_headless
+$runner = Join-Path $env:CARGO_TARGET_DIR 'release\anim_headless.exe'
+$runDir = Join-Path 'D:\spare' ('level3_' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $runDir | Out-Null
+pwsh -NoProfile -File tools/benchmark_level3_fixtures.ps1 -Runner $runner -OutputDirectory (Join-Path $runDir 'fixtures')
+# Proposed T28 script and parameters
+pwsh -NoProfile -File tools/verify_level3_production.ps1 -Runner $runner -OutputDirectory (Join-Path $runDir 'production')
+& "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File tools/verify_release.ps1
+```
+
+Example using the current executable's arguments:
+
+```powershell
+& $runner export --project benchmarks/scenes/level3_walk_jump_landing/project.anim.json --output (Join-Path $runDir 'walk.mov') --frames '0..120' --width 1920 --height 1080 --codec prores-mov --alpha keep --audio none --gpu-telemetry
+ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=width,height,r_frame_rate,nb_read_frames -of json (Join-Path $runDir 'walk.mov')
+```
+
+Expect 120 decoded frames, 1920×1080, 24/1 for that half-open interval. For audio use the profile and PCM extraction in `tools/benchmark_scene.ps1`; count samples using exact rational frame boundaries. Store decoded frame/PCM hashes in addition to container, toolchain, binary and adapter identities. Required strict gate banner: `=== ALL GATES PASSED - release candidate verified ===`, zero SKIPPED. The existing A–E fixture runner does not execute the proposed production verifier.
+
+## Known risks and recovery
+
+| Symptom | First discriminating check | Repair and resume |
+|---|---|---|
+| Cargo cycle | Compare normal dependency trees of sim, character, combat, camera, playback, export. | T02 moves the only actual character→sim type. Camera stays above sim. Playback cannot import export. Test-support dev edges are separate. |
+| Register fails after linking a crate | Inspect named departure and actual non-test caller. | Prune genuinely consumed entries; measure new header counts. Do not pad the allowlist or weaken the counter. |
+| Wrong scale / separated limbs | Inspect owner→pivot→trim child at neutral control and actual keyed pose. | Fix rest × delta, extent, sign, or duplicate owner in T03/T08. |
+| Foot slides or hovers | Compare FK ankle, sole, plane, acquisition tick, saved pin and achieved post-limit pose. | Correct sole offset, target space, acquisition or authored reach budget. Report impossible constraints without stretching shin. |
+| Fresh and replay diverge | Binary search first differing tick; seek exactly onto checkpoint. Inspect body, contact cursor, tip history, face stream and camera history. | Add missing capture/hash/verify/restore field or remove duplicate step. Preserve legacy empty-block encoding. |
+| Silent or repeated contact | Inspect logical trigger count, scheduled ID, AudioCue asset, PCM start. | Move compilation before mix, correct subframe/ceil ownership and deduplicate occurrence identity. |
+| Green GPU unit test, static exported mesh | Trace sorted slot → geometry kind → vertex range → atlas UV → labelled pixels. | Fix actual product draw and pipeline rebinding. Re-run saved-project test. |
+| Dark face edges | Compare linear HDR at weights 0/.5/1 to A/B endpoint renders. | Remove double premultiplication, sRGB interpolation or extra transfer. |
+| Camera diverges on scrub | Inspect shot clock, previous camera state and repeated whole-frame events. | Replay from coherent checkpoint, reset on cut, distinguish tick history from GPU submission history. |
+| Blank preview | Check actual open project, asset root, camera, offscreen pixels, acquired surface, present count. | Repair first failing link in T26–27; reconfigure surface independently of camera math. |
+| Inactive-scene golden moves | Compare authored/sim/draw/pixel hashes at successive boundaries. | Fix first unexpected change. Document intended versioned change with evidence before any baseline update. |
+| Missing GPU/disk/approval | Check adapter probe, build/temp volumes and per-scene report. | Resume CPU work or repair environment; keep specific GPU/human evidence pending. A skipped gate cannot certify production. |
+
+At each task boundary record input revision, tests actually run, failed negative control, measured result and next unmet prerequisite. Proposed API shapes and tolerances are implementation decisions. If an approved reference or spec contract contradicts a proposed example, preserve the evidence and fix the design at the first inconsistent stage.

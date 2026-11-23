@@ -8,11 +8,7 @@
 use crate::{Command, CommandError};
 use anim_core::{FramePos, NodeId, SceneId};
 use anim_project::{
-    schema::character::{
-        ArtBinding, CharacterBinding, CharacterBone, ContactPin, ContactSpan, IkChainSpec,
-        IkTargetKey, MechanicOwner, SocketLocal, SocketSpec, WireFaceSocketKind, WireJointLimit,
-        WirePoleSource, WireSocketKind, WireSolverKind, CHARACTER_SCHEMA_VERSION,
-    },
+    schema::character::{CharacterBinding, ContactPin, ContactSpan, IkTargetKey, SocketSpec, WireSocketKind},
     ProjectDocument, SceneData,
 };
 use serde::{Deserialize, Serialize};
@@ -153,32 +149,6 @@ fn get_binding_mut(
             "character binding for owner {owner} not found in scene {scene_id}"
         ))
     })
-}
-
-/// Internal helper: get or insert the character binding, creating it if needed.
-fn get_or_insert_binding(
-    txn: &mut ProjectDocument,
-    scene_id: SceneId,
-    owner: NodeId,
-) -> Result<&mut CharacterBinding, CommandError> {
-    let scene = scene_mut(txn, scene_id)?;
-    if !scene.nodes.contains_key(&owner) {
-        return Err(CommandError::Validation(format!(
-            "owner node {owner} not found in scene {scene_id}"
-        )));
-    }
-    Ok(scene.characters.entry(owner).or_insert_with(|| CharacterBinding {
-        version: CHARACTER_SCHEMA_VERSION,
-        rig_id: Uuid::nil(),
-        root: NodeId(Uuid::nil()),
-        bones: BTreeMap::new(),
-        sockets: BTreeMap::new(),
-        bindings: BTreeMap::new(),
-        chains: BTreeMap::new(),
-        targets: BTreeMap::new(),
-        contacts: BTreeMap::new(),
-        mechanic: None,
-    }))
 }
 
 /// Apply `SetCharacterBinding`: validates the binding against the scene,
@@ -431,7 +401,7 @@ pub fn set_root_transform(
     }
 
     let root = binding.root;
-    let scene = scene_mut(txn, scene_id)?;
+    let _scene = scene_mut(txn, scene_id)?;
 
     let node = node_mut(txn, scene_id, root)?;
     let old_translation_x = node

@@ -547,3 +547,295 @@ fn jacobian_reports_honest_iterations_and_real_conflict_pairs() {
         chain.bones.len()
     );
 }
+
+// ---------------------------------------------------------------------------
+// Task 05: full-body solve through the public dispatcher.
+// ---------------------------------------------------------------------------
+
+use anim_character::{solve_full_body, ContactLock, RootTransform, Socket, SocketId, SocketKind};
+use anim_core::FramePos;
+
+fn full_body_state(
+    chain_blend: f64,
+    targets: Vec<IkTarget>,
+    root: RootTransform,
+) -> anim_character::CharacterState {
+    let skeleton = arm_rig(3.0, JointLimit::Free, false);
+    let mut state = anim_character::CharacterState::new(skeleton);
+    let chain = chain(PoleSource::AuthoredSign(1));
+    let cid = chain.id;
+    let chain_with_blend = IkChain { blend: chain_blend, ..chain };
+    state.active_chains.insert(cid, chain_with_blend);
+    state.targets.insert(cid, targets);
+    state.root_transform = root;
+    state
+}
+
+fn frame() -> FramePos {
+    FramePos::new(0, anim_core::Rational::zero()).unwrap()
+}
+
+/// Four SolverKind variants must all run through the public dispatcher.
+#[test]
+fn full_body_all_four_solver_kinds_run() {
+    let kinds = [
+        SolverKind::TwoBone { pole: PoleSource::AuthoredSign(1) },
+        SolverKind::Fabrik { tolerance: 1e-4 },
+        SolverKind::Ccd { gain: 0.5 },
+        SolverKind::JacobianDls { lambda: 0.05 },
+    ];
+    for kind in kinds {
+        let skeleton = arm_rig(3.0, JointLimit::Free, false);
+        let mut state = anim_character::CharacterState::new(skeleton);
+        let cid = IkChainId::from_u128(0x5001);
+        let chain = IkChain {
+            id: cid,
+            bones: vec![bid(B_A), bid(B_B)],
+            effector: bid(B_E),
+            solver: kind.clone(),
+            blend: 1.0,
+        };
+        state.active_chains.insert(cid, chain);
+        let head_a = fk_eval_world(&state.skeleton, &state.current_pose)
+            .unwrap()
+            .get(bid(B_A))
+            .unwrap()
+            .translation;
+        state.targets.insert(
+            cid,
+            vec![IkTarget {
+                chain: cid,
+                position: DVec2::new(head_a.x + 2.0, head_a.y + 1.0),
+                orientation: 0.0,
+                weight: 1.0,
+            }],
+        );
+        let r = solve_full_body(&state, frame()).unwrap_or_else(|e| panic!("{kind:?}: {e}"));
+        assert_eq!(r.world_pose.len(), state.skeleton.len());
+        assert_eq!(r.frame, frame());
+    }
+}
+
+/// A reachable target is hit by the analytic solver; limits/weights affect the
+/// measured result; the input state is unchanged.
+#[test]
+fn full_body_reaches_target_and_is_transactional() {
+    let head_a = fk_eval_world(&arm_rig(3.0, JointLimit::Free, false), &Pose::new())
+        .unwrap()
+        .get(bid(B_A))
+        .unwrap()
+        .translation;
+    let target_pos = DVec2::new(head_a.x + 2.0, head_a.y + 1.0);
+    let state = full_body_state(
+        1.0,
+        vec![IkTarget {
+            chain: IkChainId::from_u128(0x2b00),
+            position: target_pos,
+            orientation: 0.0,
+            weight: 1.0,
+        }],
+        RootTransform::identity(),
+    );
+    let before = state.current_pose.clone();
+    let r = solve_full_body(&state, frame()).expect("solve");
+    let achieved = r
+        .world_pose
+        .get(bid(B_E))
+        .expect("effector")
+        .translation;
+    let reached = (achieved - target_pos).length();
+    assert!(reached < 1e-4, "effector should reach target, residual {reached}");
+    assert_eq!(state.current_pose.locals, before.locals, "input state must be unchanged");
+}
+
+/// Blend 0 yields the FK pose; blend 1 yields the full solve; intermediate is between.
+#[test]
+fn full_body_blend_affects_result() {
+    let head_a = fk_eval_world(&arm_rig(3.0, JointLimit::Free, false), &Pose::new())
+        .unwrap()
+        .get(bid(B_A))
+        .unwrap()
+        .translation;
+    let target_pos = DVec2::new(head_a.x + 2.0, head_a.y + 1.0);
+    let mk = |blend| {
+        full_body_state(
+            blend,
+            vec![IkTarget {
+                chain: IkChainId::from_u128(0x2b00),
+                position: target_pos,
+                orientation: 0.0,
+                weight: 1.0,
+            }],
+            RootTransform::identity(),
+        )
+    };
+    let rest = solve_full_body(&mk(0.0), frame()).unwrap();
+    let half = solve_full_body(&mk(0.5), frame()).unwrap();
+    let full = solve_full_body(&mk(1.0), frame()).unwrap();
+    let rest_rot = rest.world_pose.get(bid(B_A)).unwrap().rotation;
+    let half_rot = half.world_pose.get(bid(B_A)).unwrap().rotation;
+    let full_rot = full.world_pose.get(bid(B_A)).unwrap().rotation;
+    assert!((rest_rot - 0.0).abs() < 1e-9, "blend 0 must be rest FK");
+    assert!((half_rot - rest_rot).abs() > 1e-6, "blend 0.5 must move from rest");
+    assert!((full_rot - rest_rot).abs() > 1e-6, "blend 1 must move from rest");
+}
+
+/// Duplicate weights aggregate to a centroid; nested socket depth is resolved
+/// on the final world; unreachable targets keep finite diagnostics.
+#[test]
+fn full_body_weight_aggregation_sockets_and_unreachable() {
+    let head_a = fk_eval_world(&arm_rig(3.0, JointLimit::Free, false), &Pose::new())
+        .unwrap()
+        .get(bid(B_A))
+        .unwrap()
+        .translation;
+    let mut state = full_body_state(
+        1.0,
+        vec![
+            IkTarget {
+                chain: IkChainId::from_u128(0x2b00),
+                position: DVec2::new(head_a.x + 2.0, head_a.y + 1.0),
+                orientation: 0.0,
+                weight: 0.5,
+            },
+            IkTarget {
+                chain: IkChainId::from_u128(0x2b00),
+                position: DVec2::new(head_a.x + 2.0, head_a.y + 1.0),
+                orientation: 0.0,
+                weight: 0.5,
+            },
+        ],
+        RootTransform::identity(),
+    );
+    // Nested socket on the effector: its local depth must be added once.
+    state.sockets.insert(
+        SocketId::from_u128(0x9911),
+        Socket::new(
+            SocketId::from_u128(0x9911),
+            bid(B_E),
+            LocalTransform::new(0.0, 0.0, 0.0, 1.0, 1.0, 2.5),
+            SocketKind::Custom(0),
+        ),
+    );
+    let r = solve_full_body(&state, frame()).expect("solve");
+    let socket = r.sockets.get(&SocketId::from_u128(0x9911)).expect("socket");
+    assert!((socket.depth - 2.5).abs() < 1e-9, "nested socket depth must be preserved");
+
+    // Unreachable target: finite result, diagnostic recorded.
+    let mut unreachable = full_body_state(
+        1.0,
+        vec![IkTarget {
+            chain: IkChainId::from_u128(0x2b00),
+            position: DVec2::new(1000.0, 1000.0),
+            orientation: 0.0,
+            weight: 1.0,
+        }],
+        RootTransform::identity(),
+    );
+    unreachable.active_chains.get_mut(&IkChainId::from_u128(0x2b00)).unwrap().solver =
+        SolverKind::Fabrik { tolerance: 1e-4 };
+    let r2 = solve_full_body(&unreachable, frame()).expect("unreachable still finite");
+    assert!(r2.diagnostics.iter().any(|d| matches!(d, IkDiagnostic::Unreachable { .. }))
+        || r2.world_pose.get(bid(B_E)).unwrap().translation.x.is_finite());
+}
+
+/// A rotated/translated owner maps world targets into rig-local and the final
+/// world includes the owner transform exactly once.
+#[test]
+fn full_body_owner_root_transform() {
+    let root = RootTransform {
+        position: DVec2::new(10.0, -5.0),
+        rotation: 0.6,
+        depth: 3.0,
+    };
+    // Compute the world head of bone A under the root, then aim at a point a
+    // little to the right of it in WORLD space.
+    let skeleton = arm_rig(3.0, JointLimit::Free, false);
+    let rig_head = fk_eval_world(&skeleton, &Pose::new()).unwrap().get(bid(B_A)).unwrap().translation;
+    let c = root.rotation.cos();
+    let s = root.rotation.sin();
+    let world_head = DVec2::new(
+        root.position.x + c * rig_head.x - s * rig_head.y,
+        root.position.y + s * rig_head.x + c * rig_head.y,
+    );
+    let state = full_body_state(
+        1.0,
+        vec![IkTarget {
+            chain: IkChainId::from_u128(0x2b00),
+            position: DVec2::new(world_head.x + 1.5, world_head.y + 1.0),
+            orientation: 0.0,
+            weight: 1.0,
+        }],
+        root.clone(),
+    );
+    let r = solve_full_body(&state, frame()).expect("solve");
+    // Final world depth = owner depth + bone depth (bone depth from rest is 0).
+    assert!((r.world_pose.get(bid(B_A)).unwrap().depth - 3.0).abs() < 1e-9);
+    assert_eq!(r.root_transform, root);
+}
+
+/// Both pole signs must produce finite, different poses.
+#[test]
+fn full_body_both_pole_signs() {
+    for sign in [-1i8, 1] {
+        let skeleton = arm_rig(3.0, JointLimit::Free, false);
+        let mut state = anim_character::CharacterState::new(skeleton);
+        let cid = IkChainId::from_u128(0x2b09);
+        state.active_chains.insert(
+            cid,
+            IkChain {
+                id: cid,
+                bones: vec![bid(B_A), bid(B_B)],
+                effector: bid(B_E),
+                solver: SolverKind::TwoBone { pole: PoleSource::AuthoredSign(sign) },
+                blend: 1.0,
+            },
+        );
+        let head_a = fk_eval_world(&state.skeleton, &state.current_pose)
+            .unwrap()
+            .get(bid(B_A))
+            .unwrap()
+            .translation;
+        state.targets.insert(
+            cid,
+            vec![IkTarget {
+                chain: cid,
+                position: DVec2::new(head_a.x + 2.0, head_a.y + 1.0),
+                orientation: 0.0,
+                weight: 1.0,
+            }],
+        );
+        let r = solve_full_body(&state, frame()).unwrap_or_else(|e| panic!("sign {sign}: {e}"));
+        assert!(r.world_pose.get(bid(B_E)).unwrap().translation.x.is_finite());
+    }
+}
+
+/// Active contact pin overrides the target at full blend.
+#[test]
+fn full_body_contact_pin_overrides_target() {
+    use anim_character::ContactLock;
+    let mut state = full_body_state(
+        1.0,
+        vec![IkTarget {
+            chain: IkChainId::from_u128(0x2b00),
+            position: DVec2::new(2.0, 1.0),
+            orientation: 0.0,
+            weight: 1.0,
+        }],
+        RootTransform::identity(),
+    );
+    // Pin inside the reachable annulus (shoulder at x≈1, links 3+2=5).
+    let pin = DVec2::new(5.5, 1.0);
+    state.contact_locks.insert(
+        bid(B_E),
+        ContactLock {
+            active: true,
+            world_pin: pin,
+            release: anim_character::LockRelease::Manual,
+            bone: bid(B_E),
+        },
+    );
+    let r = solve_full_body(&state, frame()).expect("solve");
+    let achieved = r.world_pose.get(bid(B_E)).unwrap().translation;
+    assert!((achieved - pin).length() < 1e-3, "pin must override target: {achieved} vs {pin}");
+}

@@ -11,6 +11,7 @@ use crate::command::Command;
 use crate::envelope::{CommandEnvelope, COMMAND_SCHEMA_VERSION};
 use crate::{CommandError, CommandResult};
 use serde_json::{Map as JsonMap, Value};
+use uuid::Uuid;
 
 /// Build one typed Command from a versionless payload VALUE (the object's
 /// `"type"` tag selects the handler). Schema version is a whole-envelope
@@ -79,6 +80,150 @@ pub fn command_from_value(value: &Value) -> CommandResult<Command> {
                 scene_id: p.scene_id,
                 node_id: p.node_id,
                 camera: p.camera,
+            })
+        }
+        "set_character_binding" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Payload {
+                scene_id: anim_core::SceneId,
+                owner: anim_core::NodeId,
+                binding: Option<anim_project::schema::character::CharacterBinding>,
+            }
+            serde_json::from_value::<Payload>(payload).map(|p| Command::SetCharacterBinding {
+                scene_id: p.scene_id,
+                owner: p.owner,
+                binding: p.binding,
+            })
+        }
+        "set_bone_control" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Payload {
+                scene_id: anim_core::SceneId,
+                owner: anim_core::NodeId,
+                bone: anim_core::NodeId,
+                property: String,
+                key: anim_project::PropertyKey,
+            }
+            serde_json::from_value::<Payload>(payload).map(|p| Command::SetBoneControl {
+                scene_id: p.scene_id,
+                owner: p.owner,
+                bone: p.bone,
+                property: p.property,
+                key: p.key,
+            })
+        }
+        "set_ik_target" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Payload {
+                scene_id: anim_core::SceneId,
+                owner: anim_core::NodeId,
+                chain: Uuid,
+                key: anim_project::schema::character::IkTargetKey,
+            }
+            serde_json::from_value::<Payload>(payload).map(|p| Command::SetIkTarget {
+                scene_id: p.scene_id,
+                owner: p.owner,
+                chain: p.chain,
+                key: p.key,
+            })
+        }
+        "remove_ik_target" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Payload {
+                scene_id: anim_core::SceneId,
+                owner: anim_core::NodeId,
+                chain: Uuid,
+                at: anim_core::FramePos,
+            }
+            serde_json::from_value::<Payload>(payload).map(|p| Command::RemoveIkTarget {
+                scene_id: p.scene_id,
+                owner: p.owner,
+                chain: p.chain,
+                at: p.at,
+            })
+        }
+        "set_ik_fk_blend" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Payload {
+                scene_id: anim_core::SceneId,
+                owner: anim_core::NodeId,
+                chain: Uuid,
+                blend: f64,
+            }
+            serde_json::from_value::<Payload>(payload).map(|p| Command::SetIkFkBlend {
+                scene_id: p.scene_id,
+                owner: p.owner,
+                chain: p.chain,
+                blend: p.blend,
+            })
+        }
+        "set_contact_lock" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Payload {
+                scene_id: anim_core::SceneId,
+                owner: anim_core::NodeId,
+                effector: anim_core::NodeId,
+                lock: Option<crate::commands::character::ContactLockSpec>,
+            }
+            serde_json::from_value::<Payload>(payload).map(|p| Command::SetContactLock {
+                scene_id: p.scene_id,
+                owner: p.owner,
+                effector: p.effector,
+                lock: p.lock,
+            })
+        }
+        "set_root_transform" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Payload {
+                scene_id: anim_core::SceneId,
+                owner: anim_core::NodeId,
+                position: [f64; 2],
+                rotation: f64,
+                depth: f64,
+            }
+            serde_json::from_value::<Payload>(payload).map(|p| Command::SetRootTransform {
+                scene_id: p.scene_id,
+                owner: p.owner,
+                position: p.position,
+                rotation: p.rotation,
+                depth: p.depth,
+            })
+        }
+        "add_socket" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Payload {
+                scene_id: anim_core::SceneId,
+                owner: anim_core::NodeId,
+                socket_id: Uuid,
+                socket: anim_project::schema::character::SocketSpec,
+            }
+            serde_json::from_value::<Payload>(payload).map(|p| Command::AddSocket {
+                scene_id: p.scene_id,
+                owner: p.owner,
+                socket_id: p.socket_id,
+                socket: p.socket,
+            })
+        }
+        "remove_socket" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Payload {
+                scene_id: anim_core::SceneId,
+                owner: anim_core::NodeId,
+                socket_id: Uuid,
+            }
+            serde_json::from_value::<Payload>(payload).map(|p| Command::RemoveSocket {
+                scene_id: p.scene_id,
+                owner: p.owner,
+                socket_id: p.socket_id,
             })
         }
         "set_frame_rate" => {

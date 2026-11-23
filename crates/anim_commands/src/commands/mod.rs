@@ -4,6 +4,7 @@
 //! implemented directly in `crate::command`.
 
 pub mod actions;
+pub mod character;
 pub mod face;
 pub mod timing;
 pub mod vfx;

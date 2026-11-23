@@ -1,0 +1,667 @@
+//! Character command round-trip and rejection tests (blueprint task 04).
+//!
+//! These tests mirror the camera command tests: dispatch each command
+//! through the registry, apply, undo, redo, and verify the inverse
+//! restores the exact previous state. Invalid operations must leave the
+//! document unchanged.
+
+use anim_commands::envelope::CommandEnvelope;
+use anim_commands::{registry, CommandProcessor, commands::character::set_character_binding};
+use anim_core::{FramePos, FrameRate, NodeId, Rational, SceneId};
+use anim_project::schema::character::{
+    CharacterBinding, CharacterBone, ContactPin, ContactSpan, IkChainSpec, IkTargetKey,
+    MechanicOwner, SocketLocal, SocketSpec, WireFaceSocketKind, WireJointLimit,
+    WirePoleSource, WireSocketKind, WireSolverKind, CHARACTER_SCHEMA_VERSION,
+};
+use anim_project::{
+    canonical_json, NodeData, ProjectDocument, PropertyValue,
+    SceneData,
+};
+use std::collections::BTreeMap;
+use uuid::Uuid;
+
+fn base_doc() -> ProjectDocument {
+    let doc = ProjectDocument::new(FrameRate::new(24, 1).unwrap());
+    doc
+}
+
+fn scene(name: &str) -> SceneData {
+    SceneData::new(name)
+}
+
+fn pivot(node: u128) -> NodeId {
+    NodeId::from_u128(node)
+}
+
+fn rest(x: f64, y: f64, rot: f64, depth: f64) -> anim_project::schema::character::BoneRest {
+    anim_project::schema::character::BoneRest { x, y, rotation: rot, depth }
+}
+
+fn bone(
+    parent: Option<NodeId>,
+    rest: anim_project::schema::character::BoneRest,
+    length: f64,
+    limit: WireJointLimit,
+    deform: bool,
+) -> CharacterBone {
+    CharacterBone { parent, rest, length, limit, deform }
+}
+
+fn socket_local(x: f64, y: f64, rot: f64, sx: f64, sy: f64, depth: f64) -> SocketLocal {
+    SocketLocal { x, y, rotation: rot, scale_x: sx, scale_y: sy, depth }
+}
+
+fn valid_binding(owner: NodeId, root: NodeId, thigh: NodeId, shin: NodeId, foot: NodeId) -> CharacterBinding {
+    let mut binding = CharacterBinding {
+        version: CHARACTER_SCHEMA_VERSION,
+        rig_id: Uuid::from_u128(1),
+        root,
+        bones: BTreeMap::new(),
+        sockets: BTreeMap::new(),
+        bindings: BTreeMap::new(),
+        chains: BTreeMap::new(),
+        targets: BTreeMap::new(),
+        contacts: BTreeMap::new(),
+        mechanic: None,
+    };
+
+    binding.bones.insert(root, bone(None, rest(0.0, 0.0, 0.0, 0.0), 0.0, WireJointLimit::Fixed, false));
+    binding.bones.insert(thigh, bone(Some(root), rest(0.0, 5.0, 0.0, 0.0), 5.0, WireJointLimit::Revolute { min: -0.5, max: 0.5 }, true));
+    binding.bones.insert(shin, bone(Some(thigh), rest(0.0, 5.0, 0.0, 0.0), 5.0, WireJointLimit::Revolute { min: -0.1, max: 0.0 }, true));
+    binding.bones.insert(foot, bone(Some(shin), rest(0.0, 3.0, 0.0, 0.0), 3.0, WireJointLimit::Revolute { min: -0.3, max: 0.3 }, true));
+
+    let chain_id = Uuid::from_u128(0xDEAD_BEEF_0000_0000_0000_0000_0000_0001);
+    binding.chains.insert(
+        chain_id,
+        IkChainSpec {
+            bones: vec![thigh, shin],
+            effector: foot,
+            solver: WireSolverKind::TwoBone { pole: WirePoleSource::AuthoredSign(1) },
+            blend: 1.0,
+        },
+    );
+
+    binding.targets.insert(
+        chain_id,
+        vec![
+            IkTargetKey { at: FramePos::from_f64(0.0), x: 1.0, y: 0.0, orientation: 0.0, weight: 1.0, node: None },
+            IkTargetKey { at: FramePos::from_f64(12.0), x: -1.0, y: 0.0, orientation: 0.0, weight: 1.0, node: None },
+        ],
+    );
+
+    binding.contacts.insert(
+        foot,
+        vec![ContactSpan {
+            start: FramePos::from_f64(0.0),
+            end: FramePos::from_f64(24.0),
+            normal_x: 0.0,
+            normal_y: 1.0,
+            plane_distance: 0.0,
+            pin: Some(ContactPin { x: 0.0, y: 0.0 }),
+        }],
+    );
+
+    binding.sockets.insert(
+        Uuid::from_u128(0xFEED_FACE_0000_0000_0000_0000_0000_0001),
+        SocketSpec {
+            bone: foot,
+            local: socket_local(0.0, 0.0, 0.0, 1.0, 1.0, 0.0),
+            kind: WireSocketKind::Foot { is_left: true },
+        },
+    );
+
+    binding
+}
+
+fn apply(processor: &mut CommandProcessor, cmd: anim_commands::Command) -> Result<anim_commands::CommandOutcome, anim_commands::CommandError> {
+    processor.apply(CommandEnvelope::new(
+        &processor.document().clone(),
+        "test",
+        vec![cmd],
+    ))
+}
+
+#[test]
+fn set_character_binding_round_trips() {
+    let mut document = base_doc();
+    let scene_id = SceneId::from_u128(1);
+    let owner = pivot(0x1000);
+    let root = pivot(0x1100);
+    let thigh = pivot(0x1200);
+    let shin = pivot(0x1300);
+    let foot = pivot(0x1400);
+
+    let mut sc = scene("character");
+    for (id, n, p) in [
+        (owner, "owner", None),
+        (root, "root", Some(owner)),
+        (thigh, "thigh", Some(root)),
+        (shin, "shin", Some(thigh)),
+        (foot, "foot", Some(shin)),
+    ] {
+        sc.nodes.insert(id, NodeData { name: n.into(), parent: p, asset: None, properties: BTreeMap::new() });
+    }
+    document.scenes.insert(scene_id, sc.clone());
+
+    let mut processor = CommandProcessor::new(document);
+    let binding = valid_binding(owner, root, thigh, shin, foot);
+
+    // Construct payload directly to ensure proper Uuid serialization
+    #[derive(serde::Serialize)]
+    struct SetCharacterBindingPayload {
+        #[serde(rename = "type")]
+        type_: &'static str,
+        scene_id: SceneId,
+        owner: NodeId,
+        binding: CharacterBinding,
+    }
+    let payload = SetCharacterBindingPayload {
+        type_: "set_character_binding",
+        scene_id,
+        owner,
+        binding,
+    };
+    let cmd = registry::command_from_value(&serde_json::to_value(&payload).unwrap()).unwrap();
+    apply(&mut processor, cmd).unwrap();
+
+    let saved_scene = processor.document().scenes[&scene_id].clone();
+    assert!(saved_scene.characters.contains_key(&owner));
+
+    processor.undo().unwrap();
+    assert!(!processor.document().scenes[&scene_id].characters.contains_key(&owner));
+
+    processor.redo().unwrap();
+    assert_eq!(processor.document().scenes[&scene_id], saved_scene);
+}
+
+#[test]
+fn set_character_binding_remove_clears() {
+    let mut document = base_doc();
+    let scene_id = SceneId::from_u128(1);
+    let owner = pivot(0x2000);
+    let root = pivot(0x2100);
+    let thigh = pivot(0x2200);
+    let shin = pivot(0x2300);
+    let foot = pivot(0x2400);
+
+    let mut sc = scene("character");
+    for (id, n, p) in [
+        (owner, "owner", None),
+        (root, "root", Some(owner)),
+        (thigh, "thigh", Some(root)),
+        (shin, "shin", Some(thigh)),
+        (foot, "foot", Some(shin)),
+    ] {
+        sc.nodes.insert(id, NodeData { name: n.into(), parent: p, asset: None, properties: BTreeMap::new() });
+    }
+    document.scenes.insert(scene_id, sc.clone());
+
+    let mut processor = CommandProcessor::new(document);
+    let binding = valid_binding(owner, root, thigh, shin, foot);
+
+    // Construct payload directly to ensure proper Uuid serialization
+    #[derive(serde::Serialize)]
+    struct SetCharacterBindingPayload {
+        #[serde(rename = "type")]
+        type_: &'static str,
+        scene_id: SceneId,
+        owner: NodeId,
+        binding: CharacterBinding,
+    }
+    let payload = SetCharacterBindingPayload {
+        type_: "set_character_binding",
+        scene_id,
+        owner,
+        binding,
+    };
+    let cmd = registry::command_from_value(&serde_json::to_value(&payload).unwrap()).unwrap();
+    apply(&mut processor, cmd).unwrap();
+    assert!(processor.document().scenes[&scene_id].characters.contains_key(&owner));
+
+    // Remove by sending None
+    let cmd = registry::command_from_value(&serde_json::json!({
+        "type": "set_character_binding", "scene_id": scene_id, "owner": owner, "binding": null
+    })).unwrap();
+    apply(&mut processor, cmd).unwrap();
+    assert!(!processor.document().scenes[&scene_id].characters.contains_key(&owner));
+
+    processor.undo().unwrap();
+    assert!(processor.document().scenes[&scene_id].characters.contains_key(&owner));
+
+    processor.redo().unwrap();
+    assert!(!processor.document().scenes[&scene_id].characters.contains_key(&owner));
+}
+
+#[test]
+fn set_bone_control_round_trips() {
+    let mut document = base_doc();
+    let scene_id = SceneId::from_u128(1);
+    let owner = pivot(0x3000);
+    let root = pivot(0x3100);
+    let thigh = pivot(0x3200);
+    let shin = pivot(0x3300);
+    let foot = pivot(0x3400);
+
+    let mut sc = scene("character");
+    for (id, n, p) in [
+        (owner, "owner", None),
+        (root, "root", Some(owner)),
+        (thigh, "thigh", Some(root)),
+        (shin, "shin", Some(thigh)),
+        (foot, "foot", Some(shin)),
+    ] {
+        sc.nodes.insert(id, NodeData { name: n.into(), parent: p, asset: None, properties: BTreeMap::new() });
+    }
+    document.scenes.insert(scene_id, sc.clone());
+
+    let mut processor = CommandProcessor::new(document);
+    let binding = valid_binding(owner, root, thigh, shin, foot);
+
+    // Construct payload directly to ensure proper Uuid serialization
+    #[derive(serde::Serialize)]
+    struct SetCharacterBindingPayload {
+        #[serde(rename = "type")]
+        type_: &'static str,
+        scene_id: SceneId,
+        owner: NodeId,
+        binding: CharacterBinding,
+    }
+    let payload = SetCharacterBindingPayload {
+        type_: "set_character_binding",
+        scene_id,
+        owner,
+        binding,
+    };
+    let cmd = registry::command_from_value(&serde_json::to_value(&payload).unwrap()).unwrap();
+    apply(&mut processor, cmd).unwrap();;
+
+    // Set a rotation key on thigh
+    let key = anim_project::PropertyKey {
+        time: Rational::new(1, 2).unwrap(),
+        value: PropertyValue::Float(0.5),
+        easing: anim_project::Easing::Smooth,
+    };
+    let cmd = registry::command_from_value(&serde_json::json!({
+        "type": "set_bone_control", "scene_id": scene_id, "owner": owner, "bone": thigh,
+        "property": "rotation", "key": key
+    })).unwrap();
+    apply(&mut processor, cmd).unwrap();
+
+    let saved_scene = processor.document().scenes[&scene_id].clone();
+    processor.undo().unwrap();
+    // The key should be removed
+    let node = processor.document().scenes[&scene_id].nodes.get(&thigh).unwrap();
+    assert!(node.properties.get("rotation").unwrap().keys.is_empty());
+
+    processor.redo().unwrap();
+    assert_eq!(processor.document().scenes[&scene_id], saved_scene);
+}
+
+#[test]
+fn set_ik_target_round_trips() {
+    let mut document = base_doc();
+    let scene_id = SceneId::from_u128(1);
+    let owner = pivot(0x4000);
+    let root = pivot(0x4100);
+    let thigh = pivot(0x4200);
+    let shin = pivot(0x4300);
+    let foot = pivot(0x4400);
+
+    let mut sc = scene("character");
+    for (id, n, p) in [
+        (owner, "owner", None),
+        (root, "root", Some(owner)),
+        (thigh, "thigh", Some(root)),
+        (shin, "shin", Some(thigh)),
+        (foot, "foot", Some(shin)),
+    ] {
+        sc.nodes.insert(id, NodeData { name: n.into(), parent: p, asset: None, properties: BTreeMap::new() });
+    }
+    document.scenes.insert(scene_id, sc.clone());
+
+    let mut processor = CommandProcessor::new(document);
+    let binding = valid_binding(owner, root, thigh, shin, foot);
+    let chain_id = Uuid::from_u128(0xDEAD_BEEF_0000_0000_0000_0000_0000_0001);
+
+    // Construct payload directly to ensure proper Uuid serialization
+    #[derive(serde::Serialize)]
+    struct SetCharacterBindingPayload {
+        #[serde(rename = "type")]
+        type_: &'static str,
+        scene_id: SceneId,
+        owner: NodeId,
+        binding: CharacterBinding,
+    }
+    let payload = SetCharacterBindingPayload {
+        type_: "set_character_binding",
+        scene_id,
+        owner,
+        binding,
+    };
+    let cmd = registry::command_from_value(&serde_json::to_value(&payload).unwrap()).unwrap();
+    apply(&mut processor, cmd).unwrap();
+
+    // Add a new target key at frame 6
+    let new_key = IkTargetKey {
+        at: FramePos::from_f64(6.0),
+        x: 5.0,
+        y: 2.0,
+        orientation: 0.1,
+        weight: 0.8,
+        node: None,
+    };
+    let cmd = registry::command_from_value(&serde_json::json!({
+        "type": "set_ik_target", "scene_id": scene_id, "owner": owner,
+        "chain": chain_id, "key": new_key
+    })).unwrap();
+    apply(&mut processor, cmd).unwrap();
+
+    let saved_scene = processor.document().scenes[&scene_id].clone();
+    let targets = &processor.document().scenes[&scene_id].characters[&owner].targets[&chain_id];
+    assert_eq!(targets.len(), 3);
+    assert_eq!(targets[1].at, FramePos::from_f64(6.0));
+    assert_eq!(targets[1].x, 5.0);
+
+    processor.undo().unwrap();
+    let targets = &processor.document().scenes[&scene_id].characters[&owner].targets[&chain_id];
+    assert_eq!(targets.len(), 2); // Back to original
+
+    processor.redo().unwrap();
+    assert_eq!(processor.document().scenes[&scene_id], saved_scene);
+}
+
+#[test]
+fn set_ik_fk_blend_round_trips() {
+    let mut document = base_doc();
+    let scene_id = SceneId::from_u128(1);
+    let owner = pivot(0x5000);
+    let root = pivot(0x5100);
+    let thigh = pivot(0x5200);
+    let shin = pivot(0x5300);
+    let foot = pivot(0x5400);
+
+    let mut sc = scene("character");
+    for (id, n, p) in [
+        (owner, "owner", None),
+        (root, "root", Some(owner)),
+        (thigh, "thigh", Some(root)),
+        (shin, "shin", Some(thigh)),
+        (foot, "foot", Some(shin)),
+    ] {
+        sc.nodes.insert(id, NodeData { name: n.into(), parent: p, asset: None, properties: BTreeMap::new() });
+    }
+    document.scenes.insert(scene_id, sc.clone());
+
+    let mut processor = CommandProcessor::new(document);
+    let binding = valid_binding(owner, root, thigh, shin, foot);
+    let chain_id = Uuid::from_u128(0xDEAD_BEEF_0000_0000_0000_0000_0000_0001);
+
+    // Construct payload directly to ensure proper Uuid serialization
+    #[derive(serde::Serialize)]
+    struct SetCharacterBindingPayload {
+        #[serde(rename = "type")]
+        type_: &'static str,
+        scene_id: SceneId,
+        owner: NodeId,
+        binding: CharacterBinding,
+    }
+    let payload = SetCharacterBindingPayload {
+        type_: "set_character_binding",
+        scene_id,
+        owner,
+        binding,
+    };
+    let cmd = registry::command_from_value(&serde_json::to_value(&payload).unwrap()).unwrap();
+    apply(&mut processor, cmd).unwrap();
+
+    // Change blend from 1.0 to 0.5
+    let cmd = registry::command_from_value(&serde_json::json!({
+        "type": "set_ik_fk_blend", "scene_id": scene_id, "owner": owner,
+        "chain": chain_id, "blend": 0.5
+    })).unwrap();
+    apply(&mut processor, cmd).unwrap();
+
+    let saved_scene = processor.document().scenes[&scene_id].clone();
+    let blend = processor.document().scenes[&scene_id].characters[&owner].chains[&chain_id].blend;
+    assert_eq!(blend, 0.5);
+
+    processor.undo().unwrap();
+    let blend = processor.document().scenes[&scene_id].characters[&owner].chains[&chain_id].blend;
+    assert_eq!(blend, 1.0);
+
+    processor.redo().unwrap();
+    assert_eq!(processor.document().scenes[&scene_id], saved_scene);
+}
+
+#[test]
+fn add_remove_socket_round_trips() {
+    let mut document = base_doc();
+    let scene_id = SceneId::from_u128(1);
+    let owner = pivot(0x6000);
+    let root = pivot(0x6100);
+    let thigh = pivot(0x6200);
+    let shin = pivot(0x6300);
+    let foot = pivot(0x6400);
+
+    let mut sc = scene("character");
+    for (id, n, p) in [
+        (owner, "owner", None),
+        (root, "root", Some(owner)),
+        (thigh, "thigh", Some(root)),
+        (shin, "shin", Some(thigh)),
+        (foot, "foot", Some(shin)),
+    ] {
+        sc.nodes.insert(id, NodeData { name: n.into(), parent: p, asset: None, properties: BTreeMap::new() });
+    }
+    document.scenes.insert(scene_id, sc.clone());
+
+    let mut processor = CommandProcessor::new(document);
+    let binding = valid_binding(owner, root, thigh, shin, foot);
+
+    // Construct payload directly to ensure proper Uuid serialization
+    #[derive(serde::Serialize)]
+    struct SetCharacterBindingPayload {
+        #[serde(rename = "type")]
+        type_: &'static str,
+        scene_id: SceneId,
+        owner: NodeId,
+        binding: CharacterBinding,
+    }
+    let payload = SetCharacterBindingPayload {
+        type_: "set_character_binding",
+        scene_id,
+        owner,
+        binding,
+    };
+    let cmd = registry::command_from_value(&serde_json::to_value(&payload).unwrap()).unwrap();
+    apply(&mut processor, cmd).unwrap();;
+
+    let socket_id = Uuid::from_u128(0x50C0_0000_0000_0000_0000_0000_0000_0002);
+    let socket = SocketSpec {
+        bone: thigh,  // Use thigh instead of foot to avoid contact conflicts
+        local: socket_local(0.0, 0.0, 0.0, 1.0, 1.0, 0.0),
+        kind: WireSocketKind::Hand { is_left: true },
+    };
+
+    // Add socket
+    let cmd = registry::command_from_value(&serde_json::json!({
+        "type": "add_socket", "scene_id": scene_id, "owner": owner, "socket_id": socket_id, "socket": socket
+    })).unwrap();
+    apply(&mut processor, cmd).unwrap();
+
+    let saved_scene = processor.document().scenes[&scene_id].clone();
+    assert!(processor.document().scenes[&scene_id].characters[&owner].sockets.contains_key(&socket_id));
+
+    // Remove socket
+    let cmd = registry::command_from_value(&serde_json::json!({
+        "type": "remove_socket", "scene_id": scene_id, "owner": owner, "socket_id": socket_id
+    })).unwrap();
+    apply(&mut processor, cmd).unwrap();
+    assert!(!processor.document().scenes[&scene_id].characters[&owner].sockets.contains_key(&socket_id));
+
+    processor.undo().unwrap();
+    assert!(processor.document().scenes[&scene_id].characters[&owner].sockets.contains_key(&socket_id));
+
+    processor.redo().unwrap();
+    assert!(!processor.document().scenes[&scene_id].characters[&owner].sockets.contains_key(&socket_id));
+}
+
+#[test]
+fn remove_socket_rejects_when_referenced() {
+    let mut document = base_doc();
+    let scene_id = SceneId::from_u128(1);
+    let owner = pivot(0x7000);
+    let root = pivot(0x7100);
+    let thigh = pivot(0x7200);
+    let shin = pivot(0x7300);
+    let foot = pivot(0x7400);
+
+    let mut sc = scene("character");
+    for (id, n, p) in [
+        (owner, "owner", None),
+        (root, "root", Some(owner)),
+        (thigh, "thigh", Some(root)),
+        (shin, "shin", Some(thigh)),
+        (foot, "foot", Some(shin)),
+    ] {
+        sc.nodes.insert(id, NodeData { name: n.into(), parent: p, asset: None, properties: BTreeMap::new() });
+    }
+    document.scenes.insert(scene_id, sc.clone());
+
+    let mut processor = CommandProcessor::new(document);
+    let binding = valid_binding(owner, root, thigh, shin, foot);
+    // The valid_binding already has a foot socket on the effector
+    // Try to remove the existing foot socket - should fail because it's referenced by contact
+    let existing_socket_id = Uuid::from_u128(0xFEED_FACE_0000_0000_0000_0000_0000_0001);
+
+    // Construct payload directly to ensure proper Uuid serialization
+    #[derive(serde::Serialize)]
+    struct SetCharacterBindingPayload {
+        #[serde(rename = "type")]
+        type_: &'static str,
+        scene_id: SceneId,
+        owner: NodeId,
+        binding: CharacterBinding,
+    }
+    let payload = SetCharacterBindingPayload {
+        type_: "set_character_binding",
+        scene_id,
+        owner,
+        binding,
+    };
+    let cmd = registry::command_from_value(&serde_json::to_value(&payload).unwrap()).unwrap();
+    apply(&mut processor, cmd).unwrap();
+
+    let before = processor.document().scenes[&scene_id].clone();
+    let cmd = registry::command_from_value(&serde_json::json!({
+        "type": "remove_socket", "scene_id": scene_id, "owner": owner, "socket_id": existing_socket_id
+    })).unwrap();
+    let result = apply(&mut processor, cmd);
+    assert!(result.is_err(), "removing socket referenced by contact must fail");
+    // Document must be unchanged
+    assert_eq!(processor.document().scenes[&scene_id], before);
+}
+
+#[test]
+fn set_root_transform_round_trips() {
+    let mut document = base_doc();
+    let scene_id = SceneId::from_u128(1);
+    let owner = pivot(0x8000);
+    let root = pivot(0x8100);
+    let thigh = pivot(0x8200);
+    let shin = pivot(0x8300);
+    let foot = pivot(0x8400);
+
+    let mut sc = scene("character");
+    for (id, n, p) in [
+        (owner, "owner", None),
+        (root, "root", Some(owner)),
+        (thigh, "thigh", Some(root)),
+        (shin, "shin", Some(thigh)),
+        (foot, "foot", Some(shin)),
+    ] {
+        sc.nodes.insert(id, NodeData { name: n.into(), parent: p, asset: None, properties: BTreeMap::new() });
+    }
+    document.scenes.insert(scene_id, sc.clone());
+
+    let mut processor = CommandProcessor::new(document);
+    let binding = valid_binding(owner, root, thigh, shin, foot);
+
+    // Construct payload directly to ensure proper Uuid serialization
+    #[derive(serde::Serialize)]
+    struct SetCharacterBindingPayload {
+        #[serde(rename = "type")]
+        type_: &'static str,
+        scene_id: SceneId,
+        owner: NodeId,
+        binding: CharacterBinding,
+    }
+    let payload = SetCharacterBindingPayload {
+        type_: "set_character_binding",
+        scene_id,
+        owner,
+        binding,
+    };
+    let cmd = registry::command_from_value(&serde_json::to_value(&payload).unwrap()).unwrap();
+    apply(&mut processor, cmd).unwrap();;
+
+    // Set root transform
+    let cmd = registry::command_from_value(&serde_json::json!({
+        "type": "set_root_transform", "scene_id": scene_id, "owner": owner,
+        "position": [10.0, 20.0], "rotation": 0.5, "depth": 0.0
+    })).unwrap();
+    apply(&mut processor, cmd).unwrap();
+
+    let saved_scene = processor.document().scenes[&scene_id].clone();
+    processor.undo().unwrap();
+    // Root properties should be back to default (0,0,0)
+    let node = processor.document().scenes[&scene_id].nodes.get(&root).unwrap();
+    let tx = node.properties.get("translation_x").unwrap().key_at(&Rational::zero());
+    assert!(tx.is_some());
+    assert_eq!(tx.unwrap().value, PropertyValue::Float(0.0));
+
+    processor.redo().unwrap();
+    assert_eq!(processor.document().scenes[&scene_id], saved_scene);
+}
+
+#[test]
+fn set_character_binding_rejects_invalid_bone_parent() {
+    let mut document = base_doc();
+    let scene_id = SceneId::from_u128(1);
+    let owner = pivot(0x9000);
+    let root = pivot(0x9100);
+    let thigh = pivot(0x9200);
+
+    let mut sc = scene("character");
+    for (id, n, p) in [
+        (owner, "owner", None),
+        (root, "root", Some(owner)),
+        (thigh, "thigh", Some(root)),
+    ] {
+        sc.nodes.insert(id, NodeData { name: n.into(), parent: p, asset: None, properties: BTreeMap::new() });
+    }
+    document.scenes.insert(scene_id, sc.clone());
+
+    let mut processor = CommandProcessor::new(document);
+    let mut binding = CharacterBinding {
+        version: CHARACTER_SCHEMA_VERSION,
+        rig_id: Uuid::from_u128(0xBEEF_0000_0000_0000_0000_0000_0000_0002),
+        root: owner, // Wrong: owner is not a rig bone
+        bones: BTreeMap::new(),
+        sockets: BTreeMap::new(),
+        bindings: BTreeMap::new(),
+        chains: BTreeMap::new(),
+        targets: BTreeMap::new(),
+        contacts: BTreeMap::new(),
+        mechanic: None,
+    };
+    binding.bones.insert(root, bone(None, rest(0.0, 0.0, 0.0, 0.0), 0.0, WireJointLimit::Fixed, false));
+
+    let before = processor.document().scenes[&scene_id].clone();
+    let cmd = registry::command_from_value(&serde_json::json!({
+        "type": "set_character_binding", "scene_id": scene_id, "owner": owner, "binding": binding
+    })).unwrap();
+    let result = apply(&mut processor, cmd);
+    assert!(result.is_err(), "binding with wrong root must fail");
+    assert_eq!(processor.document().scenes[&scene_id], before);
+}

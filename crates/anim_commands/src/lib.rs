@@ -59,4 +59,10 @@ impl CommandError {
     }
 }
 
+impl From<anim_project::ProjectError> for CommandError {
+    fn from(e: anim_project::ProjectError) -> Self {
+        CommandError::Validation(format!("document: {e}"))
+    }
+}
+
 pub type CommandResult<T> = Result<T, CommandError>;

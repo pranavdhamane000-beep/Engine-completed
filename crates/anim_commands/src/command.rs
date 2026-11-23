@@ -14,6 +14,7 @@ use anim_assets::AssetManifestEntry;
 use anim_core::{AssetId, NodeId, SceneId};
 use anim_project::{NodeData, ProjectDocument, PropertyKey, SceneData};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -190,6 +191,73 @@ pub enum Command {
         scene_id: SceneId,
         node_id: NodeId,
         camera: Option<anim_project::schema::camera::AuthoredCamera>,
+    },
+
+    // ------------------------------------------------------- character (WP23)
+    /// Set or remove a character binding on an owner node.
+    SetCharacterBinding {
+        scene_id: SceneId,
+        owner: NodeId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        binding: Option<anim_project::schema::character::CharacterBinding>,
+    },
+    /// Upsert a bone control key on a rig pivot node.
+    SetBoneControl {
+        scene_id: SceneId,
+        owner: NodeId,
+        bone: NodeId,
+        property: String,
+        key: anim_project::PropertyKey,
+    },
+    /// Upsert an IK target key on a chain.
+    SetIkTarget {
+        scene_id: SceneId,
+        owner: NodeId,
+        chain: Uuid,
+        key: anim_project::schema::character::IkTargetKey,
+    },
+    /// Remove an IK target key from a chain (inverse of SetIkTarget for insertions).
+    RemoveIkTarget {
+        scene_id: SceneId,
+        owner: NodeId,
+        chain: Uuid,
+        at: anim_core::FramePos,
+    },
+    /// Set the FK/IK blend weight of a chain.
+    SetIkFkBlend {
+        scene_id: SceneId,
+        owner: NodeId,
+        chain: Uuid,
+        blend: f64,
+    },
+    /// Set or clear a contact lock on an effector.
+    SetContactLock {
+        scene_id: SceneId,
+        owner: NodeId,
+        effector: NodeId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lock: Option<crate::commands::character::ContactLockSpec>,
+    },
+    /// Set the root transform of the rig.
+    SetRootTransform {
+        scene_id: SceneId,
+        owner: NodeId,
+        position: [f64; 2],
+        rotation: f64,
+        depth: f64,
+    },
+    /// Add a socket to the rig.
+    AddSocket {
+        scene_id: SceneId,
+        owner: NodeId,
+        socket_id: Uuid,
+        socket: anim_project::schema::character::SocketSpec,
+    },
+    /// Remove a socket from the rig.
+    RemoveSocket {
+        scene_id: SceneId,
+        owner: NodeId,
+        socket_id: Uuid,
     },
 
     // ------------------------------------------------------- vfx (WP14)
@@ -537,6 +605,16 @@ impl Command {
             Command::SetFaceAmplitude { .. } => "set_face_amplitude",
             Command::SetCamera { .. } => "set_camera",
             Command::SetBlinkEpoch { .. } => "set_blink_epoch",
+            // ------------------------------------------------- character (WP23)
+            Command::SetCharacterBinding { .. } => "set_character_binding",
+            Command::SetBoneControl { .. } => "set_bone_control",
+            Command::SetIkTarget { .. } => "set_ik_target",
+            Command::RemoveIkTarget { .. } => "remove_ik_target",
+            Command::SetIkFkBlend { .. } => "set_ik_fk_blend",
+            Command::SetContactLock { .. } => "set_contact_lock",
+            Command::SetRootTransform { .. } => "set_root_transform",
+            Command::AddSocket { .. } => "add_socket",
+            Command::RemoveSocket { .. } => "remove_socket",
             // ------------------------------------------------- vfx (WP14)
             Command::AttachSecondaryChain { .. } => "attach_secondary_chain",
             Command::DetachSecondaryChain { .. } => "detach_secondary_chain",
@@ -715,6 +793,33 @@ impl Command {
                     node_id: *node_id,
                     camera: previous,
                 })
+            }
+            Command::SetCharacterBinding { scene_id, owner, binding } => {
+                crate::commands::character::set_character_binding(txn, *scene_id, *owner, binding.clone())
+            }
+            Command::SetBoneControl { scene_id, owner, bone, property, key } => {
+                crate::commands::character::set_bone_control(txn, *scene_id, *owner, *bone, property.clone(), key.clone())
+            }
+            Command::SetIkTarget { scene_id, owner, chain, key } => {
+                crate::commands::character::set_ik_target(txn, *scene_id, *owner, *chain, key.clone())
+            }
+            Command::RemoveIkTarget { scene_id, owner, chain, at } => {
+                crate::commands::character::remove_ik_target(txn, *scene_id, *owner, *chain, *at)
+            }
+            Command::SetIkFkBlend { scene_id, owner, chain, blend } => {
+                crate::commands::character::set_ik_fk_blend(txn, *scene_id, *owner, *chain, *blend)
+            }
+            Command::SetContactLock { scene_id, owner, effector, lock } => {
+                crate::commands::character::set_contact_lock(txn, *scene_id, *owner, *effector, lock.clone())
+            }
+            Command::SetRootTransform { scene_id, owner, position, rotation, depth } => {
+                crate::commands::character::set_root_transform(txn, *scene_id, *owner, *position, *rotation, *depth)
+            }
+            Command::AddSocket { scene_id, owner, socket_id, socket } => {
+                crate::commands::character::add_socket(txn, *scene_id, *owner, *socket_id, socket.clone())
+            }
+            Command::RemoveSocket { scene_id, owner, socket_id } => {
+                crate::commands::character::remove_socket(txn, *scene_id, *owner, *socket_id)
             }
             Command::SetBlinkEpoch { epoch } => {
                 crate::commands::face::set_blink_epoch(txn, *epoch)

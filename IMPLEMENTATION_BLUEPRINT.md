@@ -115,6 +115,8 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 
 ## 06. Implement stance, sole offsets and pelvis stabilization ✅ COMPLETED 2026-11-23
 
+**Evidence (task 06):** Committed as d8dcb85. GroundPlane + GroundContact with normalized planes, persistent pins, exact Frame / Manual release (named Condition refused), bounded pelvis stabilization (no ancestor stretching). ground_contact 11 tests pass, anim_character + anim_actions 285 pass.
+
 1. **Objective.** Keep the contact point on the ground as the owner translates.
 2. **Prerequisites.** 05.
 3. **Files.** `crates/anim_character/src/{motion/mod.rs,ik/mod.rs,types.rs}`, `crates/anim_actions/src/contacts.rs`, create `crates/anim_character/tests/ground_contact.rs`.
@@ -127,7 +129,7 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 
 **Evidence:** Committed as `d8dcb85`. Added `GroundPlane` (normalized unit normal + signed distance, `project()`), `GroundContact` (bone, sole offset, orientation, persistent acquired pin, release condition). `acquire()` computes `sole = ankle + rotate(orientation, sole_offset)` and projects; `ankle_target()` inverts the offset; Frame release exact, Manual explicit, named Condition refused. `stabilize_contacts` rewritten: replaces ancestor stretching with bounded pelvis translation (averaged, capped) and keeps the smallest-residual iterate — only the root moves, link lengths unchanged. Verification: `ground_contact` 11 passed; `anim_character` + `anim_actions` 285 passed. Plant tests: re-acquiring pin would slide the sole; applying translation to hip/ankle would stretch links.
 
-## 07. Run the solver at canonical simulation ticks and checkpoint it
+## 07. Run the solver at canonical simulation ticks and checkpoint it ✅ COMPLETED 2026-11-23
 
 1. **Objective.** Give preview, seek, determinism runner and export the same solved state, including initial frame.
 2. **Prerequisites.** 02–06.
@@ -138,6 +140,8 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 7. **Verification.** `cargo check -p anim_sim`; `cargo test --locked -p anim_sim --test character_replay`; `cargo test --locked -p anim_headless --test determinism`. Use N=4; first lock at frame 1+1/2 is tick 6. Compare cold forward, warm-up, seek-from-zero, seek-to-checkpoint and seek-one-after. Corrupt one pin bit, verify refusal/replay. Perturb target and require different character hash. Compare no-rig bytes against existing G4 oracles.
 8. **Expected result.** At tick 6 all entry points see the same pin/pose, and frame 0 already has a drawable pose.
 9. **Complete when** Restore reproduces the current frame without one extra solve or hidden mutable driver state.
+
+**Evidence:** Committed as `252c73f`. sim→character dep added (cycle-free). `CompiledCharacter` built once from saved `CharacterBinding`; `step_once` solves at the exact tick frame and stores a thin `CharacterFrame` packet; `initial_state` solves at tick 0. Checkpoint payload has a gated 0xF2 character block (no-rig = zero bytes, legacy G4 digests unchanged), deterministic and corruption-detectable. `cargo test --locked -p anim_sim` = 55 passed (6 new character_replay tests). Headless determinism pin `56b867728e31809b...` unchanged.
 
 ## 08. Publish rigid bone transforms to artwork and face framing
 

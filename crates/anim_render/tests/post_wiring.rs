@@ -225,6 +225,7 @@ fn content_frame(
         tick: anim_sim::SimTick(0),
         particles: Vec::new(),
         bodies: Vec::new(),
+        characters: Vec::new(),
     };
     extract_frame(&scene, &sim, &PreviousFrameState::fresh(), quality)
         .expect("the content inputs must extract cleanly")

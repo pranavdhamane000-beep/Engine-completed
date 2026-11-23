@@ -496,7 +496,7 @@ mod tests {
         particles: Vec<anim_sim::state::ParticleDraw>,
         bodies: Vec<anim_sim::state::BodyTransform>,
     ) -> anim_sim::state::SimulationFrame {
-        anim_sim::state::SimulationFrame { tick: SimTick(tick), particles, bodies }
+        anim_sim::state::SimulationFrame { tick: SimTick(tick), particles, bodies, characters: Vec::new() }
     }
 
     #[test]

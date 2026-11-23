@@ -341,6 +341,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "uuid",
  "wgpu",
  "windows 0.62.2",
 ]

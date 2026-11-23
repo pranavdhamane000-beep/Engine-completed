@@ -44,6 +44,7 @@ path = "src/export.rs"
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
+uuid = { workspace = true }
 # The runner's tests build fixtures with the SAME helper the acceptance gate
 # uses, so a fixture format change cannot pass here and break there.
 anim_test_support = { path = "../anim_test_support" }

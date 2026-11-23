@@ -233,6 +233,14 @@ pub fn encode_state(state: &SimState) -> Vec<u8> {
                 buf.extend_from_slice(&tr[0].to_bits().to_le_bytes());
                 buf.extend_from_slice(&tr[1].to_bits().to_le_bytes());
             }
+            // world_affines: (u128 id, [f64;6])
+            buf.extend_from_slice(&(f.world_affines.len() as u32).to_le_bytes());
+            for (id, a) in &f.world_affines {
+                buf.extend_from_slice(&id.to_le_bytes());
+                for v in a {
+                    buf.extend_from_slice(&v.to_bits().to_le_bytes());
+                }
+            }
             // socket_translations
             buf.extend_from_slice(&(f.socket_translations.len() as u32).to_le_bytes());
             for (id, tr) in &f.socket_translations {

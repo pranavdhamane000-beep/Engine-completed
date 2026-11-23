@@ -98,7 +98,7 @@ pub fn media_inputs(
     let mut events = Vec::with_capacity(frames.len());
     let mut draws = Vec::with_capacity(frames.len());
     let sim =
-        SimulationFrame { tick: SimTick(0), particles: Vec::new(), bodies: Vec::new() };
+        SimulationFrame { tick: SimTick(0), particles: Vec::new(), bodies: Vec::new(), characters: Vec::new() };
     for frame in frames {
         let snapshot = SceneEvaluator::evaluate(document, scene, *frame)
             .map_err(|e| ExportError::VerificationFailed(format!("evaluate: {e}")))?;

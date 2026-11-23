@@ -28,6 +28,9 @@ pub struct CharacterFrame {
     pub owner: anim_core::NodeId,
     pub local_rotations: Vec<(u128, f64, [f64; 2])>,
     pub world_translations: Vec<(u128, [f64; 2])>,
+    /// Full solved world affine per bone: (id, [rotation, scale_x, scale_y, tx, ty, depth]).
+    /// Row-major Mat3 is reconstructed with trs_matrix; used for rigid attachment.
+    pub world_affines: Vec<(u128, [f64; 6])>,
     pub socket_translations: Vec<(u128, [f64; 2])>,
     pub pins: Vec<(u128, [f64; 2])>,
     pub diagnostic_count: usize,
@@ -48,6 +51,15 @@ impl CharacterFrame {
             .map(|(id, w)| (id.0.0.as_u128(), [w.translation.x, w.translation.y]))
             .collect();
         world_translations.sort_by_key(|x| x.0);
+        let mut world_affines: Vec<(u128, [f64; 6])> = r
+            .world_pose
+            .world
+            .iter()
+            .map(|(id, w)| (id.0.0.as_u128(), [
+                w.rotation, w.scale.x, w.scale.y, w.translation.x, w.translation.y, w.depth,
+            ]))
+            .collect();
+        world_affines.sort_by_key(|x| x.0);
         let mut socket_translations: Vec<(u128, [f64; 2])> = r
             .sockets
             .iter()
@@ -65,6 +77,7 @@ impl CharacterFrame {
             owner,
             local_rotations,
             world_translations,
+            world_affines,
             socket_translations,
             pins,
             diagnostic_count: r.diagnostics.len(),

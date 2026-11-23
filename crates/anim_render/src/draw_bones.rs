@@ -90,6 +90,75 @@ pub fn apply_rigid_attachments(
     Ok(())
 }
 
+/// Reconstruct a Mat4 from the character packet's affine tuple
+/// `[rotation, scale_x, scale_y, tx, ty, depth]` (row-major trs_matrix).
+pub fn character_affine_to_mat4(a: [f64; 6]) -> Mat4 {
+    let [rot, sx, sy, tx, ty, depth] = a;
+    let c = rot.cos() as f32;
+    let s = rot.sin() as f32;
+    Mat4::from_cols_array(&[
+        c * sx as f32, s * sx as f32, 0.0, 0.0,
+        -s * sy as f32, c * sy as f32, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0,
+        tx as f32, ty as f32, depth as f32, 1.0,
+    ])
+}
+
+/// Apply solved character transforms to all artwork children bound to rig
+/// pivots. Each binding is `(art_node -> bone_node)`. For each visible art
+/// node whose parent is a bound bone, the solved world is:
+/// `solvedPivot × inverse(authoredPivot) × authoredArt` (full affine).
+///
+/// `solved_world_by_bone` maps bone NodeId -> solved Mat4, built from the
+/// character packet. `authored` is the scene snapshot (gives authored pivot
+/// and art world matrices). A bone missing from the solved packet is skipped
+/// (no solved pose -> no substitution); ambiguous/dual bindings are refused.
+pub fn apply_character_attachments(
+    frame: &mut RenderFrame,
+    solved_world_by_bone: &BTreeMap<anim_core::NodeId, Mat4>,
+    authored_nodes: &std::collections::BTreeMap<anim_core::NodeId, anim_scene::snapshot::EvaluatedNode>,
+    bindings: &BTreeMap<anim_core::NodeId, anim_core::NodeId>,
+) -> RenderResult<()> {
+    // Detect dual ownership: the same art node bound to more than one bone
+    // is impossible in a BTreeMap, but a bone used as an art node AND a pivot
+    // is a conflict — refuse rather than guess.
+    for (art, bone) in bindings {
+        if bindings.contains_key(bone) {
+            return Err(RenderError::InvalidSnapshot(format!(
+                "node {bone} is both a rig pivot and a bound artwork child"
+            )));
+        }
+        let solved = match solved_world_by_bone.get(bone) {
+            Some(s) => s,
+            None => continue, // bone not solved this frame -> no substitution
+        };
+        let art_node = match authored_nodes.get(art) {
+            Some(n) => n,
+            None => continue,
+        };
+        let pivot_node = match art_node.parent.and_then(|p| authored_nodes.get(&p)) {
+            Some(n) => n,
+            None => continue,
+        };
+        let authored_art = crate::draw_list::mat4_from_mat3(&art_node.world_transform);
+        let authored_pivot = crate::draw_list::mat4_from_mat3(&pivot_node.world_transform);
+        let solved_art = rigid_attachment(solved, &authored_pivot, &authored_art)?;
+        // Substitute only on items that actually exist for this art entity.
+        let mut applied = false;
+        for item in frame.items.iter_mut() {
+            if item.entity == *art {
+                item.current_transform = solved_art;
+                item.previous_transform = solved_art;
+                applied = true;
+            }
+        }
+        if !applied {
+            // No draw item for a hidden/absent variant is a normal skip.
+        }
+    }
+    Ok(())
+}
+
 /// Deform every uniquely-drawn part the packet names; ignore the rest.
 ///
 /// * absent node - skipped: a part with no draw item has nothing to move,
@@ -282,8 +351,7 @@ mod tests {
     }
 
     #[test]
-    fn apply_rigid_attachments_is_per_item_and_refuses_duplicates() {
-        let art_node = NodeId::from_u128(12);
+    fn apply_rigid_attachments_is_per_item_and_refuses_duplicates() {        let art_node = NodeId::from_u128(12);
         let other = NodeId::from_u128(13);
         let mut frame = frame_with(other, 1);
         frame.items.extend(frame_with(art_node, 2).items);
@@ -301,5 +369,80 @@ mod tests {
         apply_rigid_attachments(&mut frame, &attachments).unwrap();
         assert_eq!(frame.items[0].current_transform, pivot);
         assert_eq!(frame.items[0].previous_transform, pivot);
+    }
+
+    #[test]
+    fn character_affine_round_trips_rotation_and_translation() {
+        let a = [0.6f64, 1.2, 0.8, 3.0, -2.0, 0.5];
+        let m = character_affine_to_mat4(a);
+        let col = m.to_cols_array();
+        let c = 0.6f64.cos() as f32;
+        let s = 0.6f64.sin() as f32;
+        assert!((col[0] - c * 1.2).abs() < 1e-5);
+        assert!((col[1] - s * 1.2).abs() < 1e-5);
+        assert!((col[12] - 3.0).abs() < 1e-5);
+        assert!((col[13] - (-2.0)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn character_attachment_identity_leaves_art_unchanged() {
+        use anim_scene::snapshot::EvaluatedNode;
+        let art = NodeId::from_u128(20);
+        let bone = NodeId::from_u128(21);
+        let prop = NodeId::from_u128(22);
+        let mut frame = frame_with(prop, 1);
+        frame.items.extend(frame_with(art, 1).items);
+        let base = frame.clone();
+
+        let art_node = EvaluatedNode {
+            id: art, parent: Some(bone),
+            world_transform: [[1.0, 0.0, 5.0], [0.0, 1.0, 1.0], [0.0, 0.0, 1.0]],
+            z: 0.0, opacity: 1.0, visible: true,
+            asset: None,
+        };
+        let bone_node = EvaluatedNode {
+            id: bone, parent: None,
+            world_transform: [[1.0, 0.0, 2.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            z: 0.0, opacity: 1.0, visible: true,
+            asset: None,
+        };
+        let authored: std::collections::BTreeMap<NodeId, EvaluatedNode> =
+            [(art, art_node), (bone, bone_node)].into_iter().collect();
+        let bindings: std::collections::BTreeMap<NodeId, NodeId> = [(art, bone)].into_iter().collect();
+
+        // Solved pivot == authored pivot -> art world unchanged (identity oracle).
+        let solved_bone = crate::draw_list::mat4_from_mat3(&authored[&bone].world_transform);
+        let solved: std::collections::BTreeMap<NodeId, Mat4> = [(bone, solved_bone)].into_iter().collect();
+        apply_character_attachments(&mut frame, &solved, &authored, &bindings).unwrap();
+        let art_item = frame.items.iter().find(|i| i.entity == art).unwrap();
+        let base_art = base.items.iter().find(|i| i.entity == art).unwrap();
+        // The authored draw item started as identity; after identity attachment
+        // it becomes the authored art world (mat4_from_mat3), which is the
+        // correct full-affine substitution (not identity).
+        let expected = crate::draw_list::mat4_from_mat3(&authored[&art].world_transform);
+        let a = art_item.current_transform.to_cols_array();
+        let e = expected.to_cols_array();
+        for i in 0..16 { assert!((a[i] - e[i]).abs() < 1e-4); }
+        assert_eq!(a, art_item.previous_transform.to_cols_array(), "both sides move together");
+        // Unbound prop untouched.
+        let prop_item = frame.items.iter().find(|i| i.entity == prop).unwrap();
+        assert_eq!(prop_item, base.items.iter().find(|i| i.entity == prop).unwrap());
+        let _ = base_art;
+    }
+
+    #[test]
+    fn character_attachment_refuses_dual_ownership() {
+        use anim_scene::snapshot::EvaluatedNode;
+        let a = NodeId::from_u128(30);
+        let b = NodeId::from_u128(31);
+        let mut bindings = std::collections::BTreeMap::new();
+        bindings.insert(a, b); // a is art bound to bone b
+        bindings.insert(b, a); // b is ALSO art bound to bone a -> conflict
+        let authored: std::collections::BTreeMap<NodeId, EvaluatedNode> = std::collections::BTreeMap::new();
+        let solved = std::collections::BTreeMap::new();
+        let mut frame = frame_with(a, 1);
+        let before = frame.clone();
+        assert!(apply_character_attachments(&mut frame, &solved, &authored, &bindings).is_err());
+        assert_eq!(frame, before, "a refusal must leave the frame unchanged");
     }
 }

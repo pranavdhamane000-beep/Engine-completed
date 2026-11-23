@@ -117,6 +117,8 @@ pub struct SimulationFrame {
     pub tick: SimTick,
     pub particles: Vec<ParticleDraw>,
     pub bodies: Vec<BodyTransform>,
+    /// Solved character frames at this tick (task 08); empty when no rig.
+    pub characters: Vec<crate::stages::character::CharacterFrame>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -362,7 +364,8 @@ pub fn extract_frame(state: &SimState) -> SimResult<SimulationFrame> {
             previous: b.previous_position,
         });
     }
-    Ok(SimulationFrame { tick: state.tick, particles, bodies })
+    let characters = state.character.clone().unwrap_or_default();
+    Ok(SimulationFrame { tick: state.tick, particles, bodies, characters })
 }
 
 /// Deterministic particle id: BLAKE3 domain hash of (emitter, generation,

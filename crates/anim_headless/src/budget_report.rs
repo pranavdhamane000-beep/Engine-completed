@@ -198,6 +198,7 @@ fn diagnostic_inputs(
         tick: anim_sim::SimTick(0),
         particles,
         bodies: Vec::new(),
+        characters: Vec::new(),
     };
     (scene, sim)
 }

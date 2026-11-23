@@ -579,6 +579,37 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
                 timeline_cut,
             )
             .map_err(|e| ExportError::GpuRenderFailed(e.to_string()))?;
+            // Task 08: publish solved rig transforms onto bound artwork.
+            // Build bone -> solved-world from the sim character packets, and
+            // art -> bone from the saved bindings, then substitute full
+            // affine transforms before depth/sort (depth/z retained by the
+            // draw list). A hidden/absent art node has no draw item and is
+            // skipped; dual ownership is refused.
+            if !sim_frame.characters.is_empty() && !scene.characters.is_empty() {
+                let mut solved: std::collections::BTreeMap<anim_core::NodeId, glam::Mat4> =
+                    std::collections::BTreeMap::new();
+                let mut bindings: std::collections::BTreeMap<anim_core::NodeId, anim_core::NodeId> =
+                    std::collections::BTreeMap::new();
+                for binding in scene.characters.values() {
+                    for (art, ab) in &binding.bindings {
+                        bindings.insert(*art, ab.bone);
+                    }
+                }
+                for cf in &sim_frame.characters {
+                    for (id, affine) in &cf.world_affines {
+                        solved.insert(
+                            anim_core::NodeId::from_u128(*id),
+                            anim_render::draw_bones::character_affine_to_mat4(*affine),
+                        );
+                    }
+                }
+                let authored: std::collections::BTreeMap<anim_core::NodeId, anim_scene::snapshot::EvaluatedNode> =
+                    snapshot.nodes.iter().map(|n| (n.id, n.clone())).collect();
+                anim_render::draw_bones::apply_character_attachments(
+                    &mut frame, &solved, &authored, &bindings,
+                )
+                .map_err(|e| ExportError::GpuRenderFailed(e.to_string()))?;
+            }
             // R4: deform the bound parts BEFORE the cel path runs, so a
             // cull_mask omits DEFORMED parts - spec 2461's chain in order.
             if let Some(out) = &face_out {

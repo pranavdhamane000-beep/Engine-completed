@@ -99,7 +99,7 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 
 **Evidence:** Committed as `1138bdd`. 9 commands dispatch by JSON through the registry with `deny_unknown_fields` payloads: `set_character_binding`, `set_bone_control`, `set_ik_target`, `remove_ik_target`, `set_ik_fk_blend`, `set_contact_lock`, `set_root_transform`, `add_socket`, `remove_socket`. `SetCharacterBinding` validates atomically; `None` removes the binding (fixing the nil-rig-id bug). Target edits replace by exact frame position and maintain strict ordering; adding a key returns `RemoveIkTarget`, replacing returns the old key. Socket inverses are exact mirrors; `RemoveSocket` refuses referenced sockets. `From<anim_project::ProjectError>` added to `CommandError`. Verification: `cargo test --locked -p anim_commands --test character_commands` = 9 passed, 0 failed. Failing-test-first evidence recorded: 3 originally failing tests reproduced and root-caused (nil binding insertion on removal; wrong inverse variants) before the fix.
 
-## 05. Implement the pure full-body solve
+## 05. Implement the pure full-body solve ✅ COMPLETED 2026-11-23
 
 1. **Objective.** Resolve a complete bounded local/world pose with sockets.
 2. **Prerequisites.** 03, 04.
@@ -110,6 +110,8 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 7. **Verification.** `cargo test --locked -p anim_character --test ik_truth`; `cargo test --locked -p anim_character --test ik_stubs`. Replace Unsupported test with rest-FK result and malformed-chain typed refusal. Two unit segments + target (1,1), rotated/translated owner, both pole signs, blend 0/1 and intermediate, duplicate weights, nested socket depth, unreachable finite diagnostics.
 8. **Expected result.** Endpoint hits a reachable target, weights and limits affect the measured result, original state stays identical.
 9. **Complete when** All four SolverKind choices run through the public dispatcher; result sockets reflect the solved pose.
+
+**Evidence:** Committed as `940b448`. `solve_full_body` resolves a bounded local/world pose instead of returning Unsupported. Chains in BTreeMap order aggregate weighted targets into a centroid + shortest-arc orientation; alpha = chain.blend × min(1,sum(weights)); active contact pin overrides at full blend. World→rig-local via inverse owner root; all four SolverKind variants run through `solve_ik`. solve on scratch, blend_ik_fk, terminal effector orientation, measured FK residuals, finite diagnostics for diverging/unreachable. Final world = owner_root × rig_world with owner depth once; sockets resolved on final world. Verification: `ik_truth` 16 passed, `ik_stubs` 2 passed, full `anim_character` + `anim_commands` = 295 passed.
 
 ## 06. Implement stance, sole offsets and pelvis stabilization
 

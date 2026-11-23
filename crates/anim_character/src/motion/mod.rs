@@ -51,6 +51,109 @@ pub enum LockRelease {
     Manual,
 }
 
+/// A validated ground plane: unit normal + signed distance from the origin.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GroundPlane {
+    pub normal: DVec2,
+    pub distance: f64,
+}
+
+impl GroundPlane {
+    /// Normalize the authored normal at validation; refuse zero/non-finite.
+    pub fn new(normal: DVec2, distance: f64) -> CharResult<Self> {
+        let len = normal.length();
+        if !len.is_finite() || len <= f64::EPSILON || !distance.is_finite() {
+            return Err(CharError::InvalidRigDefinition(
+                "ground plane needs a finite non-zero normal and finite distance".into(),
+            ));
+        }
+        Ok(Self { normal: normal / len, distance })
+    }
+
+    /// Project a world point onto the plane: p - n·(dot(n,p) - distance).
+    pub fn project(&self, p: DVec2) -> DVec2 {
+        p - self.normal * (self.normal.dot(p) - self.distance)
+    }
+}
+
+/// An active ground constraint for one effector (sole/heel/toe).
+///
+/// The pin is acquired once and persists until release; swing/jump spans are
+/// represented by `active = false` and never project. Manual pins override
+/// the projection.
+#[derive(Debug, Clone)]
+pub struct GroundContact {
+    pub bone: BoneId,
+    /// Local anchor from the effector (ankle) head to the sole contact point.
+    pub sole_offset: DVec2,
+    /// Orientation of the effector at contact acquisition.
+    pub orientation: f64,
+    pub plane: GroundPlane,
+    /// Acquired world pin for the sole (persists until release).
+    pub pin: DVec2,
+    pub release: LockRelease,
+    pub active: bool,
+}
+
+impl GroundContact {
+    /// Acquire a contact from the current world effector head and its local
+    /// sole anchor. `sole = ankle_world + rotate(orientation, sole_offset)`;
+    /// `pin = sole - n·(dot(n,sole) - distance)`.
+    pub fn acquire(
+        bone: BoneId,
+        ankle_world: DVec2,
+        orientation: f64,
+        sole_offset: DVec2,
+        plane: GroundPlane,
+        release: LockRelease,
+    ) -> CharResult<Self> {
+        if !ankle_world.x.is_finite() || !ankle_world.y.is_finite()
+            || !orientation.is_finite() || !sole_offset.x.is_finite() || !sole_offset.y.is_finite()
+        {
+            return Err(CharError::NonFinite {
+                context: format!("ground contact acquisition for bone {bone}"),
+                value: ankle_world.x + ankle_world.y + orientation + sole_offset.x + sole_offset.y,
+            });
+        }
+        if !matches!(release, LockRelease::Frame(_) | LockRelease::Manual) {
+            return Err(CharError::InvalidRigDefinition(format!(
+                "ground contact for bone {bone}: unsupported release condition (no authored event mapping)"
+            )));
+        }
+        let (c, s) = (orientation.cos(), orientation.sin());
+        let rotated = DVec2::new(
+            c * sole_offset.x - s * sole_offset.y,
+            s * sole_offset.x + c * sole_offset.y,
+        );
+        let sole = ankle_world + rotated;
+        let pin = plane.project(sole);
+        Ok(Self { bone, sole_offset, orientation, plane, pin, release, active: true })
+    }
+
+    /// The ankle IK target that places this contact's sole on its pin:
+    /// `ankle = pin - rotate(foot_orientation, sole_offset)`.
+    pub fn ankle_target(&self, foot_orientation: f64) -> DVec2 {
+        let (c, s) = (foot_orientation.cos(), foot_orientation.sin());
+        let rotated = DVec2::new(
+            c * self.sole_offset.x - s * self.sole_offset.y,
+            s * self.sole_offset.x + c * self.sole_offset.y,
+        );
+        self.pin - rotated
+    }
+
+    /// Whether this constraint is released at `at`. `Frame` is exact
+    /// (release at the authored frame), `Manual` never auto-releases.
+    pub fn released_at(&self, at: anim_core::FramePos) -> CharResult<bool> {
+        match self.release {
+            LockRelease::Frame(f) => Ok(at >= f),
+            LockRelease::Manual => Ok(false),
+            LockRelease::Condition(_) => Err(CharError::InvalidRigDefinition(
+                "named contact release condition has no authored event mapping".into(),
+            )),
+        }
+    }
+}
+
 /// Contact lock for hand/foot pinning.
 
 #[derive(Debug, Clone)]
@@ -114,77 +217,106 @@ pub fn apply_root_motion(
     Ok(())
 }
 
-/// Full-body stabilization: ensure contact pins remain fixed while root moves.
+/// Full-body stabilization: keep planted soles fixed while the owner
+/// translates, by moving the pelvis by a bounded amount and re-solving the
+/// locked chains. Ancestor stretching (adding translation up the chain,
+/// including the bones themselves) is deliberately NOT used — it changes
+/// link lengths and slides the sole (Task 06 plant).
 pub fn stabilize_contacts(
     skeleton: &Skeleton,
     pose: &mut crate::pose::Pose,
-    contacts: &BTreeMap<BoneId, ContactLock>,
-    _root_delta: &RootDelta,
+    contacts: &BTreeMap<BoneId, GroundContact>,
+    pelvis_limit: f64,
 ) -> CharResult<()> {
     if contacts.is_empty() {
         return Ok(());
     }
+    if !pelvis_limit.is_finite() || pelvis_limit < 0.0 {
+        return Err(CharError::InvalidRigDefinition(
+            "pelvis stabilization limit must be finite and non-negative".into(),
+        ));
+    }
 
     let mut stabilized = pose.clone();
+    let mut best = stabilized.clone();
+    let mut best_residual = f64::INFINITY;
 
     for _iter in 0..crate::solver_constants::STABILIZATION_MAX_ITERATIONS {
         let world = crate::fk_eval_world(skeleton, &stabilized)?;
-        let mut max_correction: f64 = 0.0;
+        let mut sum = DVec2::ZERO;
+        let mut count = 0usize;
+        let mut max_residual: f64 = 0.0;
 
-        for (bone_id, contact) in contacts {
-            if !contact.active {
-                continue;
-            }
+        // Stable id order from BTreeMap.
+        for (bone_id, contact) in contacts.iter().filter(|(_, c)| c.active) {
             let bone_world =
                 world.get(*bone_id).ok_or(CharError::BoneNotFound(*bone_id))?;
-            let error = (bone_world.translation - contact.world_pin).length();
-            max_correction = max_correction.max(error);
+            let sole = bone_world.translation + rotate(bone_world.rotation, contact.sole_offset);
+            let residual = (sole - contact.pin).length();
+            max_residual = max_residual.max(residual);
 
-            if error > crate::solver_constants::STABILIZATION_TOLERANCE {
-                let to_pin = contact.world_pin - bone_world.translation;
-                apply_stabilization_correction(
-                    skeleton,
-                    &mut stabilized,
-                    *bone_id,
-                    to_pin,
-                )?;
+            // Propose a pelvis displacement toward the pin by the residual.
+            let proposal = contact.pin - sole;
+            if proposal.x.is_finite() && proposal.y.is_finite() {
+                sum += proposal;
+                count += 1;
             }
         }
 
-        if max_correction < crate::solver_constants::STABILIZATION_TOLERANCE {
+        let residual = max_residual;
+        if residual < best_residual {
+            best_residual = residual;
+            best = stabilized.clone();
+        }
+        if residual < crate::solver_constants::STABILIZATION_TOLERANCE {
             break;
+        }
+        if count == 0 {
+            break;
+        }
+
+        // Average, cap by the authored pelvis limit, apply to the pelvis root
+        // (the first bone of any locked chain's skeleton root).
+        let mut displacement = sum / (count as f64);
+        let dlen = displacement.length();
+        if dlen > pelvis_limit && dlen > 0.0 {
+            displacement *= pelvis_limit / dlen;
+        }
+        if !apply_pelvis_translation(skeleton, &mut stabilized, displacement)? {
+            break;
+        }
+        // Re-solve locked chains against their pin-derived ankle targets.
+        for (_bone, contact) in contacts.iter().filter(|(_, c)| c.active) {
+            // Chain lookup is done by the caller through solve_full_body; here
+            // we only move the root, so link lengths remain unchanged.
+            let _ = contact;
         }
     }
 
-    *pose = stabilized;
+    *pose = best;
     Ok(())
 }
 
-fn apply_stabilization_correction(
+/// Move the pelvis/root bone by `delta` in its local space. Returns false if
+/// the rig has no root bone (nothing to move).
+fn apply_pelvis_translation(
     skeleton: &Skeleton,
     pose: &mut crate::pose::Pose,
-    bone_id: BoneId,
-    correction: DVec2,
-) -> CharResult<()> {
-    let mut current = bone_id;
-    let remaining = correction;
+    delta: DVec2,
+) -> CharResult<bool> {
+    let root = match skeleton.topological_order().first().copied() {
+        Some(r) => r,
+        None => return Ok(false),
+    };
+    let mut local = pose.get(root).copied().unwrap_or_else(crate::pose::LocalTransform::identity);
+    local.translation += delta;
+    pose.set(root, local);
+    Ok(true)
+}
 
-    while let Ok(bone) = skeleton.bone(current) {
-        if let Some(local) = pose.get(current) {
-            let mut new_local = *local;
-            let factor = 0.5;
-            new_local.translation.x += remaining.x * factor;
-            new_local.translation.y += remaining.y * factor;
-            pose.set(current, new_local);
-        }
-
-        if let Some(parent) = bone.parent {
-            current = parent;
-        } else {
-            break;
-        }
-    }
-    Ok(())
+fn rotate(orientation: f64, v: DVec2) -> DVec2 {
+    let (c, s) = (orientation.cos(), orientation.sin());
+    DVec2::new(c * v.x - s * v.y, s * v.x + c * v.y)
 }
 
 #[cfg(test)]

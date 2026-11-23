@@ -8,11 +8,10 @@
 use crate::{Command, CommandError};
 use anim_core::{FramePos, NodeId, SceneId};
 use anim_project::{
-    schema::character::{CharacterBinding, ContactPin, ContactSpan, IkTargetKey, SocketSpec, WireSocketKind},
+    schema::character::{CharacterBinding, ContactSpan, IkTargetKey, SocketSpec},
     ProjectDocument, SceneData,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use uuid::Uuid;
 
 /// Set (or remove) a character binding on an owner node.

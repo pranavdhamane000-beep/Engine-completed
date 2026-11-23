@@ -20,8 +20,75 @@
 
 use crate::draw_list::RenderFrame;
 use crate::error::{RenderError, RenderResult};
+use anim_core::NodeId;
 use anim_scene::face_deform::FaceDeformPacket;
 use glam::{Mat4, Vec3};
+use std::collections::BTreeMap;
+
+/// Rigid-attachment substitution for a bound artwork child of a solved pivot.
+///
+/// `solved_pivot` and `authored_pivot` are world matrices of the SAME joint in
+/// the solved and authored poses; `authored_art` is the artwork child's authored
+/// world matrix. The child's solved world is:
+///
+///   solvedPivotWorld × inverse(authoredPivotWorld) × authoredArtWorld
+///
+/// Identity oracle: if solved_pivot == authored_pivot, the result equals
+/// authored_art exactly. Translation-only substitution would lose rest
+/// rotation and trimmed cell offsets, so the full affine is kept.
+pub fn rigid_attachment(
+    solved_pivot: &Mat4,
+    authored_pivot: &Mat4,
+    authored_art: &Mat4,
+) -> RenderResult<Mat4> {
+    if !solved_pivot.is_finite() || !authored_pivot.is_finite() || !authored_art.is_finite() {
+        return Err(RenderError::NaNTransform("rigid_attachment input".into(), 0));
+    }
+    let inverse = authored_pivot.inverse();
+    if !inverse.is_finite() {
+        return Err(RenderError::InvalidSnapshot(
+            "authored pivot world is not invertible".into(),
+        ));
+    }
+    Ok(solved_pivot * inverse * authored_art)
+}
+
+/// Apply rigid-attachment substitutions to every named draw item. Each key
+/// is an artwork child entity; the tuple is `(solved_pivot, authored_pivot,
+/// authored_art_world)`. A missing item is skipped; a duplicate is refused
+/// (picking by enumeration order would be nondeterministic). Depth and z are
+/// untouched here — the caller retains the evaluated z mapping.
+pub fn apply_rigid_attachments(
+    frame: &mut RenderFrame,
+    attachments: &BTreeMap<NodeId, (Mat4, Mat4, Mat4)>,
+) -> RenderResult<()> {
+    for (entity, (solved, authored, art_world)) in attachments {
+        let matches: Vec<usize> = frame
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.entity == *entity)
+            .map(|(i, _)| i)
+            .collect();
+        match matches.len() {
+            0 => continue,
+            1 => {}
+            n => {
+                return Err(RenderError::InvalidSnapshot(format!(
+                    "artwork {entity} has {n} draw items - refusing ambiguous attachment"
+                )))
+            }
+        }
+        let solved_art = rigid_attachment(solved, authored, art_world)?;
+        let index = matches[0];
+        // Both sides of the pair receive the same rigid motion (velocity-pair
+        // rule from the face module); velocity reflects the node's own
+        // movement, not the attachment.
+        frame.items[index].current_transform = solved_art;
+        frame.items[index].previous_transform = solved_art;
+    }
+    Ok(())
+}
 
 /// Deform every uniquely-drawn part the packet names; ignore the rest.
 ///
@@ -176,5 +243,63 @@ mod tests {
             .expect_err("two items for one bound node cannot be resolved by order");
         assert!(err.to_string().contains("2 draw items"));
         assert_eq!(frame, before, "a refusal must leave the frame unchanged");
+    }
+
+    #[test]
+    fn rigid_attachment_identity_oracle() {
+        let pivot = Mat4::from_translation(Vec3::new(3.0, 4.0, 0.0))
+            * Mat4::from_rotation_z(0.6)
+            * Mat4::from_scale(Vec3::new(1.2, 0.8, 1.0));
+        let art = Mat4::from_translation(Vec3::new(5.0, 1.0, 0.0))
+            * Mat4::from_rotation_z(0.2);
+        // solved == authored => child unchanged, EXACTLY (full affine).
+        let result = rigid_attachment(&pivot, &pivot, &art).unwrap();
+        let ra = result.to_cols_array();
+        let aa = art.to_cols_array();
+        for i in 0..16 {
+            assert!((ra[i] - aa[i]).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn rigid_attachment_follows_the_solved_pivot_full_affine() {
+        let authored_pivot = Mat4::from_rotation_z(0.3) * Mat4::from_translation(Vec3::new(2.0, 0.0, 0.0));
+        let solved_pivot = Mat4::from_rotation_z(0.8) * Mat4::from_translation(Vec3::new(2.0, 0.0, 0.0));
+        let art = Mat4::from_translation(Vec3::new(1.0, 0.0, 0.0)); // off-center marker
+        let result = rigid_attachment(&solved_pivot, &authored_pivot, &art).unwrap();
+        // The marker's world position must change with the pivot's rotation,
+        // not merely translate — translation-only substitution would fail.
+        let authored_result = rigid_attachment(&authored_pivot, &authored_pivot, &art).unwrap();
+        assert!((result.w_axis - authored_result.w_axis).length() > 1e-3,
+            "a rotated solved pivot must move an off-center marker");
+    }
+
+    #[test]
+    fn rigid_attachment_refuses_non_invertible_pivot() {
+        let singular = Mat4::from_scale(Vec3::new(0.0, 1.0, 1.0));
+        let err = rigid_attachment(&singular, &singular, &Mat4::IDENTITY);
+        assert!(err.is_err(), "a non-invertible authored pivot must be refused");
+    }
+
+    #[test]
+    fn apply_rigid_attachments_is_per_item_and_refuses_duplicates() {
+        let art_node = NodeId::from_u128(12);
+        let other = NodeId::from_u128(13);
+        let mut frame = frame_with(other, 1);
+        frame.items.extend(frame_with(art_node, 2).items);
+        let base = frame.clone();
+        let mut attachments = BTreeMap::new();
+        let pivot = Mat4::from_translation(Vec3::new(2.0, 0.0, 0.0));
+        attachments.insert(art_node, (pivot, Mat4::IDENTITY, Mat4::IDENTITY));
+        let err = apply_rigid_attachments(&mut frame, &attachments)
+            .expect_err("two items for one artwork child is ambiguous");
+        assert!(err.to_string().contains("ambiguous"));
+        assert_eq!(frame, base, "an ambiguous attachment must leave the frame unchanged");
+
+        // A single item is substituted on both sides of the pair.
+        let mut frame = frame_with(art_node, 1);
+        apply_rigid_attachments(&mut frame, &attachments).unwrap();
+        assert_eq!(frame.items[0].current_transform, pivot);
+        assert_eq!(frame.items[0].previous_transform, pivot);
     }
 }

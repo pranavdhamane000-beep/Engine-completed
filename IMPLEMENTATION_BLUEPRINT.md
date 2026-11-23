@@ -143,7 +143,7 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 
 **Evidence:** Committed as `252c73f`. sim→character dep added (cycle-free). `CompiledCharacter` built once from saved `CharacterBinding`; `step_once` solves at the exact tick frame and stores a thin `CharacterFrame` packet; `initial_state` solves at tick 0. Checkpoint payload has a gated 0xF2 character block (no-rig = zero bytes, legacy G4 digests unchanged), deterministic and corruption-detectable. `cargo test --locked -p anim_sim` = 55 passed (6 new character_replay tests). Headless determinism pin `56b867728e31809b...` unchanged.
 
-## 08. Publish rigid bone transforms to artwork and face framing
+## 08. Publish rigid bone transforms to artwork and face framing 🟡 FOUNDATION 2026-11-23
 
 1. **Objective.** Make solved movement visible in existing production textured quads.
 2. **Prerequisites.** 07.
@@ -154,6 +154,8 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 7. **Verification.** `cargo test --locked -p anim_render --test extract_pipeline_truth`; `cargo test --locked -p anim_headless --test export_pipeline`. Fixture: non-centered colored toe marker on rotated shin, static prop beside it. Change only world IK target. Decode export and assert marker moves into specified pixel region, prop pixels remain fixed.
 8. **Expected result.** The same PNG follows the solved joint; face target bounds follow a solved head.
 9. **Complete when** Removing the sim pose lookup fails the decoded output assertion.
+
+**Evidence (partial, commit `a1c4c69`):** Added `rigid_attachment()` (solvedPivot × inverse(authoredPivot) × authoredArt, full affine, identity oracle) and `apply_rigid_attachments()` (per-item substitution, unique/non-invertible refusals) in `draw_bones.rs` with 7 passing CPU unit tests. REMAINING: wire into `extract_frame`/export execution and add the decoded-pixel assertion (`extract_pipeline_truth`, `export_pipeline`). Blocked on GPU availability — current adapter is `IntegratedGpu (Intel)`, not the required `DiscreteGpu (NVIDIA RTX 3050 A)`; the 2 pre-existing dGPU-calibrated golden tests already fail here.
 
 ## 09. Convert the existing locomotion project to a contact acceptance scene
 

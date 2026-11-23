@@ -559,3 +559,25 @@ sections above predate the WP23 face line, so these entries are the delta it lan
 - `docs/adr/0034_blink_epoch_authoring.md` — `blink_epoch` becomes an authorable, checkpoint-signed property
 - `docs/adr/0035_authored_camera_export.md` — authored cameras in headless export; render history + face framing
 
+### Added by WP23 Blueprint Tasks 01–04 (2026-11-22)
+
+- `IMPLEMENTATION_BLUEPRINT.md` — 28-task production character and camera integration schedule
+- `D:\spare\e3_baseline_ref\BASELINE.md` — Task 01 measured baseline (hashes, frame measurements, apex clipping finding)
+- `crates/anim_project/src/schema/character.rs` — Task 03: `CharacterBinding` schema with bones, sockets, chains, targets, contacts, mechanic owner
+- `crates/anim_project/tests/character_schema.rs` — Task 03: 10 acceptance tests (valid UUIDs, missing/cyclic bone, zero segment, duplicate ownership, reversed keys, bad solver params, wrong foot, pre-feature round-trip, complete fixture)
+- `crates/anim_project/src/scene.rs` — Added `characters: BTreeMap<NodeId, CharacterBinding>` field to `SceneData`
+- `crates/anim_project/src/schema/mod.rs` — Exports character types; validator calls `CharacterBinding::validate`
+- `crates/anim_commands/src/commands/character.rs` — Task 04: 8 commands (`SetCharacterBinding`, `SetBoneControl`, `SetIkTarget`, `SetIkFkBlend`, `SetContactLock`, `SetRootTransform`, `AddSocket`, `RemoveSocket`)
+- `crates/anim_commands/src/commands/mod.rs` — Exposes `character` module
+- `crates/anim_commands/src/command.rs` — Added 8 command variants with `deny_unknown_fields`
+- `crates/anim_commands/src/registry.rs` — Dispatch for 8 character command types
+- `crates/anim_commands/src/lib.rs` — Added `From<anim_project::ProjectError>` for `CommandError`
+- `crates/anim_commands/tests/character_commands.rs` — 9 acceptance tests (all pass)
+- `crates/anim_character/src/face/stage.rs` — Updated to use `anim_project::schema::face_blink::FaceStreamState` directly
+- `crates/anim_character/Cargo.toml` — Removed `anim_sim` dependency
+- `crates/anim_character/tests/face_stage.rs` — Added invariant test `the_normal_dependency_graph_does_not_reach_anim_sim`
+- `crates/anim_combat/Cargo.toml` — Removed `anim_sim` dependency
+- `crates/anim_combat/src/lib.rs` — Updated doc comment (removed `anim_sim` from deps)
+- `crates/anim_combat/tests/combat_truth.rs` — Added invariant test `the_normal_dependency_graph_does_not_reach_anim_sim`
+- `crates/anim_sim/src/state.rs` — Moved `FaceStreamState`, `VERSION`, `verify_blink_stream` to `anim_project`; re-exports via `pub use`
+

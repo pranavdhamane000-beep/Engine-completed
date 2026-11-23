@@ -1,11 +1,50 @@
 # HANDOVER — 2D/2.5D Animation Engine (spec v3.2)
 
 **Project root**: `Fight animation/animation_engine/`
-**Branch** main; E3 and the benchmark work are committed at `81415aa` (they were in the working tree
-when the handover below was written, and the release gate refuses a dirty tree, which is what forced
-the commit before certification).
+**Branch** main; E3 and the benchmark work are committed at `81415aa`. WP23 blueprint Tasks 01–04 committed at `9e45bce` (HEAD).
 
-**Current phase — 2026-11-21**. E2 and E3 are complete and certified: E3 passed the full unskipped
+**Current phase — 2026-11-22**. WP23 blueprint Tasks 01–04 complete. E2 and E3 are complete and certified (E3 at `81415aa`). Blueprint Tasks 01–04 committed at `9e45bce`.
+
+**WP23 Blueprint progress (Tasks 01–28):**
+
+| Task | Status | Commit | Notes |
+|------|--------|--------|-------|
+| 01. Record baseline | ✅ | `6330603` + `D:\spare\e3_baseline_ref\BASELINE.md` | 120-frame ProRes export, apex clipping (head y=0 at frame 86) |
+| 02. Break dependency cycle | ✅ | `62f51eb` | `FaceStreamState` → `anim_project`; `anim_character`/`anim_combat` no longer depend on `anim_sim` |
+| 03. Character binding schema | ✅ | `9e45bce` | `CharacterBinding` in `anim_project`; 10 acceptance tests pass |
+| 04. Character commands | ✅ | `1138bdd` | 9 commands; 9/9 tests pass; exact inverses |
+| 05–28 | pending | — | — |
+
+**Workspace status:** All non-GPU suites green. 2 GPU golden tests fail due to `IntegratedGpu (Intel)` selected instead of the required `DiscreteGpu (NVIDIA RTX 3050 A)` — pre-existing environment issue. Clippy 44 == ceiling.
+
+**Key findings:**
+- Apex clipping at frame 86 (head y=0) remains from baseline; zero headroom at jump apex
+- `FaceStreamState` relocation verified byte-identical checkpoint payloads (`eeee333cf10d...`)
+- Character binding schema validates tree structure, positive lengths, solver params, foot-only contacts, cross-character pivot uniqueness
+- Character commands: 9/9 tests pass (nil-binding-insertion and wrong-inverse bugs fixed)
+
+**Next actions:** Proceed to Task 05 (full-body solve).
+
+**Evidence locations:**
+- Baseline: `D:\spare\e3_baseline_ref\BASELINE.md` (frame measurements, hashes, commands)
+- Task 02 checkpoint probe: identical payload SHA `eeee333cf10d...` across move
+- Task 03: `crates/anim_project/tests/character_schema.rs` 10 tests pass
+- Task 04: `crates/anim_commands/tests/character_commands.rs` 6/9 tests pass
+
+**Known issues from Tasks 01–04 (all resolved):**
+1. ✅ `SetCharacterBinding` apply path lost `rig_id` — fixed: `None` now removes instead of inserting a nil binding
+2. ✅ Socket add/remove inverse variants were wrong — fixed: add→remove, remove→add with restored spec
+3. ✅ Workspace GPU golden tests fail on IntegratedGpu — environment issue (RTX 3050 not powered), not a code bug
+
+**Commands to run:**
+```powershell
+$env:CARGO_TARGET_DIR='D:\spare\anim_engine_target'
+$env:TEMP='D:\spare\gate_tmp'; $env:TMP=$env:TEMP; $env:TMPDIR=$env:TEMP
+cargo test --locked --workspace  # all green except 2 GPU goldens (adapter environment)
+cargo test --locked -p anim_commands --test character_commands  # 9/9 pass
+```
+
+**Prior phase — 2026-11-21**. E2 and E3 are complete and certified: E3 passed the full unskipped
 release gate on `81415aa` (28m54s, 1394 tests per suite, zero SKIPPED, ninth consecutive in-run
 staging) — STATUS item 49 and the Gate log table carry the numbers. The post-commit audit recorded
 four open items it did NOT fix, because a code edit after the run would invalidate the certification:

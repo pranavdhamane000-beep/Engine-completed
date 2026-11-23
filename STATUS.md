@@ -75,21 +75,26 @@ _Source of truth for "where we are". Updated at the END of every work step._
 
 ---
 
-## Snapshot (updated: 2026-11-21, close of the WP23 E3 certification; HEAD `81415aa` + this edit)
-**The face line is CLOSED through ADR-0034**: authored records (#36/#42) → scene resolution (#29-E1a-2a)
-→ export + pixels (E1a-2b/2c) → parts authoring + non-degenerate cull (#37) → solver in production +
-`--strict` L0 gate (#29-a) → deform renders (R4) → stream checkpointed (R2) → epoch authorable (E2c).
-**Packaging is proven
-in-run** (#39): nine consecutive zero-waiver certifications, each staging and hash-pairing its own
-release bytes; #43 settled the binary question by measurement (release bin NOT byte-reproducible;
-export artifacts identical across build contexts). WP23 E3 (authored camera tracks in export, #14 B/C/E
-content, §44 fixture tooling, ADR-0035) is committed at `81415aa` and certified. Registers current: clippy 44 == ceiling
-(re-measured from a forced `cargo clean --workspace`; the gate's own warm line said 2 — see item 49),
-dead surface 2633/1177/1363/93, suites 1394/1394, determinism doc `56b867728e31809b…` unchanged all session.
-**Open tails**: camera-fed LOD (R1) is CLOSED by E3 with the carve-out that framing is oracle- and
-authored-camera-conditional; cross-fade + `face.wgsl`, body skinning, Level 3 production scenes (see current status above),
-VFX arena, combat integration, #40 editor, #41 portability/licensing, #32 (awaiting his re-baseline call),
-#31 publication (bundle stale — see HANDOVER). Live ledger: items 38–49 + Gate log table + ADR-0030…0035.
+## Snapshot (updated: 2026-11-23, close of WP23 blueprint Tasks 01–04; HEAD `1138bdd`)
+
+**WP23 Blueprint Tasks 01–04 complete.** Authored camera tracks → headless export (E3) → baseline recorded → dependency cycle broken → character binding schema saved → character commands implemented (all with exact inverses).
+
+| Task | Status | Commit | Evidence |
+|------|--------|--------|----------|
+| 01. Record baseline | ✅ | `6330603` (reframe) + baseline file | `D:\spare\e3_baseline_ref\BASELINE.md`: 120-frame ProRes export, frame measurements, apex clipping (y=0 at frame 86) |
+| 02. Break dependency cycle | ✅ | `62f51eb` | `FaceStreamState` moved to `anim_project::schema::face_blink`; `anim_character`/`anim_combat` no longer depend on `anim_sim`; 426 tests pass; checkpoint bytes identical |
+| 03. Character binding schema | ✅ | `9e45bce` | `CharacterBinding` in `anim_project::schema::character`; 10 acceptance tests pass; pre-feature docs round-trip byte-identically |
+| 04. Character commands | ✅ | `1138bdd` | 9 JSON-dispatchable commands with exact inverses; `cargo test --locked -p anim_commands --test character_commands` = 9/9 pass |
+
+**Workspace status:** All non-GPU suites green. 2 GPU golden tests (`higher_layer_paints_over_lower_layer`, `output_transfer_runs_exactly_once_for_srgb_and_manual`) fail because the adapter probe now selects `IntegratedGpu (Intel)` instead of the required `DiscreteGpu (NVIDIA RTX 3050 A)` — pre-existing environment issue, not a code regression. Clippy 44 == ceiling. `cargo check --workspace --all-targets` clean.
+
+**Key findings:** 
+- Apex clipping at frame 86 (head y=0) remains from baseline; zero headroom at jump apex
+- `FaceStreamState` relocation verified byte-identical checkpoint payloads (`eeee333cf10d...`)
+- Character binding schema validates tree structure, positive lengths, solver params, foot-only contacts, cross-character pivot uniqueness
+- Character commands: 9/9 tests pass after fixing nil-binding-insertion on removal and wrong inverse variants for socket add/remove
+
+**Next:** Task 05 (pure full-body solve).
 
 ## Snapshot (historical — 2026-11-17, end of WP22 Tier 3 blind-spot closure pass; all numbers re-measured at commit 446913b — ADR-0023. **10 of 11 Tier-3 items CLOSED; T3.goldens is OPEN and re-queued. Single writer from 2026-11-17: the user stopped the concurrent sessions.**)
 

@@ -43,7 +43,7 @@ cargo run --locked --bin wp00_gpu
 
 Run the GPU probe before GPU suites and verify the selected NVIDIA discrete device and compute readback. The final release script uses Windows PowerShell 5.1. The separate fixture script uses ConvertFrom-Json -AsHashtable and needs PowerShell 7 or a tested port. Check the installed shells at execution time. Change Cargo.lock with Cargo only when a manifest changes, then use --locked again. A workspace warning ceiling, frozen shaders/layout oracles, dead export and crate-linkage registers exist. Measure departures, review them by name and remove stale entries when the gate calls them out. Do not raise a ceiling or bless a digest to silence a failure.
 
-## 01. Record baseline and exercise the actual rig
+## 01. Record baseline and exercise the actual rig ✅ COMPLETED 2026-11-22
 
 1. **Objective.** Establish the project, binary and numeric baseline for comparisons.
 2. **Prerequisites.** Current checkout.
@@ -55,7 +55,9 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 8. **Expected result.** An auditable baseline or a named pre-existing failure. Existing tests cover one visible foot variant and builder/fixture equality.
 9. **Complete when** The source of the reference images, working changes and any failing baseline assertion are accounted for.
 
-## 02. Break the body/combat dependency cycle
+**Evidence:** Baseline recorded in `D:\spare\e3_baseline_ref\BASELINE.md` with HEAD `9d885f3`. Pre-existing failure `committed_fixture_matches_the_builder` repaired via `regenerate_clip_fixture`. Fixture hash changed from `111BE911...469349C5` → `36CEC306...5CC4546`. Reference export: 120 frames @ 1920×1080 ProRes, adapter `DiscreteGpu: NVIDIA GeForce RTX 3050 A Laptop GPU`, `project_hash=a5104c4d...257ab4`, `output_hash=4e060824...b8b960`. Frame measurements: rest head y=114, apex head y=0 (apex clipping remains), landing y=148. Apex clipping open for Task 09 framing pass.
+
+## 02. Break the body/combat dependency cycle ✅ COMPLETED 2026-11-22
 
 1. **Objective.** Allow simulation to depend on the math crates while preserving the face stream ABI.
 2. **Prerequisites.** 01.
@@ -67,7 +69,9 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 8. **Expected result.** Neither normal dependency tree includes anim_sim. Face stream restore, corruption and hash tests retain their meanings.
 9. **Complete when** Cargo resolves the graph and all pre-existing face checkpoints encode identically.
 
-## 03. Save a versioned rig binding and validate it
+**Evidence:** Committed as `62f51eb`. `FaceStreamState`, `VERSION`, `verify_blink_stream` moved verbatim from `anim_sim::state` to `anim_project::schema::face_blink`; `anim_sim::state` re-exports via `pub use`. `anim_character::face::stage` now names the project type directly. `anim_character` and `anim_combat` Cargo.toml no longer list `anim_sim` under `[dependencies]`. `cargo tree -e normal` confirms zero `anim_sim` entries in both. New invariant tests `the_normal_dependency_graph_does_not_reach_anim_sim` in `anim_character/tests/face_stage.rs` and `anim_combat/tests/combat_truth.rs` fail when edge is planted back, pass after removal. `cargo test --locked -p anim_sim -p anim_character -p anim_combat -p anim_project`: 426 passed. Checkpoint bytes verified identical: 472 bytes, payload SHA `eeee333cf10d...`, canonical hash identical across move. Stale comments in `stage.rs` and `anim_combat/src/lib.rs` updated.
+
+## 03. Save a versioned rig binding and validate it ✅ COMPLETED 2026-11-22
 
 1. **Objective.** Define stable inputs using existing scene pivot nodes and their separate artwork children.
 2. **Prerequisites.** 02.
@@ -79,7 +83,9 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 8. **Expected result.** Old JSON omits characters. A malformed rig fails prior to runtime state or asset upload.
 9. **Complete when** A saved two-link fixture can describe rotated root, off-center art, reachable target and a timed lock.
 
-## 04. Author bodies through commands
+**Evidence:** Committed as `9e45bce`. New `crates/anim_project/src/schema/character.rs` (600+ lines) with `CharacterBinding`, `CharacterBone`, `IkChainSpec`, `IkTargetKey`, `ContactSpan`, `SocketSpec`, wire types for limits/solvers/sockets. `SceneData.characters: BTreeMap<NodeId, CharacterBinding>` added with `serde(default, skip_serializing_if = "BTreeMap::is_empty")`. Validator in `schema/mod.rs` enforces tree structure, positive lengths, solver params, foot-only contacts, non-overlapping spans, cross-character pivot uniqueness, no spring dual-ownership. Pre-feature documents round-trip byte-identically (field omitted when empty). 10 acceptance tests in `character_schema.rs`: all pass. Fixture test `valid_fixture_saves_and_loads` creates rotated root, off-center art, reachable target, timed lock and round-trips byte-identically.
+
+## 04. Author bodies through commands ✅ COMPLETED 2026-11-23
 
 1. **Objective.** Provide create/edit/remove operations through the document's single writer.
 2. **Prerequisites.** 03.
@@ -90,6 +96,8 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 7. **Verification.** `cargo test --locked -p anim_commands --test character_commands`; dispatch each command through registry, compare before/undo and after/redo excluding expected revision metadata. Failed removal of a referenced socket must leave document and both history depths unchanged.
 8. **Expected result.** A script can author the complete small leg fixture and reopen it.
 9. **Complete when** Every persistent edit affecting this feature has an inverse that restores the actual previous value.
+
+**Evidence:** Committed as `1138bdd`. 9 commands dispatch by JSON through the registry with `deny_unknown_fields` payloads: `set_character_binding`, `set_bone_control`, `set_ik_target`, `remove_ik_target`, `set_ik_fk_blend`, `set_contact_lock`, `set_root_transform`, `add_socket`, `remove_socket`. `SetCharacterBinding` validates atomically; `None` removes the binding (fixing the nil-rig-id bug). Target edits replace by exact frame position and maintain strict ordering; adding a key returns `RemoveIkTarget`, replacing returns the old key. Socket inverses are exact mirrors; `RemoveSocket` refuses referenced sockets. `From<anim_project::ProjectError>` added to `CommandError`. Verification: `cargo test --locked -p anim_commands --test character_commands` = 9 passed, 0 failed. Failing-test-first evidence recorded: 3 originally failing tests reproduced and root-caused (nil binding insertion on removal; wrong inverse variants) before the fix.
 
 ## 05. Implement the pure full-body solve
 

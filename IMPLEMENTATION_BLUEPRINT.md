@@ -143,7 +143,7 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 
 **Evidence:** Committed as `252c73f`. sim→character dep added (cycle-free). `CompiledCharacter` built once from saved `CharacterBinding`; `step_once` solves at the exact tick frame and stores a thin `CharacterFrame` packet; `initial_state` solves at tick 0. Checkpoint payload has a gated 0xF2 character block (no-rig = zero bytes, legacy G4 digests unchanged), deterministic and corruption-detectable. `cargo test --locked -p anim_sim` = 55 passed (6 new character_replay tests). Headless determinism pin `56b867728e31809b...` unchanged.
 
-## 08. Publish rigid bone transforms to artwork and face framing 🟡 FOUNDATION 2026-11-23
+## 08. Publish rigid bone transforms to artwork and face framing ✅ COMPLETED 2026-11-23
 
 1. **Objective.** Make solved movement visible in existing production textured quads.
 2. **Prerequisites.** 07.
@@ -155,7 +155,7 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 8. **Expected result.** The same PNG follows the solved joint; face target bounds follow a solved head.
 9. **Complete when** Removing the sim pose lookup fails the decoded output assertion.
 
-**Evidence (partial, commit `a1c4c69`):** Added `rigid_attachment()` (solvedPivot × inverse(authoredPivot) × authoredArt, full affine, identity oracle) and `apply_rigid_attachments()` (per-item substitution, unique/non-invertible refusals) in `draw_bones.rs` with 7 passing CPU unit tests. REMAINING: wire into `extract_frame`/export execution and add the decoded-pixel assertion (`extract_pipeline_truth`, `export_pipeline`). Blocked on GPU availability — current adapter is `IntegratedGpu (Intel)`, not the required `DiscreteGpu (NVIDIA RTX 3050 A)`; the 2 pre-existing dGPU-calibrated golden tests already fail here.
+**Evidence:** Committed as `77db7ec` (foundation was `a1c4c69`). The solve now reaches pixels on the restored RTX 3050 A (`DiscreteGpu` rank 0, Vulkan); the workspace is green at 1453 tests including the two previously red golden tests. `CharacterFrame` carries `world_affines` (rotation, sx, sy, tx, ty, depth per bone) in the gated 0xF2 checkpoint block; `SimulationFrame` carries the solved packets. `draw_bones.rs` provides `rigid_attachment()` (solvedPivot × inverse(authoredPivot) × authoredArt, full affine, identity oracle, non-invertible pivot refused), `character_affine_to_mat4()` and `apply_character_attachments()` (per-item substitution, dual-ownership refusal, unbound props untouched). `execution.rs` applies attachments after `extract_frame_with_camera` and before the face deform/cel chain so depth/z is retained. New decoded-pixel acceptance test `crates/anim_headless/tests/rig_pixel.rs`: a two-phase rig where only the IK target changes; the bound cyan marker moves with the solved joint while the magenta prop stays fixed. Plant proof: disabling the sim pose lookup (`if false && …`) leaves the marker identical in both phases (23.5 vs 23.5) and fails the assertion — the complete-when evidence. `cargo test --locked --workspace` = 1453 passed, 0 failed.
 
 ## 09. Convert the existing locomotion project to a contact acceptance scene
 

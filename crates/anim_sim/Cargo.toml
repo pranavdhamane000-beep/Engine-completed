@@ -11,6 +11,7 @@ anim_actions = { path = "../anim_actions" }
 anim_assets = { path = "../anim_assets" }
 anim_scene = { path = "../anim_scene" }
 anim_project = { path = "../anim_project" }
+anim_character = { path = "../anim_character" }
 thiserror.workspace = true
 num-bigint.workspace = true
 uuid.workspace = true

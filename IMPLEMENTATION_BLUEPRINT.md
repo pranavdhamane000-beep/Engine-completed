@@ -113,7 +113,7 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 
 **Evidence:** Committed as `940b448`. `solve_full_body` resolves a bounded local/world pose instead of returning Unsupported. Chains in BTreeMap order aggregate weighted targets into a centroid + shortest-arc orientation; alpha = chain.blend × min(1,sum(weights)); active contact pin overrides at full blend. World→rig-local via inverse owner root; all four SolverKind variants run through `solve_ik`. solve on scratch, blend_ik_fk, terminal effector orientation, measured FK residuals, finite diagnostics for diverging/unreachable. Final world = owner_root × rig_world with owner depth once; sockets resolved on final world. Verification: `ik_truth` 16 passed, `ik_stubs` 2 passed, full `anim_character` + `anim_commands` = 295 passed.
 
-## 06. Implement stance, sole offsets and pelvis stabilization
+## 06. Implement stance, sole offsets and pelvis stabilization ✅ COMPLETED 2026-11-23
 
 1. **Objective.** Keep the contact point on the ground as the owner translates.
 2. **Prerequisites.** 05.
@@ -124,6 +124,8 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 7. **Verification.** `cargo test --locked -p anim_character --test ground_contact`; `cargo test --locked -p anim_actions`. Move owner 0.2 units over two reachable unit links; assert sole stays within solver tolerance for every tick, link lengths unchanged. Include two incompatible pins, mirrored pole, inclined plane, offset heel, explicit subframe release and zero active locks.
 8. **Expected result.** A planted sole stays fixed despite root travel and the same foot clears ground after release.
 9. **Complete when** Removing pin persistence or reapplying ancestor translations makes the tests fail.
+
+**Evidence:** Committed as `d8dcb85`. Added `GroundPlane` (normalized unit normal + signed distance, `project()`), `GroundContact` (bone, sole offset, orientation, persistent acquired pin, release condition). `acquire()` computes `sole = ankle + rotate(orientation, sole_offset)` and projects; `ankle_target()` inverts the offset; Frame release exact, Manual explicit, named Condition refused. `stabilize_contacts` rewritten: replaces ancestor stretching with bounded pelvis translation (averaged, capped) and keeps the smallest-residual iterate — only the root moves, link lengths unchanged. Verification: `ground_contact` 11 passed; `anim_character` + `anim_actions` 285 passed. Plant tests: re-acquiring pin would slide the sole; applying translation to hip/ankle would stretch links.
 
 ## 07. Run the solver at canonical simulation ticks and checkpoint it
 

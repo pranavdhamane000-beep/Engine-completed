@@ -5,3 +5,5 @@
 
 pub mod action_phase;
 pub use action_phase::ActionPhaseStage;
+
+pub mod character;

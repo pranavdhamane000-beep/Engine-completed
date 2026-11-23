@@ -96,6 +96,9 @@ pub struct SimState {
     /// seek-path hashes) byte-identical, and it is a rule, not a accident:
     /// an unconditional presence byte here would move all of them.
     pub face: Option<FaceStreamState>,
+    /// Solved character frames, PRESENT ONLY for rig-bearing scenes. `None`
+    /// encodes ZERO bytes in the checkpoint payload, keeping legacy digests.
+    pub character: Option<Vec<crate::stages::character::CharacterFrame>>,
 }
 
 impl SimState {
@@ -155,6 +158,8 @@ pub struct SimulationContext {
     /// affects state values; documented in ADR-0009).
     pub frame_cache: SceneCache,
     pub checkpoint_cache: crate::checkpoint::CheckpointCache,
+    /// Compiled character runtimes (immutable), built from the scene bindings.
+    pub compiled_characters: Vec<crate::stages::character::CompiledCharacter>,
     initial: Option<SimState>,
 }
 
@@ -174,6 +179,11 @@ impl SimulationContext {
             settings.ticks_per_frame,
         )?;
         let schedule = crate::events::TickSchedule::compile(&document, scene, clock)?;
+        let compiled_characters = match document.scenes.get(&scene) {
+            Some(s) => crate::stages::character::compile_all(s)
+                .map_err(|e| SimError::MissingInput(format!("character compile: {e}")))?,
+            None => Vec::new(),
+        };
         Ok(Self {
             document,
             scene,
@@ -184,6 +194,7 @@ impl SimulationContext {
                 cadence_ticks,
                 cache_capacity,
             ),
+            compiled_characters,
             initial: None,
         })
     }
@@ -299,7 +310,21 @@ pub fn initial_state(
         solver_iterations: context.settings.solver_iterations,
         face: None,
         gravity,
+        character: None,
     };
+    // At tick 0, solve the compiled characters once so frame 0 already has a
+    // drawable pose (task 07 expected result).
+    let mut state = state;
+    if !context.compiled_characters.is_empty() {
+        let fp = anim_core::FramePos::new(0, anim_core::Rational::zero()).unwrap();
+        let mut frames = Vec::with_capacity(context.compiled_characters.len());
+        for c in &context.compiled_characters {
+            let frame = crate::stages::character::solve_frame(c, fp)
+                .map_err(|e| SimError::MissingInput(format!("character init solve: {e}")))?;
+            frames.push(frame);
+        }
+        state.character = Some(frames);
+    }
     Ok(state)
 }
 

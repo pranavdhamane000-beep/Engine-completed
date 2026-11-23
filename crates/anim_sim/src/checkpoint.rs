@@ -58,6 +58,9 @@ pub struct Checkpoint {
     /// The face stream position at capture (#29-R2); `None` for every
     /// pre-R2 and face-less drive, encoding ZERO payload bytes for it.
     pub face: Option<FaceStreamState>,
+    /// Solved character frames at capture (task 07); `None` for no-rig
+    /// documents, encoding ZERO payload bytes so legacy digests are unchanged.
+    pub character: Option<Vec<crate::stages::character::CharacterFrame>>,
 }
 
 /// Encode a SimState into the canonical byte sequence for hashing/checkpointing.
@@ -206,6 +209,48 @@ pub fn encode_state(state: &SimState) -> Vec<u8> {
         buf.extend_from_slice(&face.stream_signature.to_le_bytes());
     }
 
+    // TASK 07 GATED APPEND: the character-frame block exists ONLY for
+    // rig-bearing scenes. No-rig payloads end after the face block, so every
+    // legacy G4 digest is unchanged. Marker 0xF2 labels the block for readers.
+    // Each frame encodes: owner (u128 LE), counts + ordered IDs/floats.
+    if let Some(frames) = &state.character {
+        buf.push(0xF2);
+        buf.extend_from_slice(&(frames.len() as u32).to_le_bytes());
+        for f in frames {
+            buf.extend_from_slice(&f.owner.0.as_u128().to_le_bytes());
+            // local_rotations: (u128 id, f64 rot, [f64;2] translation)
+            buf.extend_from_slice(&(f.local_rotations.len() as u32).to_le_bytes());
+            for (id, rot, tr) in &f.local_rotations {
+                buf.extend_from_slice(&id.to_le_bytes());
+                buf.extend_from_slice(&rot.to_bits().to_le_bytes());
+                buf.extend_from_slice(&tr[0].to_bits().to_le_bytes());
+                buf.extend_from_slice(&tr[1].to_bits().to_le_bytes());
+            }
+            // world_translations
+            buf.extend_from_slice(&(f.world_translations.len() as u32).to_le_bytes());
+            for (id, tr) in &f.world_translations {
+                buf.extend_from_slice(&id.to_le_bytes());
+                buf.extend_from_slice(&tr[0].to_bits().to_le_bytes());
+                buf.extend_from_slice(&tr[1].to_bits().to_le_bytes());
+            }
+            // socket_translations
+            buf.extend_from_slice(&(f.socket_translations.len() as u32).to_le_bytes());
+            for (id, tr) in &f.socket_translations {
+                buf.extend_from_slice(&id.to_le_bytes());
+                buf.extend_from_slice(&tr[0].to_bits().to_le_bytes());
+                buf.extend_from_slice(&tr[1].to_bits().to_le_bytes());
+            }
+            // pins
+            buf.extend_from_slice(&(f.pins.len() as u32).to_le_bytes());
+            for (id, tr) in &f.pins {
+                buf.extend_from_slice(&id.to_le_bytes());
+                buf.extend_from_slice(&tr[0].to_bits().to_le_bytes());
+                buf.extend_from_slice(&tr[1].to_bits().to_le_bytes());
+            }
+            buf.extend_from_slice(&(f.diagnostic_count as u64).to_le_bytes());
+        }
+    }
+
     buf
 }
 
@@ -234,6 +279,7 @@ pub fn capture_checkpoint(state: &SimState) -> SimResult<Checkpoint> {
         event_cursor: state.event_cursor,
         gravity: state.gravity.map(|v| v.to_bits()),
         face: state.face.clone(),
+        character: state.character.clone(),
     })
 }
 
@@ -280,6 +326,7 @@ pub fn verify_checkpoint(chk: &Checkpoint) -> SimResult<()> {
             f32::from_bits(chk.gravity[2]),
         ],
         face: chk.face.clone(),
+        character: chk.character.clone(),
     };
     let actual = encode_state_hash(&state)?;
     if chk.hash != actual {
@@ -342,6 +389,7 @@ pub fn restore_checkpoint(
             f32::from_bits(chk.gravity[2]),
         ],
         face: chk.face.clone(),
+        character: chk.character.clone(),
     })
 }
 

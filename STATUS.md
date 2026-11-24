@@ -45,9 +45,10 @@ This is fixture and hardware evidence, not production certification. Results
 are recorded in `D:/spare/level3_fixture_verified/REPORT.md`; the capability
 matrix is in `docs/production/level-3-capability-matrix.md`.
 
-WP23 blueprint Tasks 01–13 are implemented in the working tree. Task 09
-contact acceptance is complete as of 2026-11-24; Tasks 09–13 remain uncommitted
-and uncertified. Task 14 and the remaining production scenes are still open.
+WP23 blueprint Tasks 01–13 are committed (`de65d5b` code, `49eaeed` docs).
+Task 09 contact acceptance is complete as of 2026-11-24; Tasks 09–13 are
+committed but not release-gate certified. Task 14 and the remaining production
+scenes are still open.
 
 **2026-11-21 — WP23 E2 wrap-up (documentation).** Slices E2a/E2b/E2c are committed and
 certified with zero waivers — E2b at `33c27c2` (9m07s) and E2c at `28bf245` (5m51s); live
@@ -77,7 +78,7 @@ _Source of truth for "where we are". Updated at the END of every work step._
 
 ---
 
-## Snapshot (updated: 2026-11-24, WP23 blueprint Tasks 01–13 committed; HEAD `de65d5b`)
+## Snapshot (updated: 2026-11-24, WP23 blueprint Tasks 01–13 committed; HEAD `49eaeed`, code at `de65d5b`)
 
 **WP23 Blueprint Tasks 01–13 are committed.** Tasks 10–13 landed together in `de65d5b`; no full release gate has certified the combined tree yet.
 

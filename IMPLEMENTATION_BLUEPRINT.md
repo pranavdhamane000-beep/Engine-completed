@@ -157,7 +157,7 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 
 **Evidence:** Committed as `77db7ec` (foundation was `a1c4c69`). The solve now reaches pixels on the restored RTX 3050 A (`DiscreteGpu` rank 0, Vulkan); the workspace is green at 1453 tests including the two previously red golden tests. `CharacterFrame` carries `world_affines` (rotation, sx, sy, tx, ty, depth per bone) in the gated 0xF2 checkpoint block; `SimulationFrame` carries the solved packets. `draw_bones.rs` provides `rigid_attachment()` (solvedPivot × inverse(authoredPivot) × authoredArt, full affine, identity oracle, non-invertible pivot refused), `character_affine_to_mat4()` and `apply_character_attachments()` (per-item substitution, dual-ownership refusal, unbound props untouched). `execution.rs` applies attachments after `extract_frame_with_camera` and before the face deform/cel chain so depth/z is retained. New decoded-pixel acceptance test `crates/anim_headless/tests/rig_pixel.rs`: a two-phase rig where only the IK target changes; the bound cyan marker moves with the solved joint while the magenta prop stays fixed. Plant proof: disabling the sim pose lookup (`if false && …`) leaves the marker identical in both phases (23.5 vs 23.5) and fails the assertion — the complete-when evidence. `cargo test --locked --workspace` = 1453 passed, 0 failed.
 
-## 09. Convert the existing locomotion project to a contact acceptance scene ✅ ACCEPTANCE COMPLETE 2026-11-24 (working tree; certification pending)
+## 09. Convert the existing locomotion project to a contact acceptance scene ✅ ACCEPTANCE COMPLETE 2026-11-24 (committed `3c16ed3`; release-gate certification pending)
 
 1. **Objective.** Make the supplied rig exercise the production solver through walk, run, takeoff, flight and landing.
 2. **Prerequisites.** 08.
@@ -169,7 +169,7 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 8. **Expected result.** Builder reproduces committed artifacts, animation travels, pixels and trace distinguish grounded from airborne intervals.
 9. **Complete when** A reviewer can point to an exact planted, passing, running, airborne, touchdown and recovered frame.
 
-**Evidence (working tree, 2026-11-24; not committed or full-gate certified):**
+**Evidence (committed as `3c16ed3`; not release-gate certified):**
 - 15 articulated bones and 26 artwork bindings; decorative panels bind to their nearest articulated ancestor and alternate foot pictures bind to the base foot.
 - Segment lengths point from each bone head to its child joint. Ten half-open contact spans (five heel, five toe) use offsets measured from the bottommost opaque sole pixels; 384 frame/subframe airborne targets are sampled at four canonical ticks per frame.
 - Runtime contacts acquire a world pin at span start, persist it through `[start,end)`, and release exactly at the end. Reach-aware pelvis correction is bounded at 1.0 world unit; setting the limit to zero breaks the landing contact. The public `stabilize_contacts` API now enforces a cumulative pelvis budget and re-solves inferred two-bone contact chains.
@@ -178,9 +178,9 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 - Exact review frames are 2 planted, 15 passing, 30 running, 86 airborne, 96 touchdown and 118 recovered. The production export verifies 120 decoded frames at 24 fps, all six review frames, byte-exact frame-86 range mapping, and a pixel change when the near-foot binding is removed.
 - Removing one contact span changes exactly that pin, moving one airborne target moves the solved foot, removing one leg binding leaves its art authored, and the zero-correction plant fails independently.
 - Regression suites: `ground_contact` 12, `ik_truth` 16, `character_commands` 10, `character_schema` 13, `character_replay` 6, `combat_replay` 13 and `skin_reference` 8 — all pass. `character_clip` is 5 passed / 1 ignored regeneration test; the Task 09 decoded-pixel export test passes.
-- Workspace `cargo check --locked --workspace --all-targets` passes; full workspace tests report 1501 passed / 0 failed / 3 ignored. Task 09-owned files are format-clean; workspace `cargo fmt --all -- --check` still reports 25 inherited combat/skinning/render files. Forced workspace Clippy exits 0 with 16 warning lines, below the 44-warning release ceiling. Dead surface measures 2817 / 1327 / 1398 / 92 (identity holds), the weak-assertion register is 71 across 12 crates at or below every ceiling, and `tools/verify_release.ps1 -SelfTest` passes. The tree remains uncommitted and uncertified.
+- Workspace `cargo check --locked --workspace --all-targets` passes; full workspace tests reported 1501 passed / 0 failed / 3 ignored at acceptance. Task 09-owned files are format-clean; workspace `cargo fmt --all -- --check` still reported 25 inherited combat/skinning/render files at acceptance (the whole workspace is format-clean at `de65d5b`). Forced workspace Clippy exits 0 with 16 warning lines, below the 44-warning release ceiling. Dead surface measured 2817 / 1327 / 1398 / 92 at acceptance (identity holds); at `de65d5b` it is 2828 / 1332 / 1405 / 91. The weak-assertion register is 71 across 12 crates at or below every ceiling, and `tools/verify_release.ps1 -SelfTest` passes. Committed as `3c16ed3`; no release gate has certified it.
 
-## 10. Persist authored choreography and attachments ✅ IMPLEMENTED 2026-11-24 (working tree; certification pending)
+## 10. Persist authored choreography and attachments ✅ IMPLEMENTED 2026-11-24 (committed `de65d5b`; release-gate certification pending)
 
 1. **Objective.** Create an optional, versioned scene-owned CombatData with complete operands.
 2. **Prerequisites.** 03.
@@ -192,12 +192,12 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 8. **Expected result.** A saved sequence unambiguously identifies the two actors, props, times, positions and visual/cue assets.
 9. **Complete when** Reopening reconstructs all operands without global registries or fabricated defaults.
 
-**Evidence (working tree, 2026-11-24; not committed or full-gate certified):**
+**Evidence (committed as `de65d5b`; not release-gate certified):**
 - `crates/anim_project/src/schema/combat.rs` now carries weapon ownership/tips, arc samples, trajectories, body capsules, off-hand anchors, reaction motion/recovery and correction limits. Validation resolves rig sockets/bones/event templates, action arcs/trajectories/contacts, exclusive overlaps, transitions, cycles and contradictory effective starts; unsupported empty versions are refused.
 - `crates/anim_commands/src/commands/combat.rs` validates the complete candidate section before every mutation, enforces sequence identity and preserves exact inverses. `registry.rs` dispatches all eleven combat command tags.
 - `crates/anim_combat/src/wire.rs` provides the project-to-domain adapter used by simulation compile; domain types now retain every saved operand and reset runtime-only emission flags.
-- Acceptance tests: `combat_schema` 10/10, `combat_commands` 5/5 and `wire_adapter` 2/2. Existing `anim_combat` 42 unit + 11 truth tests, `combat_replay` 13/13 and both headless combat-cue export tests pass.
-- Final mixed-tree verification: workspace tests 1518 passed / 0 failed / 3 ignored; forced Clippy 16 warning lines against ceiling 44; dead surface 2826 / 1332 / 1402 / 92; release-gate SelfTest passes. Task 10 remains uncommitted and uncertified.
+- Acceptance tests: `combat_schema` 10/10, `combat_commands` 5/5 and `wire_adapter` 2/2. Existing `anim_combat` 42 unit tests plus the truth suite (11 tests at Task 10, 23 after the Task 11 repair), `combat_replay` 13/13 and both headless combat-cue export tests pass.
+- Final pre-commit verification: workspace tests 1518 passed / 0 failed / 3 ignored; forced Clippy 16 warning lines against ceiling 44; dead surface 2826 / 1332 / 1402 / 92; release-gate SelfTest passes. Committed as `de65d5b`; no release gate has certified it. Current committed-tree measurements: workspace 1530 passed / 0 failed / 3 ignored across 125 suites; dead surface 2828 / 1332 / 1405 / 91.
 
 ## 11. Compile action timing and exact occurrence identities ✅ COMPLETED 2026-11-23
 

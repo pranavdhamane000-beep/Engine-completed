@@ -1,9 +1,9 @@
 # HANDOVER — 2D/2.5D Animation Engine (spec v3.2)
 
 **Project root**: `Fight animation/animation_engine/`
-**Branch** main. HEAD `34dc4ab` contains Tasks 01–08. Tasks 09–13 are in the working tree; Task 09 acceptance is complete as of 2026-11-24 but remains uncommitted and uncertified.
+**Branch** main. HEAD `49eaeed` (docs) sits on code commit `de65d5b`, which carries Tasks 01–13. Task 09 acceptance is complete as of 2026-11-24. No release gate has run against this tree, so Tasks 09–13 are committed but not gate-certified.
 
-**Current phase.** WP23 blueprint Tasks 01–13 are implemented in the working tree; Task 09 acceptance is complete, but Tasks 09–13 remain uncommitted and uncertified. Tasks 05–09 added:
+**Current phase.** WP23 blueprint Tasks 01–13 are committed (`de65d5b` code, `49eaeed` docs); Task 09 acceptance is complete, but no release gate has certified the tree. Tasks 05–09 added:
 - Task 05: Pure full-body IK solve (`solve_full_body`, 4 solver kinds)
 - Task 06: Ground contact + stabilization (`GroundPlane`, `GroundContact`, bounded pelvis)
 - Task 07: Sim tick solve + checkpoint (`anim_sim` character stage, 55 tests)
@@ -29,9 +29,9 @@
 | 13. Contact audio and effects | ✅ | `de65d5b` | Exact subframe PCM, ceiling-tick sprite at the posed contact point, missing-asset refusal, and matching full/partial exports. `combat_cue` 2/2 and `export_pipeline` 30 passed / 1 ignored. |
 | 14–28 | pending | — | — |
 
-**Task 12 validation:** `cargo test --locked -p anim_sim --test combat_replay` measured 13 passed / 0 failed after authored frame-unit durations were converted to seconds with `frames_to_seconds`. Both deliberately disconnected paths (attachment output, reaction bone offset) failed their own numeric assertions before being restored. The full workspace suite measured 1530 passed / 0 failed / 3 ignored across 125 suites. No release gate has run against this mixed tree.
+**Task 12 validation:** `cargo test --locked -p anim_sim --test combat_replay` measured 13 passed / 0 failed after authored frame-unit durations were converted to seconds with `frames_to_seconds`. Both deliberately disconnected paths (attachment output, reaction bone offset) failed their own numeric assertions before being restored. The full workspace suite measured 1530 passed / 0 failed / 3 ignored across 125 suites. No release gate has run against this tree.
 
-**Task 13 validation:** `cargo test --locked -p anim_headless --test export_pipeline combat_cue` measured 2 passed / 0 failed, and the full `export_pipeline` suite measured 30 passed / 0 failed / 1 ignored after the fixture migrated from second-valued durations (1/4, 1/12) to frame units (6, 2). Both headless contact export tests passed after restoring the two deliberately disconnected routes. No release gate has run against this mixed tree.
+**Task 13 validation:** `cargo test --locked -p anim_headless --test export_pipeline combat_cue` measured 2 passed / 0 failed, and the full `export_pipeline` suite measured 30 passed / 0 failed / 1 ignored after the fixture migrated from second-valued durations (1/4, 1/12) to frame units (6, 2). Both headless contact export tests passed after restoring the two deliberately disconnected routes. No release gate has run against this tree.
 
 **Key findings:**
 - Baseline Task 01 recorded apex clipping at frame 86; the current Task 09 1080p decoded review-frame test confirms artwork stays below the top edge, with full human visual review still pending
@@ -57,7 +57,7 @@
 - Task 06: `crates/anim_character/tests/ground_contact.rs` 12 tests
 - Task 07: `crates/anim_sim/tests/character_replay.rs` 6 tests; determinism pin `56b867728e31809b...`
 - Task 08: `crates/anim_headless/tests/rig_pixel.rs` decoded-pixel test + plant
-- Task 09: `crates/anim_test_support/tests/character_acceptance.rs` 9/9 pass; `character_clip.rs` 5 pass / 1 ignored; 480-tick trace max stance residual `0.000108 px`, min flight clearance `2.281350 px`; production export proves 120 frames at 24 fps, exact frame-86 mapping and binding-to-pixel causality; full workspace tests 1518 passed / 0 failed / 3 ignored; forced Clippy 16 warning lines vs ceiling 44; dead surface 2826 / 1332 / 1402 / 92; SelfTest passes; `benchmarks/scenes/level3_walk_jump_landing/manifest.json`
+- Task 09: `crates/anim_test_support/tests/character_acceptance.rs` 9/9 pass; `character_clip.rs` 5 pass / 1 ignored; 480-tick trace max stance residual `0.000108 px`, min flight clearance `2.281350 px`; production export proves 120 frames at 24 fps, exact frame-86 mapping and binding-to-pixel causality; full workspace tests measured 1518 passed / 0 failed / 3 ignored at acceptance; forced Clippy 16 warning lines vs ceiling 44; dead surface 2826 / 1332 / 1402 / 92 at acceptance; SelfTest passes; `benchmarks/scenes/level3_walk_jump_landing/manifest.json`. Current committed-tree measurements (`de65d5b`): workspace 1530 passed / 0 failed / 3 ignored across 125 suites; Clippy 16; dead surface 2828 / 1332 / 1405 / 91.
 
 **Known issues from Tasks 01–09 (all resolved):**
 1. ✅ `SetCharacterBinding` apply path lost `rig_id` — fixed: `None` now removes instead of inserting a nil binding
@@ -113,9 +113,10 @@ RAM and 245 MiB sampled GPU memory. Results and the source checkpoint are in
 `D:/spare/level3_fixture_verified/REPORT.md`. The first production dependency
 is full-body pose and contact integration for the walk, jump, and landing scene.
 
-Combat runtime integration is implemented in the working tree. Editor camera
-preview, advanced camera movement, face cross-fades with `face.wgsl`, and body
-skinning remain open.
+Combat runtime integration is committed (`de65d5b`) and covered by the measured
+suites above; no release gate has run against this tree. Editor camera preview,
+advanced camera movement, face cross-fades with `face.wgsl`, and body skinning
+remain open.
 
 **E2 handover — 2026-11-21**: the WP23 face line is CLOSED through ADR-0032 and packaging is
 proven in-run. STATUS items 38→48 in order: E1a (cel resolution → export → pixels), E1b-1

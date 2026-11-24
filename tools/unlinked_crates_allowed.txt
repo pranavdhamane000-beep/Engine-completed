@@ -17,8 +17,3 @@
 # was verification-only, so the gap is made visible rather than closed. Wiring
 # either crate into the product is a feature-integration change with its own
 # pixel/timeline consequences and belongs above a repair tier.
-
-# Weapon/combat mechanics: swing arc, contact window, trail emission + the
-# typed refusals from T2.b/T2.f. Tested (combat_truth.rs) and referenced by NO
-# member; anim_actions carries its own combat event path.
-anim_combat | mechanics library not yet consumed by anim_actions/anim_app | anim_actions' bake pipeline or anim_app's overlay consumes it

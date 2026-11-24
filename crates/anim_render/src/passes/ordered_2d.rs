@@ -44,7 +44,19 @@ pub(crate) fn run(
             if item.material_pass != MATERIAL_ORDERED_2D {
                 continue;
             }
-            let pipeline = pipeline_for(ctx.pipeline_info, item)?;
+            let mesh = ctx.meshes.and_then(|(buffers, packed)| {
+                packed.ranges.get(&slot).map(|range| (buffers, range))
+            });
+            let trail = ctx.trails.and_then(|(buffers, packed)| {
+                packed.ranges.get(&slot).map(|indices| (buffers, indices))
+            });
+            let pipeline = if mesh.is_some() {
+                &ctx.pipeline_info.scene.ordered_mesh
+            } else if trail.is_some() {
+                &ctx.pipeline_info.scene.prop_ribbon
+            } else {
+                pipeline_for(ctx.pipeline_info, item)?
+            };
             if last_pipeline != Some(pipeline) {
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, ctx.camera_bg, &[]);
@@ -52,9 +64,48 @@ pub(crate) fn run(
                 // Group 2 = artwork atlas. Bound in every scene pass because
                 // the passes share one pipeline layout (WP23 Slice E0).
                 pass.set_bind_group(2, ctx.atlas_bg, &[]);
+                if let Some((buffers, _)) = mesh {
+                    pass.set_vertex_buffer(0, buffers.vertices.slice(..));
+                    pass.set_index_buffer(
+                        buffers.indices.slice(..),
+                        wgpu::IndexFormat::Uint32,
+                    );
+                } else if let Some((buffers, _)) = trail {
+                    pass.set_vertex_buffer(0, buffers.vertices.slice(..));
+                    pass.set_index_buffer(
+                        buffers.indices.slice(..),
+                        wgpu::IndexFormat::Uint32,
+                    );
+                }
                 last_pipeline = Some(pipeline);
             }
-            draw_item_slot(&mut pass, slot);
+            if let Some((_, range)) = mesh {
+                let slot = u32::try_from(slot).map_err(|_| {
+                    crate::RenderError::InvalidSnapshot(
+                        "skin instance slot overflow".into(),
+                    )
+                })?;
+                let end = slot.checked_add(1).ok_or_else(|| {
+                    crate::RenderError::InvalidSnapshot(
+                        "skin instance slot overflow".into(),
+                    )
+                })?;
+                pass.draw_indexed(range.indices.clone(), 0, slot..end);
+            } else if let Some((_, indices)) = trail {
+                let slot = u32::try_from(slot).map_err(|_| {
+                    crate::RenderError::InvalidSnapshot(
+                        "prop trail instance slot overflow".into(),
+                    )
+                })?;
+                let end = slot.checked_add(1).ok_or_else(|| {
+                    crate::RenderError::InvalidSnapshot(
+                        "prop trail instance slot overflow".into(),
+                    )
+                })?;
+                pass.draw_indexed(indices.clone(), 0, slot..end);
+            } else {
+                draw_item_slot(&mut pass, slot);
+            }
         }
     }
     ctx.pass_log.push(MainPass::Ordered2D);

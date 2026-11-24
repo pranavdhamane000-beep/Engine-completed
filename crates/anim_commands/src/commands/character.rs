@@ -29,7 +29,11 @@ pub struct SetCharacterBinding {
 }
 
 impl SetCharacterBinding {
-    pub fn new(scene_id: SceneId, owner: NodeId, binding: Option<CharacterBinding>) -> Self {
+    pub fn new(
+        scene_id: SceneId,
+        owner: NodeId,
+        binding: Option<CharacterBinding>,
+    ) -> Self {
         Self { scene_id, owner, binding }
     }
 }
@@ -178,11 +182,7 @@ pub fn set_character_binding(
         None => scene.characters.remove(&owner),
     };
 
-    Ok(Command::SetCharacterBinding {
-        scene_id,
-        owner,
-        binding: previous,
-    })
+    Ok(Command::SetCharacterBinding { scene_id, owner, binding: previous })
 }
 
 /// Apply `SetBoneControl`: upserts a property key on the bone's pivot node.
@@ -217,13 +217,9 @@ pub fn set_bone_control(
     track.upsert_key(key.clone());
 
     Ok(match old {
-        Some(prev) => Command::SetBoneControl {
-            scene_id,
-            owner,
-            bone,
-            property,
-            key: prev,
-        },
+        Some(prev) => {
+            Command::SetBoneControl { scene_id, owner, bone, property, key: prev }
+        }
         None => Command::RemoveNodePropertyKey {
             scene_id,
             node_id: bone,
@@ -255,22 +251,12 @@ pub fn set_ik_target(
     if let Some(i) = idx {
         targets[i] = key.clone();
         // Replacing existing key - inverse restores the old key
-        Ok(Command::SetIkTarget {
-            scene_id,
-            owner,
-            chain,
-            key: old.unwrap(),
-        })
+        Ok(Command::SetIkTarget { scene_id, owner, chain, key: old.unwrap() })
     } else {
         // Inserting new key - inverse removes the key
         let pos = targets.iter().position(|k| k.at > key.at).unwrap_or(targets.len());
         targets.insert(pos, key.clone());
-        Ok(Command::RemoveIkTarget {
-            scene_id,
-            owner,
-            chain,
-            at: key.at,
-        })
+        Ok(Command::RemoveIkTarget { scene_id, owner, chain, at: key.at })
     }
 }
 
@@ -298,12 +284,7 @@ pub fn remove_ik_target(
     }
 
     Ok(match old {
-        Some(prev) => Command::SetIkTarget {
-            scene_id,
-            owner,
-            chain,
-            key: prev,
-        },
+        Some(prev) => Command::SetIkTarget { scene_id, owner, chain, key: prev },
         None => Command::RemoveIkTarget { scene_id, owner, chain, at },
     })
 }
@@ -324,19 +305,16 @@ pub fn set_ik_fk_blend(
         )));
     }
     if !blend.is_finite() || !(0.0..=1.0).contains(&blend) {
-        return Err(CommandError::Validation("blend must be finite and within [0, 1]".into()));
+        return Err(CommandError::Validation(
+            "blend must be finite and within [0, 1]".into(),
+        ));
     }
 
     let chain_spec = binding.chains.get_mut(&chain).unwrap();
     let old_blend = chain_spec.blend;
     chain_spec.blend = blend;
 
-    Ok(Command::SetIkFkBlend {
-        scene_id,
-        owner,
-        chain,
-        blend: old_blend,
-    })
+    Ok(Command::SetIkFkBlend { scene_id, owner, chain, blend: old_blend })
 }
 
 /// Apply `SetContactLock`: sets or clears a contact lock on an effector.
@@ -376,12 +354,7 @@ pub fn set_contact_lock(
         contacts.clear();
     }
 
-    Ok(Command::SetContactLock {
-        scene_id,
-        owner,
-        effector,
-        lock: old,
-    })
+    Ok(Command::SetContactLock { scene_id, owner, effector, lock: old })
 }
 
 /// Apply `SetRootTransform`: sets the root transform of the rig.
@@ -492,7 +465,9 @@ pub fn remove_socket(
     let binding = get_binding_mut(txn, scene_id, owner)?;
 
     let socket = binding.sockets.get(&socket_id).ok_or_else(|| {
-        CommandError::Validation(format!("socket {socket_id} not found in character {owner}"))
+        CommandError::Validation(format!(
+            "socket {socket_id} not found in character {owner}"
+        ))
     })?;
 
     // Check for references

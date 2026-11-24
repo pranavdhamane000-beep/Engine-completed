@@ -88,22 +88,16 @@ impl MovementController {
         if self.config.active_layers.contains(LayerMask::COLLISION) {
             return Err(crate::CameraError::Unsupported(
                 "COLLISION layer needs a collider source that MovementInput does not carry \
-                 (see ADR-0022)"
-                    .into(),
+                 (see ADR-0022)".into(),
             ));
         }
         if self.config.active_layers.contains(LayerMask::OCCLUSION) {
             return Err(crate::CameraError::Unsupported(
                 "OCCLUSION layer needs an occluder source that MovementInput does not carry \
-                 (see ADR-0022)"
-                    .into(),
+                 (see ADR-0022)".into(),
             ));
         }
-        if self
-            .config
-            .active_layers
-            .contains(LayerMask::ADAPTIVE_FRAME)
-        {
+        if self.config.active_layers.contains(LayerMask::ADAPTIVE_FRAME) {
             self.update_adaptive_framing();
         }
         if self.config.active_layers.contains(LayerMask::LEAD_FOLLOW) {
@@ -192,19 +186,30 @@ impl MovementController {
     }
 
     /// Restore state from checkpoint (spec §32 Interfaces).
-    pub fn restore_state(&mut self, state: &MovementState) -> Result<(), crate::CameraError> {
+    pub fn restore_state(
+        &mut self,
+        state: &MovementState,
+    ) -> Result<(), crate::CameraError> {
         self.state = state.clone();
         Ok(())
     }
 
     /// Apply trauma from a contact event (spec §32 Algorithms).
-    pub fn apply_trauma(&mut self, amount: f64, origin: DVec2) -> Result<(), crate::CameraError> {
+    pub fn apply_trauma(
+        &mut self,
+        amount: f64,
+        origin: DVec2,
+    ) -> Result<(), crate::CameraError> {
         let config = &self.config.trauma;
         let camera_pos = self.state.orbital.center.truncate();
         let distance = (origin - camera_pos).length();
         let weight = trauma::trauma_weight(distance, config.decay_radius);
-        self.state.trauma.trauma =
-            trauma::accumulate_trauma(self.state.trauma.trauma, amount, weight, config.max_trauma);
+        self.state.trauma.trauma = trauma::accumulate_trauma(
+            self.state.trauma.trauma,
+            amount,
+            weight,
+            config.max_trauma,
+        );
         self.state.trauma.last_event_origin = Some(origin);
         Ok(())
     }
@@ -246,11 +251,7 @@ impl MovementController {
         let state = &mut self.state.arc_pan;
 
         let duration = config.duration.to_f64();
-        let t = if duration > 0.0 {
-            elapsed / duration
-        } else {
-            1.0
-        };
+        let t = if duration > 0.0 { elapsed / duration } else { 1.0 };
         state.progress = t.clamp(0.0, 1.0);
         state.start_angle = config.start_angle;
         state.end_angle = config.end_angle;
@@ -262,11 +263,7 @@ impl MovementController {
         let state = &mut self.state.whip_pan;
 
         let duration = config.duration.to_f64();
-        let t = if duration > 0.0 {
-            elapsed / duration
-        } else {
-            1.0
-        };
+        let t = if duration > 0.0 { elapsed / duration } else { 1.0 };
         state.progress = t.clamp(0.0, 1.0);
         state.arc = config.arc;
         state.duration = config.duration;
@@ -288,8 +285,11 @@ impl MovementController {
         let base_fov_rad = state.base_fov.to_f64().to_radians();
         let base_distance = state.base_distance;
 
-        let distance =
-            dolly_zoom::clamp_distance(base_distance, config.min_distance, config.max_distance);
+        let distance = dolly_zoom::clamp_distance(
+            base_distance,
+            config.min_distance,
+            config.max_distance,
+        );
         dolly_zoom::validate_distance(distance)?;
 
         let fov_rad = dolly_zoom::dolly_zoom_fov(base_fov_rad, base_distance, distance);
@@ -307,11 +307,7 @@ impl MovementController {
         let state = &mut self.state.crane;
 
         let duration = config.duration.to_f64();
-        let t = if duration > 0.0 {
-            elapsed / duration
-        } else {
-            1.0
-        };
+        let t = if duration > 0.0 { elapsed / duration } else { 1.0 };
         state.progress = t.clamp(0.0, 1.0);
         state.boom_angle = config.boom_angle;
         state.duration = config.duration;
@@ -358,8 +354,12 @@ impl MovementController {
                 let camera_pos = self.state.orbital.center.truncate();
                 let distance = (origin - camera_pos).length();
                 let weight = trauma::trauma_weight(distance, config.decay_radius);
-                state.trauma =
-                    trauma::accumulate_trauma(state.trauma, intensity, weight, config.max_trauma);
+                state.trauma = trauma::accumulate_trauma(
+                    state.trauma,
+                    intensity,
+                    weight,
+                    config.max_trauma,
+                );
                 state.last_event_origin = Some(origin);
             }
         }
@@ -371,7 +371,8 @@ impl MovementController {
         let mut stream = self.config.stream_key;
         stream.tick = self.state.tick;
         stream.layer_id = super::config::LayerId::Trauma as u32;
-        state.accumulated_offset = trauma::shake_offset(state.trauma, &stream, stream.layer_id);
+        state.accumulated_offset =
+            trauma::shake_offset(state.trauma, &stream, stream.layer_id);
     }
 
     fn update_rack_focus(&mut self, elapsed: f64) {
@@ -385,11 +386,8 @@ impl MovementController {
         // item 16). The interpolation also runs from the captured
         // START distance, not the previous tick's output.
         let duration = config.interpolation_duration.to_f64();
-        state.progress = if duration > 0.0 {
-            (elapsed / duration).clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
+        state.progress =
+            if duration > 0.0 { (elapsed / duration).clamp(0.0, 1.0) } else { 1.0 };
         let result = rack_focus::interpolate_focus(
             state.start_distance,
             state.target_distance,
@@ -435,7 +433,8 @@ impl MovementController {
         let state = &mut self.state.speed_ramp;
 
         let scale = speed_ramp::ramp_scale(config.curve, state.progress);
-        state.current_scale = speed_ramp::clamp_scale(scale, config.min_scale, config.max_scale);
+        state.current_scale =
+            speed_ramp::clamp_scale(scale, config.min_scale, config.max_scale);
         state.target_scale = state.current_scale;
         state.curve = config.curve;
     }
@@ -444,9 +443,8 @@ impl MovementController {
         let config = &self.config.lens;
         let state = &mut self.state.lens;
 
-        state.active_preset = config
-            .active_preset
-            .min(config.presets.len().saturating_sub(1));
+        state.active_preset =
+            config.active_preset.min(config.presets.len().saturating_sub(1));
         state.transition_duration = config.transition_duration;
     }
 
@@ -504,7 +502,11 @@ impl MovementController {
 
         if self.config.active_layers.contains(LayerMask::CRANE) {
             let s = &self.state.crane;
-            let d = crane::crane_delta(s.boom_angle.to_f64(), s.progress, self.config.crane.easing);
+            let d = crane::crane_delta(
+                s.boom_angle.to_f64(),
+                s.progress,
+                self.config.crane.easing,
+            );
             pose.position += glam::Vec3::new(
                 d.translation.x as f32,
                 d.translation.y as f32,
@@ -523,7 +525,8 @@ impl MovementController {
 
         if self.config.active_layers.contains(LayerMask::TRAUMA) {
             let offset = self.state.trauma.accumulated_offset;
-            pose.position += glam::Vec3::new(offset.x as f32, offset.y as f32, offset.z as f32);
+            pose.position +=
+                glam::Vec3::new(offset.x as f32, offset.y as f32, offset.z as f32);
         }
 
         pose
@@ -556,8 +559,7 @@ impl MovementController {
         if input.segment.cut_at_start
             && input.snapshot.position.to_f64() == input.segment.start.to_f64()
         {
-            self.history
-                .invalidate(history::HistoryResetReason::CameraCut);
+            self.history.invalidate(history::HistoryResetReason::CameraCut);
             return true;
         }
         false
@@ -585,14 +587,16 @@ mod tests {
     #[test]
     fn controller_new() {
         let controller =
-            MovementController::new(CameraId::from_u64(1), MovementConfig::default()).unwrap();
+            MovementController::new(CameraId::from_u64(1), MovementConfig::default())
+                .unwrap();
         assert_eq!(controller.camera_id, CameraId::from_u64(1));
     }
 
     #[test]
     fn controller_reset() {
         let mut controller =
-            MovementController::new(CameraId::from_u64(1), MovementConfig::default()).unwrap();
+            MovementController::new(CameraId::from_u64(1), MovementConfig::default())
+                .unwrap();
         controller.reset(SimTick(100)).unwrap();
         assert_eq!(controller.state.tick, SimTick(100));
         assert!(!controller.history().valid);
@@ -601,7 +605,8 @@ mod tests {
     #[test]
     fn controller_capture_restore() {
         let controller =
-            MovementController::new(CameraId::from_u64(1), MovementConfig::default()).unwrap();
+            MovementController::new(CameraId::from_u64(1), MovementConfig::default())
+                .unwrap();
         let state = controller.capture_state().unwrap();
         assert_eq!(state.tick, SimTick(0));
     }
@@ -609,7 +614,8 @@ mod tests {
     #[test]
     fn apply_trauma_accumulates() {
         let mut controller =
-            MovementController::new(CameraId::from_u64(1), MovementConfig::default()).unwrap();
+            MovementController::new(CameraId::from_u64(1), MovementConfig::default())
+                .unwrap();
         controller.apply_trauma(5.0, DVec2::new(0.0, 0.0)).unwrap();
         assert!(controller.state.trauma.trauma > 0.0);
     }
@@ -617,7 +623,8 @@ mod tests {
     #[test]
     fn set_layer_mask() {
         let mut controller =
-            MovementController::new(CameraId::from_u64(1), MovementConfig::default()).unwrap();
+            MovementController::new(CameraId::from_u64(1), MovementConfig::default())
+                .unwrap();
         controller.set_layer_mask(LayerMask::ORBITAL).unwrap();
         assert!(controller.config.active_layers.contains(LayerMask::ORBITAL));
     }
@@ -625,7 +632,8 @@ mod tests {
     #[test]
     fn restore_state_round_trips() {
         let mut controller =
-            MovementController::new(CameraId::from_u64(1), MovementConfig::default()).unwrap();
+            MovementController::new(CameraId::from_u64(1), MovementConfig::default())
+                .unwrap();
         let mut state = controller.capture_state().unwrap();
         state.trauma.trauma = 0.5;
         controller.restore_state(&state).unwrap();

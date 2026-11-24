@@ -48,8 +48,9 @@ fn planner_apis_return_typed_unsupported_never_panic() {
     let (doc, scene_id) = fixture();
     let position = FramePos::new(0, Rational::zero()).unwrap();
     let snapshot = SceneEvaluator::evaluate(&doc, scene_id, position).unwrap();
-    let context = SimulationContext::build(doc.clone(), scene_id, 0, 4).unwrap();
-    let sim = initial_state(&snapshot, &context.schedule, &context).unwrap();
+    let mut context = SimulationContext::build(doc.clone(), scene_id, 0, 4).unwrap();
+    let schedule = context.schedule.clone();
+    let sim = initial_state(&snapshot, &schedule, &mut context).unwrap();
     let events: Vec<anim_camera::SceneEvent> = Vec::new();
     let mut processor = CommandProcessor::new(doc.clone());
 
@@ -98,8 +99,9 @@ fn dry_run_signature_is_fallible() {
     let (doc, scene_id) = fixture();
     let position = FramePos::new(0, Rational::zero()).unwrap();
     let snapshot = SceneEvaluator::evaluate(&doc, scene_id, position).unwrap();
-    let context = SimulationContext::build(doc.clone(), scene_id, 0, 4).unwrap();
-    let sim = initial_state(&snapshot, &context.schedule, &context).unwrap();
+    let mut context = SimulationContext::build(doc.clone(), scene_id, 0, 4).unwrap();
+    let schedule = context.schedule.clone();
+    let sim = initial_state(&snapshot, &schedule, &mut context).unwrap();
     let out: CameraResult<anim_camera::choreography::DryRunResult> =
         planner().dry_run(position, &snapshot, &sim, &[]);
     assert!(matches!(out, Err(CameraError::Unsupported(_))));

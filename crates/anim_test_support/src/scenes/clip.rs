@@ -428,6 +428,7 @@ fn build_character_binding(
         targets,
         contacts,
         pelvis_correction_limit_world: 1.0,
+        skins: BTreeMap::new(),
         mechanic: None,
     }
 }

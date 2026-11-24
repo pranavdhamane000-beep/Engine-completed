@@ -199,6 +199,8 @@ fn diagnostic_inputs(
         particles,
         bodies: Vec::new(),
         characters: Vec::new(),
+        combat: None,
+        prop_trails: Default::default(),
     };
     (scene, sim)
 }

@@ -31,8 +31,10 @@ pub mod instance;
 pub mod memory;
 pub(crate) mod passes;
 pub mod readback;
+pub mod skinning;
 pub mod targets;
 pub mod texture;
+pub mod trail;
 
 pub use alpha::AlphaMode;
 pub use camera::{CameraMatrices, HistoryInvalidation, HistoryState};

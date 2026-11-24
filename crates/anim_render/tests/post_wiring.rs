@@ -149,6 +149,8 @@ fn minimal_frame(quality: RenderQuality) -> anim_render::draw_list::RenderFrame 
         revision: anim_core::Revision::FIRST,
         tick: anim_sim::SimTick(0),
         items: Vec::new(),
+        prop_trails: Default::default(),
+        meshes: Default::default(),
         camera,
         camera_id: None,
         cut: false,
@@ -226,6 +228,8 @@ fn content_frame(
         particles: Vec::new(),
         bodies: Vec::new(),
         characters: Vec::new(),
+        combat: None,
+        prop_trails: Default::default(),
     };
     extract_frame(&scene, &sim, &PreviousFrameState::fresh(), quality)
         .expect("the content inputs must extract cleanly")

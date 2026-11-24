@@ -1,10 +1,11 @@
 //! Event ordering (spec §27 Algorithms).
 //!
-//! Sort events by: (time, participant_id, source_action_id, local_sequence).
-//! Tie break by stable IDs. Shuffled input data must produce identical
-//! canonical event stream after canonicalization.
+//! Sort events by: (time, priority, source_id, local_sequence), with the
+//! stable occurrence id as the final tie-break. Two events that share every
+//! earlier field still order deterministically, so shuffled input data
+//! canonicalizes to an identical stream.
 
-use anim_core::FramePos;
+use anim_core::{EventOccurrenceId, FramePos, NodeId};
 use anim_scene::SceneEvent;
 
 /// Sort events into canonical order.
@@ -12,15 +13,19 @@ pub fn canonical_event_order(mut events: Vec<SceneEvent>) -> Vec<SceneEvent> {
     events.sort_by(|a, b| {
         a.time
             .cmp(&b.time)
+            .then_with(|| a.priority.cmp(&b.priority))
             .then_with(|| a.source_id.cmp(&b.source_id))
             .then_with(|| a.local_sequence.cmp(&b.local_sequence))
+            .then_with(|| a.occurrence_id.cmp(&b.occurrence_id))
     });
     events
 }
 
 /// Compute canonical sort key for an event.
-pub fn event_sort_key(event: &SceneEvent) -> (FramePos, anim_core::NodeId, u32) {
-    (event.time, event.source_id, event.local_sequence)
+pub fn event_sort_key(
+    event: &SceneEvent,
+) -> (FramePos, i32, NodeId, u32, EventOccurrenceId) {
+    (event.time, event.priority, event.source_id, event.local_sequence, event.occurrence_id)
 }
 
 #[cfg(test)]

@@ -63,7 +63,8 @@ fn spawn_counter_update_does_not_panic_on_missing_entry() {
         FramePos::new(0, Rational::zero()).unwrap(),
     )
     .expect("eval");
-    let mut state = initial_state(&snapshot, &context.schedule, &context).expect("initial");
+    let schedule = context.schedule.clone();
+    let mut state = initial_state(&snapshot, &schedule, &mut context).expect("initial");
     // Simulate a restored / edited state: drop the counter entries the
     // spawn path assumes exist.
     state.next_generation.remove(&emitter);
@@ -111,7 +112,8 @@ fn missing_emitter_origin_is_a_typed_error_not_a_world_origin_spawn() {
         FramePos::new(0, Rational::zero()).unwrap(),
     )
     .expect("eval");
-    let mut state = initial_state(&snapshot, &context.schedule, &context).expect("initial");
+    let schedule = context.schedule.clone();
+    let mut state = initial_state(&snapshot, &schedule, &mut context).expect("initial");
     let result = process_emitters(&mut state, &mut context);
     // The spawn either refuses typed (preferred) or, if the node truly
     // is absent, produces NO particle for that emitter — it must not

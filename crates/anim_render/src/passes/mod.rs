@@ -175,6 +175,8 @@ pub(crate) struct ScenePipelines {
     pub(crate) opaque: wgpu::RenderPipeline,
     /// Ordered 2D: blend over, depth test (LessEqual) NO write.
     pub ordered_2d: wgpu::RenderPipeline,
+    pub ordered_mesh: wgpu::RenderPipeline,
+    pub prop_ribbon: wgpu::RenderPipeline,
     /// Transparent over: One / OneMinusSrcAlpha, depth test no write.
     pub transparent_over: wgpu::RenderPipeline,
     /// Transparent additive: One / One, depth test no write.
@@ -276,6 +278,80 @@ fn pipeline(
             entry_point: Some(fs_entry.1),
             compilation_options: Default::default(),
             targets: &owned_targets,
+        }),
+        multiview: None,
+        cache: None,
+    })
+}
+
+fn mesh_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    target: &wgpu::ColorTargetState,
+) -> wgpu::RenderPipeline {
+    use crate::skinning::MeshVertex;
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("anim_render.pipeline.ordered_mesh"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_mesh"),
+            compilation_options: Default::default(),
+            buffers: &[wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<MeshVertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &MeshVertex::ATTRIBUTES,
+            }],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            ..Default::default()
+        },
+        depth_stencil: Some(depth_test_state()),
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &[Some(target.clone())],
+        }),
+        multiview: None,
+        cache: None,
+    })
+}
+
+fn ribbon_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    target: &wgpu::ColorTargetState,
+) -> wgpu::RenderPipeline {
+    use crate::trail::TrailVertex;
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("anim_render.pipeline.prop_ribbon"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_ribbon"),
+            compilation_options: Default::default(),
+            buffers: &[wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<TrailVertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &TrailVertex::ATTRIBUTES,
+            }],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            ..Default::default()
+        },
+        depth_stencil: Some(depth_test_state()),
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &[Some(target.clone())],
         }),
         multiview: None,
         cache: None,
@@ -397,6 +473,8 @@ impl Pipelines {
             std::slice::from_ref(&target_hdr),
             Some(depth_test_state()),
         );
+        let ordered_mesh = mesh_pipeline(device, &ordered_mod, &scene_layout, &target_hdr);
+        let prop_ribbon = ribbon_pipeline(device, &ordered_mod, &scene_layout, &target_hdr);
 
         let transparent_over = pipeline(
             device,
@@ -494,6 +572,8 @@ impl Pipelines {
             scene: ScenePipelines {
                 opaque,
                 ordered_2d,
+                ordered_mesh,
+                prop_ribbon,
                 transparent_over,
                 transparent_add,
                 camera_layout,
@@ -557,6 +637,9 @@ pub(crate) struct PassContext<'a> {
     /// Parallel instances (same order as items; slot == index).
     #[allow(dead_code)] // kept in lock-step with items for WP07 diagnostics
     pub instances: &'a [InstanceData],
+    pub trails: Option<(&'a crate::trail::GpuTrailBuffers, &'a crate::trail::PackedTrails)>,
+    pub meshes:
+        Option<(&'a crate::skinning::GpuMeshBuffers, &'a crate::skinning::PackedMeshes)>,
     /// Executed MAIN pass log (G5 command-log verification).
     pub pass_log: &'a mut Vec<MainPass>,
 }

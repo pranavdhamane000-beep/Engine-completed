@@ -16,14 +16,15 @@
 #   * an entry HERE that no longer orphaned fails the gate, so the register must
 #     be pruned and can only shrink deliberately.
 #
-# Measured 2026-11-24 with: tools/verify_release.ps1 -DeadSurfaceReport (WP23 Task 09 committed snapshot)
-#   declared pub items      2721
-#   consumed cross-crate    1236
-#   internal-only           1395
-#   orphans (this file)      90
-# Identity: 1236 + 1395 + 90 = 2721. Orphan-name diff from the prior register:
-# removed anim_actions::error_count, anim_character::resolve_all_sockets and
-# anim_character::stabilize_contacts because the Task 09 snapshot consumes them.
+# Measured 2026-11-24 after the Task 11 timeline truth fixes with: tools/verify_release.ps1 -DeadSurfaceReport
+#   declared pub items      2828
+#   consumed cross-crate    1332
+#   internal-only           1405
+#   orphans (this file)      91
+# Identity: 1332 + 1405 + 91 = 2828. Orphan-name diff: removed
+# anim_combat::triggers_at, which the Task 11 timeline tests now call.
+# (anim_actions::error_count, anim_character::resolve_all_sockets,
+# anim_character::stabilize_contacts, anim_sim::lower_bound_tick).
 # Measured 2026-11-22 with: tools/verify_release.ps1 -DeadSurfaceReport (WP23 E4-a, authored character clip)
 #   declared pub items      2662
 #   consumed cross-crate    1188
@@ -423,6 +424,8 @@ anim_character::validate_fixations
 anim_character::viseme_id
 anim_character::with_locals
 anim_combat::ANTI_PENETRATION_TOLERANCE
+anim_combat::all_intervals
+anim_combat::all_triggers
 anim_combat::check_all_anti_penetration
 anim_combat::DEFAULT_TRAIL_FADE
 anim_combat::DEFAULT_TRAIL_WIDTH
@@ -460,7 +463,6 @@ anim_scene::retain_only_revision
 anim_scene::warmup_frames
 anim_sim::frame_start_position
 anim_sim::get_chain_mut
-anim_sim::lower_bound_tick
 anim_sim::RATE_DECISION
 anim_sim::set_instances
 anim_sim::truncate_after

@@ -76,6 +76,8 @@ fn pipeline_inputs() -> (SceneSnapshot, SimulationFrame, PreviousFrameState) {
             previous: [1.9, 0.0, 0.0],
         }],
         characters: Vec::new(),
+        combat: None,
+        prop_trails: Default::default(),
     };
     let mut previous = PreviousFrameState::fresh();
     previous.history.valid = true;

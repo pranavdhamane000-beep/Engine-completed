@@ -95,11 +95,20 @@ pub struct TrailSpec {
     pub width: f64,
     pub fade: f64,
     pub max_points: usize,
+    pub clear_on_detach: bool,
+    pub break_distance: Option<f64>,
 }
 
 impl Default for TrailSpec {
     fn default() -> Self {
-        Self { enabled: true, width: 0.05, fade: 0.3, max_points: 16 }
+        Self {
+            enabled: true,
+            width: 0.05,
+            fade: 0.3,
+            max_points: 16,
+            clear_on_detach: true,
+            break_distance: None,
+        }
     }
 }
 
@@ -136,20 +145,24 @@ impl TrailDrawPacket {
 pub struct Weapon {
     pub id: WeaponId,
     pub entity: NodeId,
+    pub owner: ParticipantId,
     pub anchors: Vec<WeaponAnchor>,
     pub collision: Vec<Capsule2>,
     pub trail: TrailSpec,
+    pub tip: glam::DVec2,
 }
 
 impl Weapon {
     pub fn new(
         id: WeaponId,
         entity: NodeId,
+        owner: ParticipantId,
         anchors: Vec<WeaponAnchor>,
         collision: Vec<Capsule2>,
         trail: TrailSpec,
+        tip: glam::DVec2,
     ) -> Self {
-        Self { id, entity, anchors, collision, trail }
+        Self { id, entity, owner, anchors, collision, trail, tip }
     }
 }
 
@@ -163,6 +176,7 @@ pub struct GripDefinition {
     pub offset: anim_character::pose::LocalTransform,
     pub hand_pose: Option<PoseId>,
     pub second_hand: Option<SocketId>,
+    pub second_anchor: Option<SocketId>,
     pub blend: Rational,
 }
 
@@ -175,7 +189,17 @@ impl GripDefinition {
         offset: anim_character::pose::LocalTransform,
         blend: Rational,
     ) -> Self {
-        Self { id, weapon, anchor, hand, offset, hand_pose: None, second_hand: None, blend }
+        Self {
+            id,
+            weapon,
+            anchor,
+            hand,
+            offset,
+            hand_pose: None,
+            second_hand: None,
+            second_anchor: None,
+            blend,
+        }
     }
 }
 
@@ -203,6 +227,8 @@ pub struct WeaponTrack {
     pub state: AttachState,
     pub action: WeaponAction,
     pub override_pose: Option<anim_character::pose::LocalTransform>,
+    pub blend_start: Option<FramePos>,
+    pub blend_trajectory: Option<TrajectoryId>,
     pub events_emitted: bool,
 }
 
@@ -213,13 +239,15 @@ impl WeaponTrack {
             state: AttachState::default(),
             action,
             override_pose: None,
+            blend_start: None,
+            blend_trajectory: None,
             events_emitted: false,
         }
     }
 }
 
 /// Weapon action states (spec §27 Data structures).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WeaponAction {
     #[default]
     Idle,
@@ -298,6 +326,7 @@ pub struct CombatSequence {
     pub contacts: BTreeMap<ContactMarkerId, ContactMarker>,
     pub timing_links: Vec<TimingLink>,
     pub auto_resolve: bool,
+    pub correction_limits: Option<CorrectionLimits>,
 }
 
 impl CombatSequence {
@@ -309,6 +338,7 @@ impl CombatSequence {
             contacts: BTreeMap::new(),
             timing_links: Vec::new(),
             auto_resolve: false,
+            correction_limits: None,
         }
     }
 }
@@ -389,6 +419,19 @@ pub enum ReactionState {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CorrectionLimits {
+    pub max_distance: f64,
+    pub max_passes: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ReactionMotion {
+    BoneAngles { offsets: BTreeMap<BoneId, f64> },
+    Dodge { direction: glam::DVec2, distance: f64 },
+    Knockback { impulse: glam::DVec2, duration: Rational },
+}
+
 /// Reaction event emitted on contact.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReactionEvent {
@@ -396,9 +439,11 @@ pub struct ReactionEvent {
     pub kind: ReactionKind,
     pub intensity: f64,
     pub frame: FramePos,
+    pub motion: Option<ReactionMotion>,
+    pub recovery: Option<Rational>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ReactionKind {
     Hit,
     Block,
@@ -412,10 +457,24 @@ pub struct RootCorrectionProposal {
     pub contact: ContactMarkerId,
     pub delta: glam::DVec2,
     pub window: Rational,
+    pub accepted: bool,
 }
 
 impl RootCorrectionProposal {
     pub fn new(contact: ContactMarkerId, delta: glam::DVec2, window: Rational) -> Self {
-        Self { contact, delta, window }
+        Self { contact, delta, window, accepted: false }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArcKey {
+    pub at: FramePos,
+    pub angle: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TrajectoryKey {
+    pub at: FramePos,
+    pub pose: anim_character::pose::LocalTransform,
+    pub scale: glam::DVec2,
 }

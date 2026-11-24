@@ -288,13 +288,10 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
         )
         .map_err(|e| ExportError::SimulationFailed(e.to_string()))?)
         .clone();
-        snapshot.audio_cues = anim_scene::events::audio_cues_before(
-            &job.project,
-            scene_id,
-            settings.frames.end,
-        )
-        .map_err(|e| ExportError::SimulationFailed(e.to_string()))?
-        .into();
+        snapshot.audio_cues = schedule
+            .audio_cues_before(&job.project, scene_id, settings.frames.end)
+            .map_err(|e| ExportError::SimulationFailed(e.to_string()))?
+            .into();
         let resolver =
             anim_assets::AssetResolver::new(&job.asset_store, &job.project.assets);
         let written = anim_audio::offline::OfflineRenderer::new(audio_spec.clone())
@@ -586,29 +583,78 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
             // draw list). A hidden/absent art node has no draw item and is
             // skipped; dual ownership is refused.
             if !sim_frame.characters.is_empty() && !scene.characters.is_empty() {
-                let mut solved: std::collections::BTreeMap<anim_core::NodeId, glam::Mat4> =
-                    std::collections::BTreeMap::new();
-                let mut bindings: std::collections::BTreeMap<anim_core::NodeId, anim_core::NodeId> =
-                    std::collections::BTreeMap::new();
+                let mut solved_mat4: std::collections::BTreeMap<
+                    anim_core::NodeId,
+                    glam::Mat4,
+                > = std::collections::BTreeMap::new();
+                let mut solved_affines: std::collections::BTreeMap<
+                    anim_core::NodeId,
+                    [f64; 6],
+                > = std::collections::BTreeMap::new();
+                let mut bindings: std::collections::BTreeMap<
+                    anim_core::NodeId,
+                    anim_core::NodeId,
+                > = std::collections::BTreeMap::new();
+                let mut skins = std::collections::BTreeMap::new();
                 for binding in scene.characters.values() {
                     for (art, ab) in &binding.bindings {
-                        bindings.insert(*art, ab.bone);
+                        if !binding.skins.contains_key(art) {
+                            bindings.insert(*art, ab.bone);
+                        }
+                    }
+                    for (art, skin) in &binding.skins {
+                        skins.insert(*art, skin);
                     }
                 }
                 for cf in &sim_frame.characters {
                     for (id, affine) in &cf.world_affines {
-                        solved.insert(
+                        solved_affines.insert(anim_core::NodeId::from_u128(*id), *affine);
+                        solved_mat4.insert(
                             anim_core::NodeId::from_u128(*id),
                             anim_render::draw_bones::character_affine_to_mat4(*affine),
                         );
                     }
                 }
-                let authored: std::collections::BTreeMap<anim_core::NodeId, anim_scene::snapshot::EvaluatedNode> =
-                    snapshot.nodes.iter().map(|n| (n.id, n.clone())).collect();
+                let authored: std::collections::BTreeMap<
+                    anim_core::NodeId,
+                    anim_scene::snapshot::EvaluatedNode,
+                > = snapshot.nodes.iter().map(|n| (n.id, n.clone())).collect();
                 anim_render::draw_bones::apply_character_attachments(
-                    &mut frame, &solved, &authored, &bindings,
+                    &mut frame,
+                    &solved_mat4,
+                    &authored,
+                    &bindings,
                 )
                 .map_err(|e| ExportError::GpuRenderFailed(e.to_string()))?;
+                for (art, skin) in skins {
+                    let Some(item) = frame.items.iter().find(|item| item.entity == art)
+                    else {
+                        continue;
+                    };
+                    let key = anim_render::skinning::MeshKey {
+                        entity: art,
+                        draw_index: item.draw_index,
+                    };
+                    let topology = anim_render::skinning::topology_version(skin);
+                    let previous = renderer.previous_frame_state().previous_mesh(
+                        key,
+                        topology,
+                        skin.vertices.len(),
+                    );
+                    let z = if camera.as_ref().is_some_and(|camera| camera.perspective) {
+                        -(authored[&art].z as f32)
+                    } else {
+                        0.0
+                    };
+                    let geometry = anim_render::skinning::mesh_geometry(
+                        skin,
+                        &solved_affines,
+                        previous,
+                        z,
+                    )
+                    .map_err(|e| ExportError::GpuRenderFailed(e.to_string()))?;
+                    frame.meshes.insert(key, geometry);
+                }
             }
             // R4: deform the bound parts BEFORE the cel path runs, so a
             // cull_mask omits DEFORMED parts - spec 2461's chain in order.

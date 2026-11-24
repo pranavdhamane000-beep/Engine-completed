@@ -151,6 +151,7 @@ impl SceneEvaluator {
                         name: def.name.clone(),
                         asset: def.asset,
                         at: containing,
+                        contact_playback: None,
                     }),
                     EventKind::Spawn => simulation_inputs.push(SimulationInput {
                         occurrence: crate::events::occurrence_id(def_id, usize_idx),

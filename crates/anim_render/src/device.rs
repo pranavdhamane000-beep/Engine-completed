@@ -545,6 +545,8 @@ pub struct Renderer {
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
     quad: wgpu::Buffer,
+    trail_buffers: Option<crate::trail::GpuTrailBuffers>,
+    mesh_buffers: Option<crate::skinning::GpuMeshBuffers>,
     // post chain params (constant-sized uniforms, rewritten per frame)
     params_motion: ParamsUniform,
     params_bloom_bright: ParamsUniform,
@@ -832,6 +834,8 @@ impl Renderer {
             atlas_bind_group: atlas.3,
             atlas: None,
             quad,
+            trail_buffers: None,
+            mesh_buffers: None,
             params_motion,
             params_bloom_bright,
             params_bloom_v,
@@ -1025,6 +1029,7 @@ impl Renderer {
     /// extraction. The renderer keeps its own serials consistent.
     pub fn invalidate_history(&mut self, reason: &HistoryInvalidation) {
         self.frame_state.history.invalidate(reason);
+        self.frame_state.invalidate_meshes();
     }
 
     /// Atomic resize (§15.8/§15.11): zero extents are REJECTED keeping
@@ -1090,6 +1095,24 @@ impl Renderer {
         queue: &wgpu::Queue,
         frame: &RenderFrame,
     ) -> RenderResult<RenderedScene> {
+        use crate::trail::{GpuTrailBuffers, PackedTrails};
+        let trails = PackedTrails::build(frame, device.limits().max_buffer_size)?;
+        GpuTrailBuffers::upload(
+            &mut self.trail_buffers,
+            &trails,
+            device,
+            queue,
+            &mut self.memory,
+        )?;
+        let meshes =
+            crate::skinning::PackedMeshes::build(frame, device.limits().max_buffer_size)?;
+        crate::skinning::GpuMeshBuffers::upload(
+            &mut self.mesh_buffers,
+            &meshes,
+            device,
+            queue,
+            &mut self.memory,
+        )?;
         // ---- 1. instance upload (sorted order = slot order) ----
         // Items with artwork get the textured twin; everything else takes the
         // exact path it took before this slice, which is what keeps the pinned
@@ -1303,6 +1326,8 @@ impl Renderer {
                 views: &views,
                 items: &frame.items,
                 instances: &instances,
+                trails: self.trail_buffers.as_ref().map(|buffers| (buffers, &trails)),
+                meshes: self.mesh_buffers.as_ref().map(|buffers| (buffers, &meshes)),
                 pass_log: &mut main_log,
             };
             opaque::run(&mut ctx, &mut encoder)?;

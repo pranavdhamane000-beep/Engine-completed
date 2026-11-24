@@ -76,6 +76,8 @@ mod tests {
             kind: ReactionKind::Block,
             intensity: 0.4,
             frame: marker.at,
+            motion: None,
+            recovery: None,
         });
         let event = evaluate_reaction(&marker).unwrap().expect("authored");
         assert_eq!(event.kind, ReactionKind::Block);
@@ -92,6 +94,8 @@ mod tests {
                 kind: ReactionKind::Hit,
                 intensity: 1.0,
                 frame: anim_core::FramePos::new(0, anim_core::Rational::zero()).unwrap(),
+                motion: None,
+                recovery: None,
             },
         )
         .unwrap();
@@ -104,6 +108,8 @@ mod tests {
                 kind: ReactionKind::Block,
                 intensity: 1.0,
                 frame: anim_core::FramePos::new(0, anim_core::Rational::zero()).unwrap(),
+                motion: None,
+                recovery: None,
             },
         )
         .unwrap();
@@ -120,6 +126,8 @@ mod tests {
                 kind: ReactionKind::Dodge,
                 intensity: 1.0,
                 frame: anim_core::FramePos::new(0, anim_core::Rational::zero()).unwrap(),
+                motion: None,
+                recovery: None,
             },
         );
         assert!(

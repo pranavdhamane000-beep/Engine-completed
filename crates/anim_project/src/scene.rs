@@ -10,6 +10,7 @@
 //!     increasing occurrence times (WP04 §13 prerequisite)
 
 use crate::property::{PropertyTrack, PropertyValue};
+use crate::schema::CombatData;
 use crate::{ProjectError, ProjectResult};
 use anim_core::{
     AssetId, EmitterSettings, EventDefinitionId, FramePos, NodeId, Rational, SpringEdge,
@@ -101,6 +102,12 @@ pub struct SceneData {
     /// byte-identical (the field is omitted when empty).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub characters: BTreeMap<NodeId, crate::schema::character::CharacterBinding>,
+    /// Saved combat choreography (blueprint task 10). Optional section
+    /// containing weapons, grips, sequences, tracks and proposals.
+    /// `serde(default)` keeps pre-feature documents loadable (additive field,
+    /// no schema-version bump). Omitted when empty.
+    #[serde(default, skip_serializing_if = "CombatData::is_empty")]
+    pub combat: crate::schema::combat::CombatData,
 }
 
 /// What an event occurrence MEANS downstream (kept in the authoritative
@@ -227,6 +234,7 @@ impl SceneData {
             timing: crate::schema::timing::TimingData::new(),
             annotations: crate::schema::annotations::TimingAnnotations::new(),
             characters: BTreeMap::new(),
+            combat: crate::schema::combat::CombatData::new(),
         }
     }
 

@@ -19,6 +19,7 @@ pub mod combat;
 pub mod error;
 pub mod types;
 pub mod weapon;
+pub mod wire;
 
 pub use combat::manual_override::{apply_manual_override, is_auto_resolve_enabled};
 pub use combat::{
@@ -35,10 +36,11 @@ pub use types::{
     WeaponTrack as WeaponTrack_,
 };
 pub use weapon::{
-    resolve_attachment, step_weapon_state, AttachState, Capsule2, GripDefinition,
-    TrailDrawPacket, TrailPoint, TrailSpec, Weapon, WeaponAction, WeaponAnchor,
-    WeaponTrack,
+    resolve_attachment, step_weapon_state, step_weapon_state_recorded, AttachState,
+    Capsule2, GripDefinition, TrailDrawPacket, TrailPoint, TrailSpec, Weapon, WeaponAction,
+    WeaponAnchor, WeaponStepState, WeaponTrack,
 };
+pub use wire::{load as load_combat, LoadedCombat};
 
 /// Re-export commonly used types from anim_character.
 pub use anim_character::{

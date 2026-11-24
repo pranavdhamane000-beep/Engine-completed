@@ -10,8 +10,11 @@ use anim_commands::{registry, CommandProcessor};
 use anim_core::{FramePos, FrameRate, NodeId, Rational, SceneId};
 use anim_project::schema::character::{
     CharacterBinding, CharacterBone, ContactPin, ContactSpan, IkChainSpec, IkTargetKey,
-    SocketLocal, SocketSpec, WireJointLimit, WirePoleSource, WireSocketKind, WireSolverKind,
-    CHARACTER_SCHEMA_VERSION,
+    SocketLocal, SocketSpec, WireJointLimit, WirePoleSource, WireSocketKind,
+    WireSolverKind, CHARACTER_SCHEMA_VERSION,
+};
+use anim_project::schema::skin::{
+    SkinBindingV1, SkinBone, SkinInfluence, SkinVertex, WireMatrix3, SKIN_BINDING_VERSION,
 };
 use anim_project::{NodeData, ProjectDocument, PropertyValue, SceneData};
 use std::collections::BTreeMap;
@@ -30,12 +33,7 @@ fn pivot(node: u128) -> NodeId {
 }
 
 fn rest(x: f64, y: f64, rot: f64, depth: f64) -> anim_project::schema::character::BoneRest {
-    anim_project::schema::character::BoneRest {
-        x,
-        y,
-        rotation: rot,
-        depth,
-    }
+    anim_project::schema::character::BoneRest { x, y, rotation: rot, depth }
 }
 
 fn bone(
@@ -45,24 +43,11 @@ fn bone(
     limit: WireJointLimit,
     deform: bool,
 ) -> CharacterBone {
-    CharacterBone {
-        parent,
-        rest,
-        length,
-        limit,
-        deform,
-    }
+    CharacterBone { parent, rest, length, limit, deform }
 }
 
 fn socket_local(x: f64, y: f64, rot: f64, sx: f64, sy: f64, depth: f64) -> SocketLocal {
-    SocketLocal {
-        x,
-        y,
-        rotation: rot,
-        scale_x: sx,
-        scale_y: sy,
-        depth,
-    }
+    SocketLocal { x, y, rotation: rot, scale_x: sx, scale_y: sy, depth }
 }
 
 fn valid_binding(
@@ -83,18 +68,13 @@ fn valid_binding(
         targets: BTreeMap::new(),
         contacts: BTreeMap::new(),
         pelvis_correction_limit_world: 0.0,
+        skins: BTreeMap::new(),
         mechanic: None,
     };
 
     binding.bones.insert(
         root,
-        bone(
-            None,
-            rest(0.0, 0.0, 0.0, 0.0),
-            0.0,
-            WireJointLimit::Fixed,
-            false,
-        ),
+        bone(None, rest(0.0, 0.0, 0.0, 0.0), 0.0, WireJointLimit::Fixed, false),
     );
     binding.bones.insert(
         thigh,
@@ -102,10 +82,7 @@ fn valid_binding(
             Some(root),
             rest(0.0, 5.0, 0.0, 0.0),
             5.0,
-            WireJointLimit::Revolute {
-                min: -0.5,
-                max: 0.5,
-            },
+            WireJointLimit::Revolute { min: -0.5, max: 0.5 },
             true,
         ),
     );
@@ -115,10 +92,7 @@ fn valid_binding(
             Some(thigh),
             rest(0.0, 5.0, 0.0, 0.0),
             5.0,
-            WireJointLimit::Revolute {
-                min: -0.1,
-                max: 0.0,
-            },
+            WireJointLimit::Revolute { min: -0.1, max: 0.0 },
             true,
         ),
     );
@@ -128,10 +102,7 @@ fn valid_binding(
             Some(shin),
             rest(0.0, 3.0, 0.0, 0.0),
             3.0,
-            WireJointLimit::Revolute {
-                min: -0.3,
-                max: 0.3,
-            },
+            WireJointLimit::Revolute { min: -0.3, max: 0.3 },
             true,
         ),
     );
@@ -142,9 +113,7 @@ fn valid_binding(
         IkChainSpec {
             bones: vec![thigh, shin],
             effector: foot,
-            solver: WireSolverKind::TwoBone {
-                pole: WirePoleSource::AuthoredSign(1),
-            },
+            solver: WireSolverKind::TwoBone { pole: WirePoleSource::AuthoredSign(1) },
             blend: 1.0,
         },
     );
@@ -199,11 +168,7 @@ fn apply(
     processor: &mut CommandProcessor,
     cmd: anim_commands::Command,
 ) -> Result<anim_commands::CommandOutcome, anim_commands::CommandError> {
-    processor.apply(CommandEnvelope::new(
-        &processor.document().clone(),
-        "test",
-        vec![cmd],
-    ))
+    processor.apply(CommandEnvelope::new(&processor.document().clone(), "test", vec![cmd]))
 }
 
 #[test]
@@ -254,16 +219,15 @@ fn set_character_binding_round_trips() {
         owner,
         binding,
     };
-    let cmd = registry::command_from_value(&serde_json::to_value(&payload).unwrap()).unwrap();
+    let cmd =
+        registry::command_from_value(&serde_json::to_value(&payload).unwrap()).unwrap();
     apply(&mut processor, cmd).unwrap();
 
     let saved_scene = processor.document().scenes[&scene_id].clone();
     assert!(saved_scene.characters.contains_key(&owner));
 
     processor.undo().unwrap();
-    assert!(!processor.document().scenes[&scene_id]
-        .characters
-        .contains_key(&owner));
+    assert!(!processor.document().scenes[&scene_id].characters.contains_key(&owner));
 
     processor.redo().unwrap();
     assert_eq!(processor.document().scenes[&scene_id], saved_scene);
@@ -317,31 +281,23 @@ fn set_character_binding_remove_clears() {
         owner,
         binding,
     };
-    let cmd = registry::command_from_value(&serde_json::to_value(&payload).unwrap()).unwrap();
+    let cmd =
+        registry::command_from_value(&serde_json::to_value(&payload).unwrap()).unwrap();
     apply(&mut processor, cmd).unwrap();
-    assert!(processor.document().scenes[&scene_id]
-        .characters
-        .contains_key(&owner));
+    assert!(processor.document().scenes[&scene_id].characters.contains_key(&owner));
 
     // Remove by sending None
     let cmd = registry::command_from_value(&serde_json::json!({
         "type": "set_character_binding", "scene_id": scene_id, "owner": owner, "binding": null
-    }))
-    .unwrap();
+    })).unwrap();
     apply(&mut processor, cmd).unwrap();
-    assert!(!processor.document().scenes[&scene_id]
-        .characters
-        .contains_key(&owner));
+    assert!(!processor.document().scenes[&scene_id].characters.contains_key(&owner));
 
     processor.undo().unwrap();
-    assert!(processor.document().scenes[&scene_id]
-        .characters
-        .contains_key(&owner));
+    assert!(processor.document().scenes[&scene_id].characters.contains_key(&owner));
 
     processor.redo().unwrap();
-    assert!(!processor.document().scenes[&scene_id]
-        .characters
-        .contains_key(&owner));
+    assert!(!processor.document().scenes[&scene_id].characters.contains_key(&owner));
 }
 
 #[test]
@@ -392,7 +348,8 @@ fn set_bone_control_round_trips() {
         owner,
         binding,
     };
-    let cmd = registry::command_from_value(&serde_json::to_value(&payload).unwrap()).unwrap();
+    let cmd =
+        registry::command_from_value(&serde_json::to_value(&payload).unwrap()).unwrap();
     apply(&mut processor, cmd).unwrap();
 
     // Set a rotation key on thigh
@@ -411,10 +368,7 @@ fn set_bone_control_round_trips() {
     let saved_scene = processor.document().scenes[&scene_id].clone();
     processor.undo().unwrap();
     // The key should be removed
-    let node = processor.document().scenes[&scene_id]
-        .nodes
-        .get(&thigh)
-        .unwrap();
+    let node = processor.document().scenes[&scene_id].nodes.get(&thigh).unwrap();
     assert!(node.properties.get("rotation").unwrap().keys.is_empty());
 
     processor.redo().unwrap();
@@ -470,7 +424,8 @@ fn set_ik_target_round_trips() {
         owner,
         binding,
     };
-    let cmd = registry::command_from_value(&serde_json::to_value(&payload).unwrap()).unwrap();
+    let cmd =
+        registry::command_from_value(&serde_json::to_value(&payload).unwrap()).unwrap();
     apply(&mut processor, cmd).unwrap();
 
     // Add a new target key at frame 6
@@ -490,13 +445,15 @@ fn set_ik_target_round_trips() {
     apply(&mut processor, cmd).unwrap();
 
     let saved_scene = processor.document().scenes[&scene_id].clone();
-    let targets = &processor.document().scenes[&scene_id].characters[&owner].targets[&chain_id];
+    let targets =
+        &processor.document().scenes[&scene_id].characters[&owner].targets[&chain_id];
     assert_eq!(targets.len(), 3);
     assert_eq!(targets[1].at, FramePos::from_f64(6.0));
     assert_eq!(targets[1].x, 5.0);
 
     processor.undo().unwrap();
-    let targets = &processor.document().scenes[&scene_id].characters[&owner].targets[&chain_id];
+    let targets =
+        &processor.document().scenes[&scene_id].characters[&owner].targets[&chain_id];
     assert_eq!(targets.len(), 2); // Back to original
 
     processor.redo().unwrap();
@@ -552,7 +509,8 @@ fn set_ik_fk_blend_round_trips() {
         owner,
         binding,
     };
-    let cmd = registry::command_from_value(&serde_json::to_value(&payload).unwrap()).unwrap();
+    let cmd =
+        registry::command_from_value(&serde_json::to_value(&payload).unwrap()).unwrap();
     apply(&mut processor, cmd).unwrap();
 
     // Change blend from 1.0 to 0.5
@@ -564,11 +522,13 @@ fn set_ik_fk_blend_round_trips() {
     apply(&mut processor, cmd).unwrap();
 
     let saved_scene = processor.document().scenes[&scene_id].clone();
-    let blend = processor.document().scenes[&scene_id].characters[&owner].chains[&chain_id].blend;
+    let blend =
+        processor.document().scenes[&scene_id].characters[&owner].chains[&chain_id].blend;
     assert_eq!(blend, 0.5);
 
     processor.undo().unwrap();
-    let blend = processor.document().scenes[&scene_id].characters[&owner].chains[&chain_id].blend;
+    let blend =
+        processor.document().scenes[&scene_id].characters[&owner].chains[&chain_id].blend;
     assert_eq!(blend, 1.0);
 
     processor.redo().unwrap();
@@ -623,7 +583,8 @@ fn add_remove_socket_round_trips() {
         owner,
         binding,
     };
-    let cmd = registry::command_from_value(&serde_json::to_value(&payload).unwrap()).unwrap();
+    let cmd =
+        registry::command_from_value(&serde_json::to_value(&payload).unwrap()).unwrap();
     apply(&mut processor, cmd).unwrap();
 
     let socket_id = Uuid::from_u128(0x50C0_0000_0000_0000_0000_0000_0000_0002);
@@ -647,8 +608,7 @@ fn add_remove_socket_round_trips() {
     // Remove socket
     let cmd = registry::command_from_value(&serde_json::json!({
         "type": "remove_socket", "scene_id": scene_id, "owner": owner, "socket_id": socket_id
-    }))
-    .unwrap();
+    })).unwrap();
     apply(&mut processor, cmd).unwrap();
     assert!(!processor.document().scenes[&scene_id].characters[&owner]
         .sockets
@@ -716,7 +676,8 @@ fn remove_socket_rejects_when_referenced() {
         owner,
         binding,
     };
-    let cmd = registry::command_from_value(&serde_json::to_value(&payload).unwrap()).unwrap();
+    let cmd =
+        registry::command_from_value(&serde_json::to_value(&payload).unwrap()).unwrap();
     apply(&mut processor, cmd).unwrap();
 
     let before = processor.document().scenes[&scene_id].clone();
@@ -724,11 +685,101 @@ fn remove_socket_rejects_when_referenced() {
         "type": "remove_socket", "scene_id": scene_id, "owner": owner, "socket_id": existing_socket_id
     })).unwrap();
     let result = apply(&mut processor, cmd);
-    assert!(
-        result.is_err(),
-        "removing socket referenced by contact must fail"
-    );
+    assert!(result.is_err(), "removing socket referenced by contact must fail");
     // Document must be unchanged
+    assert_eq!(processor.document().scenes[&scene_id], before);
+}
+
+#[test]
+fn skinned_binding_survives_registry_undo_redo_and_invalid_rejection() {
+    let mut document = base_doc();
+    let scene_id = SceneId::from_u128(0x6100);
+    let owner = pivot(0x6100);
+    let root = pivot(0x6110);
+    let thigh = pivot(0x6120);
+    let shin = pivot(0x6130);
+    let foot = pivot(0x6140);
+    let art = pivot(0x6141);
+    let mut scene = scene("skinned");
+    for (id, name, parent) in [
+        (owner, "owner", None),
+        (root, "root", Some(owner)),
+        (thigh, "thigh", Some(root)),
+        (shin, "shin", Some(thigh)),
+        (foot, "foot", Some(shin)),
+        (art, "art", Some(foot)),
+    ] {
+        scene.nodes.insert(
+            id,
+            NodeData {
+                name: name.into(),
+                parent,
+                asset: None,
+                properties: BTreeMap::new(),
+            },
+        );
+    }
+    document.scenes.insert(scene_id, scene);
+    let mut binding = valid_binding(owner, root, thigh, shin, foot);
+    binding
+        .bindings
+        .insert(art, anim_project::schema::character::ArtBinding { bone: foot });
+    binding.skins.insert(
+        art,
+        SkinBindingV1 {
+            version: SKIN_BINDING_VERSION,
+            rest_owner: WireMatrix3 {
+                m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            },
+            rest_art: WireMatrix3 {
+                m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            },
+            bones: vec![SkinBone {
+                bone: foot,
+                inverse_bind: WireMatrix3 {
+                    m: [[1.0, 0.0, 0.0], [0.0, 1.0, -13.0], [0.0, 0.0, 1.0]],
+                },
+            }],
+            vertices: vec![
+                SkinVertex {
+                    bind: [0.0, 0.0],
+                    uv: [0.0, 0.0],
+                    influences: vec![SkinInfluence { bone: foot, weight: 1.0 }],
+                },
+                SkinVertex {
+                    bind: [1.0, 0.0],
+                    uv: [1.0, 0.0],
+                    influences: vec![SkinInfluence { bone: foot, weight: 1.0 }],
+                },
+                SkinVertex {
+                    bind: [0.0, 1.0],
+                    uv: [0.0, 1.0],
+                    influences: vec![SkinInfluence { bone: foot, weight: 1.0 }],
+                },
+            ],
+            triangles: vec![[0, 1, 2]],
+        },
+    );
+    let mut processor = CommandProcessor::new(document);
+    let payload = serde_json::json!({
+        "type": "set_character_binding", "scene_id": scene_id, "owner": owner, "binding": binding
+    });
+    let command = registry::command_from_value(&payload).unwrap();
+    apply(&mut processor, command).unwrap();
+    let saved = processor.document().scenes[&scene_id].clone();
+    assert!(saved.characters[&owner].skins.contains_key(&art));
+    processor.undo().unwrap();
+    assert!(!processor.document().scenes[&scene_id].characters.contains_key(&owner));
+    processor.redo().unwrap();
+    assert_eq!(processor.document().scenes[&scene_id], saved);
+
+    let mut invalid = saved.characters[&owner].clone();
+    invalid.skins.get_mut(&art).unwrap().vertices[0].influences[0].weight = 0.5;
+    let before = processor.document().scenes[&scene_id].clone();
+    let command = registry::command_from_value(&serde_json::json!({
+        "type": "set_character_binding", "scene_id": scene_id, "owner": owner, "binding": invalid
+    })).unwrap();
+    assert!(apply(&mut processor, command).is_err());
     assert_eq!(processor.document().scenes[&scene_id], before);
 }
 
@@ -780,7 +831,8 @@ fn set_root_transform_round_trips() {
         owner,
         binding,
     };
-    let cmd = registry::command_from_value(&serde_json::to_value(&payload).unwrap()).unwrap();
+    let cmd =
+        registry::command_from_value(&serde_json::to_value(&payload).unwrap()).unwrap();
     apply(&mut processor, cmd).unwrap();
 
     // Set root transform
@@ -794,15 +846,8 @@ fn set_root_transform_round_trips() {
     let saved_scene = processor.document().scenes[&scene_id].clone();
     processor.undo().unwrap();
     // Root properties should be back to default (0,0,0)
-    let node = processor.document().scenes[&scene_id]
-        .nodes
-        .get(&root)
-        .unwrap();
-    let tx = node
-        .properties
-        .get("translation_x")
-        .unwrap()
-        .key_at(&Rational::zero());
+    let node = processor.document().scenes[&scene_id].nodes.get(&root).unwrap();
+    let tx = node.properties.get("translation_x").unwrap().key_at(&Rational::zero());
     assert!(tx.is_some());
     assert_eq!(tx.unwrap().value, PropertyValue::Float(0.0));
 
@@ -819,11 +864,9 @@ fn set_character_binding_rejects_invalid_bone_parent() {
     let thigh = pivot(0x9200);
 
     let mut sc = scene("character");
-    for (id, n, p) in [
-        (owner, "owner", None),
-        (root, "root", Some(owner)),
-        (thigh, "thigh", Some(root)),
-    ] {
+    for (id, n, p) in
+        [(owner, "owner", None), (root, "root", Some(owner)), (thigh, "thigh", Some(root))]
+    {
         sc.nodes.insert(
             id,
             NodeData {
@@ -848,24 +891,18 @@ fn set_character_binding_rejects_invalid_bone_parent() {
         targets: BTreeMap::new(),
         contacts: BTreeMap::new(),
         pelvis_correction_limit_world: 0.0,
+        skins: BTreeMap::new(),
         mechanic: None,
     };
     binding.bones.insert(
         root,
-        bone(
-            None,
-            rest(0.0, 0.0, 0.0, 0.0),
-            0.0,
-            WireJointLimit::Fixed,
-            false,
-        ),
+        bone(None, rest(0.0, 0.0, 0.0, 0.0), 0.0, WireJointLimit::Fixed, false),
     );
 
     let before = processor.document().scenes[&scene_id].clone();
     let cmd = registry::command_from_value(&serde_json::json!({
         "type": "set_character_binding", "scene_id": scene_id, "owner": owner, "binding": binding
-    }))
-    .unwrap();
+    })).unwrap();
     let result = apply(&mut processor, cmd);
     assert!(result.is_err(), "binding with wrong root must fail");
     assert_eq!(processor.document().scenes[&scene_id], before);

@@ -21,6 +21,24 @@ pub fn step_once(
     schedule: &TickSchedule,
     context: &mut SimulationContext,
 ) -> SimResult<u32> {
+    let next = SimTick(state.tick.0.checked_add(1).ok_or_else(|| {
+        crate::error::SimError::TickOverflow("step past maximum tick".into())
+    })?);
+    // Combat scenes publish the pose at the new state's exact tick. This
+    // keeps export at a frame boundary aligned with the compiled action time.
+    let solved_combat = context
+        .compiled_combat
+        .clone()
+        .map(|combat| {
+            crate::stages::combat::sample(
+                &combat,
+                context,
+                next,
+                state.clock,
+                state.combat.as_ref(),
+            )
+        })
+        .transpose()?;
     // 1. Consume scheduled events up to and including this tick.
     //    The cursor points at the NEXT unconsumed event; all schedule
     //    entries with tick == state.tick fire here, in CANONICAL order.
@@ -46,32 +64,45 @@ pub fn step_once(
     // 4.5 Character solve (task 07). At each tick compute the exact frame
     // position from the clock and solve every compiled rig. The result is a
     // thin PartialEq packet stored on the state and included in checkpoints.
-    if !context.compiled_characters.is_empty() {
-        let solve_tick = SimTick(state.tick.0 + 1);
+    let has_combat = solved_combat.is_some();
+    if let Some((frames, pose)) = solved_combat {
+        state.character = (!frames.is_empty()).then_some(frames);
+        state.combat = Some(pose);
+    } else if !context.compiled_characters.is_empty() {
         let fp = state
             .clock
             .frame_rate
-            .frame_containing(state.clock.time_of_tick(solve_tick)?)
+            .frame_containing(state.clock.time_of_tick(next)?)
             .map_err(|e| crate::error::SimError::TickOverflow(e.to_string()))?;
-        let snapshot = anim_scene::SceneEvaluator::evaluate(
-            &context.document,
-            context.scene,
-            fp,
-        )
-        .map_err(|e| crate::error::SimError::MissingInput(format!("snapshot: {e}")))?;
+
+        // Evaluate the scene snapshot at this frame for authored pose seeding.
+        let snapshot = context
+            .frame_cache
+            .get_or_evaluate(&context.document, context.scene, fp)
+            .map_err(|e| crate::error::SimError::MissingInput(format!("snapshot: {e}")))?;
+
         let mut frames = Vec::with_capacity(context.compiled_characters.len());
         for c in &context.compiled_characters {
-            let frame = crate::stages::character::solve_frame(c, fp, &snapshot)
-                .map_err(|e| crate::error::SimError::MissingInput(format!("character solve: {e}")))?;
+            let frame =
+                crate::stages::character::solve_frame(c, fp, &snapshot).map_err(|e| {
+                    crate::error::SimError::MissingInput(format!("character solve: {e}"))
+                })?;
             frames.push(frame);
         }
         state.character = Some(frames);
     }
 
     // 5. Advance the absolute tick
-    state.tick = SimTick(state.tick.0 + 1);
+    state.tick = next;
 
-    Ok(spawned)
+    let contact_spawned = if has_combat {
+        crate::particles::spawn_contact_effects(state, schedule, context)?
+    } else {
+        0
+    };
+    spawned.checked_add(contact_spawned).ok_or_else(|| {
+        crate::error::SimError::TickOverflow("total spawn count overflow".into())
+    })
 }
 
 /// Advance `ticks` steps (or stop at `target_tick` if given). Checkpoint

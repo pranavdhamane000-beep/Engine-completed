@@ -56,12 +56,7 @@ impl Socket {
         local: crate::pose::LocalTransform,
         kind: SocketKind,
     ) -> Self {
-        Self {
-            id,
-            bone,
-            local,
-            kind,
-        }
+        Self { id, bone, local, kind }
     }
 
     pub fn validate(&self, skeleton: &Skeleton) -> CharResult<()> {
@@ -76,9 +71,7 @@ pub fn resolve_socket(
     _skeleton: &Skeleton,
     socket: &Socket,
 ) -> CharResult<WorldTransform> {
-    let bone_world = world
-        .get(socket.bone)
-        .ok_or(CharError::BoneNotFound(socket.bone))?;
+    let bone_world = world.get(socket.bone).ok_or(CharError::BoneNotFound(socket.bone))?;
     let socket_local = socket.local;
 
     let m_bone = crate::pose::world_to_matrix(bone_world);

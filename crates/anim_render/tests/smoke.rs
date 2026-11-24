@@ -74,6 +74,8 @@ fn smoke_frame(aspect: f64) -> anim_render::RenderFrame {
         revision: anim_core::Revision::FIRST,
         tick: anim_sim::SimTick(0),
         items,
+        prop_trails: Default::default(),
+        meshes: Default::default(),
         camera,
         camera_id: None,
         cut: true, // first frame: no valid previous → cut semantics
@@ -152,6 +154,84 @@ fn full_main_sequence_runs_on_real_gpu() {
         MAIN_PASS_SEQUENCE.to_vec(),
         "post-resize frame must execute the identical pinned sequence"
     );
+}
+
+#[test]
+fn prop_ribbon_buffers_are_accounted_and_reused() {
+    use anim_core::{FramePos, NodeId, Rational, Revision, SceneId};
+    use anim_render::{extract_frame, PreviousFrameState, RenderQuality};
+    use anim_scene::snapshot::{EvaluatedNode, SceneSnapshot};
+    use anim_sim::stages::combat::PropTrailPoint;
+
+    let (device, queue) = gpu_device::require_gpu("smoke.prop_ribbon");
+    let config = anim_render::RenderConfig {
+        extent: wgpu::Extent3d { width: 64, height: 64, depth_or_array_layers: 1 },
+        quality: RenderQuality::Export,
+        output_format: wgpu::TextureFormat::Rgba8UnormSrgb,
+    };
+    let mut renderer = create_renderer(&device, &queue, &config).unwrap();
+    let prop = NodeId::from_u128(20);
+    let snapshot = SceneSnapshot {
+        scene_id: SceneId::from_u128(21),
+        revision: Revision::FIRST,
+        position: FramePos::zero(),
+        time: Rational::zero(),
+        nodes: vec![EvaluatedNode {
+            id: prop,
+            parent: None,
+            world_transform: anim_scene::hierarchy::IDENTITY,
+            z: 0.0,
+            opacity: 1.0,
+            visible: true,
+            asset: None,
+        }]
+        .into(),
+        cameras: Vec::new().into(),
+        audio_cues: Vec::new().into(),
+        simulation_inputs: Vec::new().into(),
+        events: Vec::new().into(),
+    };
+    let scene_frame = |positions: &[[f64; 3]]| {
+        let points = positions
+            .iter()
+            .map(|&position| PropTrailPoint { position, width: 0.4, opacity: 1.0 })
+            .collect();
+        let sim = anim_sim::SimulationFrame {
+            tick: anim_sim::SimTick(0),
+            bodies: Vec::new(),
+            particles: Vec::new(),
+            characters: Vec::new(),
+            combat: None,
+            prop_trails: [(prop, points)].into(),
+        };
+        extract_frame(&snapshot, &sim, &PreviousFrameState::fresh(), RenderQuality::Export)
+            .unwrap()
+    };
+    let records = |renderer: &anim_render::Renderer| {
+        renderer
+            .memory()
+            .records()
+            .into_iter()
+            .filter_map(|(id, record)| {
+                (record.label == "prop_trail_buffers" && record.resident)
+                    .then_some((id, record.bytes))
+            })
+            .collect::<Vec<_>>()
+    };
+    let a = scene_frame(&[[-1.0, 0.0, 0.0], [0.0, 0.0, 0.0]]);
+    renderer.render_scene(&device, &queue, &a).unwrap();
+    let first = records(&renderer);
+    // Four 16-byte vertices + six u32 indices in buffers rounded to powers of two.
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].1, 64 + 32);
+    renderer.render_scene(&device, &queue, &a).unwrap();
+    assert_eq!(records(&renderer), first);
+    let b = scene_frame(&[[-1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+    renderer.render_scene(&device, &queue, &b).unwrap();
+    let grown = records(&renderer);
+    assert_eq!(grown.len(), 1);
+    assert_eq!(grown[0].1, 128 + 64);
+    assert_ne!(grown[0].0, first[0].0);
 }
 
 #[test]

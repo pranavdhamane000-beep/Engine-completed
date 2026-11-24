@@ -90,10 +90,12 @@ pub fn command_from_value(value: &Value) -> CommandResult<Command> {
                 owner: anim_core::NodeId,
                 binding: Option<anim_project::schema::character::CharacterBinding>,
             }
-            serde_json::from_value::<Payload>(payload).map(|p| Command::SetCharacterBinding {
-                scene_id: p.scene_id,
-                owner: p.owner,
-                binding: p.binding,
+            serde_json::from_value::<Payload>(payload).map(|p| {
+                Command::SetCharacterBinding {
+                    scene_id: p.scene_id,
+                    owner: p.owner,
+                    binding: p.binding,
+                }
             })
         }
         "set_bone_control" => {
@@ -224,6 +226,139 @@ pub fn command_from_value(value: &Value) -> CommandResult<Command> {
                 scene_id: p.scene_id,
                 owner: p.owner,
                 socket_id: p.socket_id,
+            })
+        }
+        // ------------------------------------------------- combat (WP23 task 10)
+        "set_combat_data" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Payload {
+                scene_id: anim_core::SceneId,
+                data: anim_project::schema::combat::CombatData,
+            }
+            serde_json::from_value::<Payload>(payload)
+                .map(|p| Command::SetCombatData { scene_id: p.scene_id, data: p.data })
+        }
+        "set_combat_sequence" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Payload {
+                scene_id: anim_core::SceneId,
+                sequence_id: Uuid,
+                sequence: anim_project::schema::combat::WireCombatSequence,
+            }
+            serde_json::from_value::<Payload>(payload).map(|p| Command::SetCombatSequence {
+                scene_id: p.scene_id,
+                sequence_id: p.sequence_id,
+                sequence: p.sequence,
+            })
+        }
+        "remove_combat_sequence" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Payload {
+                scene_id: anim_core::SceneId,
+                sequence_id: Uuid,
+            }
+            serde_json::from_value::<Payload>(payload).map(|p| {
+                Command::RemoveCombatSequence {
+                    scene_id: p.scene_id,
+                    sequence_id: p.sequence_id,
+                }
+            })
+        }
+        "upsert_weapon" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Payload {
+                scene_id: anim_core::SceneId,
+                weapon: anim_project::schema::combat::WireWeapon,
+            }
+            serde_json::from_value::<Payload>(payload)
+                .map(|p| Command::UpsertWeapon { scene_id: p.scene_id, weapon: p.weapon })
+        }
+        "remove_weapon" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Payload {
+                scene_id: anim_core::SceneId,
+                weapon_id: Uuid,
+            }
+            serde_json::from_value::<Payload>(payload).map(|p| Command::RemoveWeapon {
+                scene_id: p.scene_id,
+                weapon_id: p.weapon_id,
+            })
+        }
+        "upsert_grip" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Payload {
+                scene_id: anim_core::SceneId,
+                grip: anim_project::schema::combat::WireGripDefinition,
+            }
+            serde_json::from_value::<Payload>(payload)
+                .map(|p| Command::UpsertGrip { scene_id: p.scene_id, grip: p.grip })
+        }
+        "remove_grip" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Payload {
+                scene_id: anim_core::SceneId,
+                grip_id: Uuid,
+            }
+            serde_json::from_value::<Payload>(payload)
+                .map(|p| Command::RemoveGrip { scene_id: p.scene_id, grip_id: p.grip_id })
+        }
+        "upsert_weapon_track" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Payload {
+                scene_id: anim_core::SceneId,
+                track: anim_project::schema::combat::WireWeaponTrack,
+            }
+            serde_json::from_value::<Payload>(payload).map(|p| Command::UpsertWeaponTrack {
+                scene_id: p.scene_id,
+                track: p.track,
+            })
+        }
+        "remove_weapon_track" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Payload {
+                scene_id: anim_core::SceneId,
+                weapon_id: Uuid,
+            }
+            serde_json::from_value::<Payload>(payload).map(|p| Command::RemoveWeaponTrack {
+                scene_id: p.scene_id,
+                weapon_id: p.weapon_id,
+            })
+        }
+        "upsert_correction_proposal" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Payload {
+                scene_id: anim_core::SceneId,
+                proposal: anim_project::schema::combat::WireRootCorrectionProposal,
+            }
+            serde_json::from_value::<Payload>(payload).map(|p| {
+                Command::UpsertCorrectionProposal {
+                    scene_id: p.scene_id,
+                    proposal: p.proposal,
+                }
+            })
+        }
+        "remove_correction_proposal" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Payload {
+                scene_id: anim_core::SceneId,
+                proposal_id: Uuid,
+            }
+            serde_json::from_value::<Payload>(payload).map(|p| {
+                Command::RemoveCorrectionProposal {
+                    scene_id: p.scene_id,
+                    proposal_id: p.proposal_id,
+                }
             })
         }
         "set_frame_rate" => {

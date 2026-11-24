@@ -63,6 +63,7 @@ fn test_document() -> ProjectDocument {
         targets: BTreeMap::new(),
         contacts: BTreeMap::new(),
         pelvis_correction_limit_world: 0.0,
+        skins: BTreeMap::new(),
         mechanic: None,
     };
     let bone = |parent: Option<u128>, x, y, len| CharacterBone {

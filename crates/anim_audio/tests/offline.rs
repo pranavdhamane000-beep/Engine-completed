@@ -300,6 +300,7 @@ fn mix_plan_deterministic_order() {
         name: format!("cue_{i}"),
         asset: Some(ids[i]),
         at: FramePos::new(1i64 << i, Rational::zero()).expect("frame pos"),
+        contact_playback: None,
     };
     let snapshot_for = |cues: Vec<AudioCue>| SceneSnapshot {
         scene_id: SceneId::from_u128(0xe_0000),

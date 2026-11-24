@@ -51,6 +51,8 @@ fn golden_frame(items: Vec<DrawItem>, cut: bool) -> RenderFrame {
         revision: anim_core::Revision::FIRST,
         tick: anim_sim::SimTick(0),
         items,
+        prop_trails: Default::default(),
+        meshes: Default::default(),
         camera,
         camera_id: None,
         cut,

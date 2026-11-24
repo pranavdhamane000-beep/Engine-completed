@@ -43,23 +43,36 @@ pub fn apply_face_cel(
                 "face cull mask contains unbound bits".into(),
             ));
         }
-        let target =
-            frame.items.iter().position(|item| item.entity == cel.target).ok_or_else(
-                || {
-                    RenderError::InvalidSnapshot(format!(
-                        "face cel target {} is not drawable",
-                        cel.target
-                    ))
-                },
-            )?;
-        if frame.items.iter().filter(|item| item.entity == cel.target).count() != 1 {
+        let target = frame
+            .items
+            .iter()
+            .position(|item| item.entity == cel.target && !frame.is_prop_trail(item))
+            .ok_or_else(|| {
+                RenderError::InvalidSnapshot(format!(
+                    "face cel target {} is not drawable",
+                    cel.target
+                ))
+            })?;
+        if frame
+            .items
+            .iter()
+            .filter(|item| item.entity == cel.target && !frame.is_prop_trail(item))
+            .count()
+            != 1
+        {
             return Err(RenderError::InvalidSnapshot(format!(
                 "face cel target {} has multiple draw items",
                 cel.target
             )));
         }
         for part in parts {
-            if frame.items.iter().filter(|item| item.entity == part.node).count() != 1 {
+            if frame
+                .items
+                .iter()
+                .filter(|item| item.entity == part.node && !frame.is_prop_trail(item))
+                .count()
+                != 1
+            {
                 return Err(RenderError::InvalidSnapshot(format!(
                     "face part {} is not uniquely drawable",
                     part.node
@@ -73,10 +86,11 @@ pub fn apply_face_cel(
         })?;
         let mut insert_at = target + 1;
         for index in (0..frame.items.len()).rev() {
-            let masked = parts.iter().any(|part| {
-                part.node == frame.items[index].entity
-                    && cel.cull_mask.contains(part.mask_bit.into())
-            });
+            let masked = !frame.is_prop_trail(&frame.items[index])
+                && parts.iter().any(|part| {
+                    part.node == frame.items[index].entity
+                        && cel.cull_mask.contains(part.mask_bit.into())
+                });
             if masked {
                 frame.items.remove(index);
                 if index < insert_at {
@@ -87,8 +101,11 @@ pub fn apply_face_cel(
         frame.items.insert(insert_at, overlay);
         return Ok(());
     }
-    let mut matches =
-        frame.items.iter().enumerate().filter(|(_, item)| item.entity == cel.target);
+    let mut matches = frame
+        .items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item.entity == cel.target && !frame.is_prop_trail(item));
     let (index, _) = matches.next().ok_or_else(|| {
         RenderError::InvalidSnapshot(format!(
             "face cel target {} is not drawable",

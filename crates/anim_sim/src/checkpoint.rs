@@ -61,6 +61,7 @@ pub struct Checkpoint {
     /// Solved character frames at capture (task 07); `None` for no-rig
     /// documents, encoding ZERO payload bytes so legacy digests are unchanged.
     pub character: Option<Vec<crate::stages::character::CharacterFrame>>,
+    pub combat: Option<crate::stages::combat::CombatFrame>,
 }
 
 /// Encode a SimState into the canonical byte sequence for hashing/checkpointing.
@@ -259,7 +260,65 @@ pub fn encode_state(state: &SimState) -> Vec<u8> {
         }
     }
 
+    if let Some(frame) = &state.combat {
+        buf.push(0xF3);
+        encode_combat(&mut buf, frame);
+    }
     buf
+}
+
+fn encode_combat(buf: &mut Vec<u8>, frame: &crate::stages::combat::CombatFrame) {
+    fn floats(buf: &mut Vec<u8>, values: &[f64]) {
+        for value in values {
+            buf.extend_from_slice(&value.to_bits().to_le_bytes());
+        }
+    }
+    fn count(buf: &mut Vec<u8>, length: usize) {
+        buf.extend_from_slice(&(length as u64).to_le_bytes());
+    }
+    count(buf, frame.props.len());
+    for prop in &frame.props {
+        buf.extend_from_slice(prop.weapon.as_bytes());
+        buf.extend_from_slice(prop.entity.0.as_bytes());
+        floats(buf, &prop.affine);
+        floats(buf, &prop.tip);
+        buf.push(u8::from(prop.attached));
+        buf.push(u8::from(prop.trail_spec.is_some()));
+        if let Some(spec) = prop.trail_spec {
+            buf.push(u8::from(spec.enabled));
+            floats(buf, &[spec.width, spec.fade]);
+            count(buf, spec.max_points);
+        }
+        count(buf, prop.trail.len());
+        for (tick, point) in &prop.trail {
+            buf.extend_from_slice(&tick.0.to_le_bytes());
+            floats(buf, point);
+        }
+    }
+    count(buf, frame.participants.len());
+    for (id, owner) in &frame.participants {
+        buf.extend_from_slice(id.as_bytes());
+        buf.extend_from_slice(owner.0.as_bytes());
+    }
+    for ids in [&frame.actions, &frame.contacts] {
+        count(buf, ids.len());
+        for id in ids {
+            buf.extend_from_slice(id.as_bytes());
+        }
+    }
+    count(buf, frame.reactions.len());
+    for r in &frame.reactions {
+        buf.extend_from_slice(r.contact.as_bytes());
+        buf.extend_from_slice(r.participant.as_bytes());
+        floats(buf, &[r.weight]);
+        buf.push(u8::from(r.recovering));
+    }
+    count(buf, frame.penetrations.len());
+    for p in &frame.penetrations {
+        buf.extend_from_slice(p.contact.as_bytes());
+        floats(buf, &[p.depth]);
+        floats(buf, &p.direction);
+    }
 }
 
 /// Canonical state hash for ad-hoc verification (spec §14.7).
@@ -288,6 +347,7 @@ pub fn capture_checkpoint(state: &SimState) -> SimResult<Checkpoint> {
         gravity: state.gravity.map(|v| v.to_bits()),
         face: state.face.clone(),
         character: state.character.clone(),
+        combat: state.combat.clone(),
     })
 }
 
@@ -335,6 +395,7 @@ pub fn verify_checkpoint(chk: &Checkpoint) -> SimResult<()> {
         ],
         face: chk.face.clone(),
         character: chk.character.clone(),
+        combat: chk.combat.clone(),
     };
     let actual = encode_state_hash(&state)?;
     if chk.hash != actual {
@@ -398,6 +459,7 @@ pub fn restore_checkpoint(
         ],
         face: chk.face.clone(),
         character: chk.character.clone(),
+        combat: chk.combat.clone(),
     })
 }
 

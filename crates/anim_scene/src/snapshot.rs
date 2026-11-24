@@ -40,6 +40,15 @@ pub struct AudioCue {
     pub name: String,
     pub asset: Option<AssetId>,
     pub at: FramePos,
+    /// Contact cues opt into exact sample onset and one-shot playback settings.
+    pub contact_playback: Option<ContactPlayback>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ContactPlayback {
+    pub gain: f64,
+    /// Optional cap in 48 kHz frames. Uncapped one-shots exhaust at source end.
+    pub duration_samples: Option<u64>,
 }
 
 /// One simulation-relevant input (Spawn-kind events, §13.10: anim_sim
@@ -225,6 +234,11 @@ fn append_audio_cue(out: &mut Vec<u8>, c: &AudioCue) {
         None => out.extend_from_slice(&ZERO_UUID),
     }
     append_framepos(out, &c.at);
+    if let Some(playback) = c.contact_playback {
+        out.push(0xC1);
+        out.extend_from_slice(&playback.gain.to_bits().to_le_bytes());
+        out.extend_from_slice(&playback.duration_samples.unwrap_or(0).to_le_bytes());
+    }
 }
 
 fn append_sim_input(out: &mut Vec<u8>, i: &SimulationInput) -> SceneResult<()> {

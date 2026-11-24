@@ -17,6 +17,82 @@ pub const WIDTH_QUANTUM: f64 = 0.25;
 /// The maximum number of points the ring buffer keeps.
 pub const MAX_TRAIL_POINTS: usize = 64;
 
+/// One vertex refers back to its sample's depth and opacity.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RibbonVertex {
+    pub position: DVec2,
+    pub sample: usize,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct RibbonMesh {
+    pub vertices: Vec<RibbonVertex>,
+    pub indices: Vec<u32>,
+}
+
+/// Expand the evaluated samples into indexed quads with a bounded bevel
+/// at each turn. The inside corner is shared by neighboring segments. The
+/// outside corner fills with a triangle, which avoids an unbounded miter.
+pub fn bevel_ribbon(samples: &[(DVec2, f64)]) -> Option<RibbonMesh> {
+    let mut distinct = Vec::with_capacity(samples.len());
+    for (index, &(point, width)) in samples.iter().enumerate() {
+        if !point.is_finite() || !width.is_finite() || width <= 0.0 {
+            return None;
+        }
+        if distinct.last().is_none_or(|&(_, last, _): &(usize, DVec2, f64)| {
+            point.distance(last) > DEGENERATE_EPSILON
+        }) {
+            distinct.push((index, point, width * 0.5));
+        }
+    }
+
+    let mut mesh = RibbonMesh::default();
+    let mut previous: Option<(u32, DVec2, DVec2, f64)> = None;
+    for window in distinct.windows(2) {
+        let [(a, pa, wa), (b, pb, wb)] = [window[0], window[1]];
+        let segment = pb - pa;
+        let length = segment.length();
+        let tangent = segment.try_normalize()?;
+        let normal = DVec2::new(-tangent.y, tangent.x);
+        let base = u32::try_from(mesh.vertices.len()).ok()?;
+        base.checked_add(3)?;
+        mesh.vertices.extend([
+            RibbonVertex { position: pa + normal * wa, sample: a },
+            RibbonVertex { position: pa - normal * wa, sample: a },
+            RibbonVertex { position: pb + normal * wb, sample: b },
+            RibbonVertex { position: pb - normal * wb, sample: b },
+        ]);
+        mesh.indices.extend([base, base + 1, base + 2, base + 2, base + 1, base + 3]);
+        if let Some((prior, prior_tangent, prior_normal, prior_length)) = previous {
+            let cross = tangent.perp_dot(prior_tangent);
+            if cross.abs() > 1e-9 {
+                let side = -cross.signum();
+                let inner = u32::from(side < 0.0);
+                let prev_inner = prior + 2 + inner;
+                let prev_outer = prior + 3 - inner;
+                let next_inner = base + inner;
+                let next_outer = base + 1 - inner;
+                let offset = (normal + prior_normal)
+                    .try_normalize()
+                    .and_then(|bisector| {
+                        let miter = bisector * (side * wa / bisector.dot(normal));
+                        (miter.length() <= wa * 2.0
+                            && miter.dot(tangent).abs() <= length * 0.5
+                            && miter.dot(prior_tangent).abs() <= prior_length * 0.5)
+                            .then_some(miter)
+                    })
+                    .unwrap_or(DVec2::ZERO);
+                let joint = pa + offset;
+                mesh.vertices[prev_inner as usize].position = joint;
+                mesh.vertices[next_inner as usize].position = joint;
+                mesh.indices.extend([prev_inner, prev_outer, next_outer]);
+            }
+        }
+        previous = Some((base, tangent, normal, length));
+    }
+    mesh.vertices.iter().all(|v| v.position.is_finite()).then_some(mesh)
+}
+
 /// A weapon-tip ribbon.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SwordTrail {
@@ -153,6 +229,23 @@ impl SwordTrailBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bevel_shares_an_inside_corner_and_bounds_outer_edges() {
+        let corner = DVec2::new(2.0, 0.0);
+        let mesh =
+            bevel_ribbon(&[(DVec2::ZERO, 1.0), (corner, 1.0), (DVec2::new(2.0, 2.0), 1.0)])
+                .unwrap();
+        assert_eq!(mesh.indices.len(), 15, "two quads and one bevel");
+        assert_eq!(mesh.vertices[2].position, DVec2::new(1.5, 0.5));
+        assert_eq!(mesh.vertices[2], mesh.vertices[4]);
+        assert!(mesh
+            .vertices
+            .iter()
+            .filter(|v| v.sample == 1)
+            .all(|v| v.position.distance(corner) <= 1.0));
+        assert!(mesh.indices.iter().all(|index| (*index as usize) < mesh.vertices.len()));
+    }
 
     #[test]
     fn degenerate_points_are_merged() {

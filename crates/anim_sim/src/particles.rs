@@ -217,70 +217,19 @@ pub fn process_emitters(
             continue;
         }
 
-        // ---- spawn loop: sorted-stable inserts ----
-        let generation = *state.next_generation.get(emitter_id).unwrap_or(&0);
-        let ordinal_base = *state.next_ordinal.get(emitter_id).unwrap_or(&0);
-
-        let key = StreamKey {
+        spawn_particles(
+            state,
+            state.tick,
             project_seed,
-            system_id,
-            entity_id: *emitter_id,
-            purpose: purpose::PARTICLE_SPAWN,
-            stream_version: 1,
-        };
-
-        for i in 0..spawn_count {
-            let ordinal = ordinal_base.checked_add(i).ok_or_else(|| {
-                SimError::TickOverflow(format!("emitter {emitter_id} ordinal overflow"))
-            })?;
-            let draws = particle_spawn_draws(&key, state.tick, ordinal)?;
-
-            // semantic channels (pinned table in random.rs):
-            let angle = draws[0] * 2.0 * std::f32::consts::PI;
-            let speed = settings.initial_speed as f32 * (0.5 + draws[1]); // 0.5×..1.5×
-            let size = (settings.size as f32) * (0.6 + draws[3] * 0.8); // 0.6×..1.4×
-            let rotation = draws[4] * 2.0 * std::f32::consts::PI;
-            let jitter = if triggered { 0.0 } else { 0.2 };
-            let jz = (draws[7] - 0.5) * 0.25;
-            let position = [
-                origin[0] + (draws[5] - 0.5) * jitter,
-                origin[1] + (draws[6] - 0.5) * jitter,
-                origin[2] + jz,
-            ];
-
-            // LIFETIME_BAND: ±20% of the authored tick lifetime (≥ 1 tick)
-            let band = 0.8f64 + draws[2] as f64 * 0.4;
-            let lifetime = ((settings.lifetime_ticks as f64) * band) as u64;
-            let lifetime = lifetime.max(1);
-
-            let id = derive_particle_id(*emitter_id, generation, ordinal);
-            let particle = Particle {
-                id,
-                emitter: *emitter_id,
-                generation,
-                spawn_ordinal: ordinal,
-                position,
-                previous_position: position,
-                velocity: [angle.cos() * speed, angle.sin() * speed, jz],
-                age_ticks: 0,
-                lifetime_ticks: lifetime,
-                size,
-                rotation,
-            };
-
-            // sorted insert (stable id order — insertion stability §14.8)
-            let idx = state.particles.partition_point(|p| p.id < id);
-            state.particles.insert(idx, particle);
-        }
-
-        // ENTRY writes, not get_mut().unwrap(): a state that was
-        // restored or hand-edited (anything not straight from
-        // initial_state) legitimately lacks counter entries; the reads
-        // above already treat absence as 0, so the writes must create
-        // the entry the same way instead of aborting the SIM with a
-        // panic (ADR-0022 T2.f item 23).
-        *state.next_generation.entry(*emitter_id).or_insert(0) = generation + 1;
-        *state.next_ordinal.entry(*emitter_id).or_insert(0) = ordinal_base + spawn_count;
+            *emitter_id,
+            settings,
+            SpawnBatch {
+                origin,
+                count: spawn_count,
+                jitter: if triggered { 0.0 } else { 0.2 },
+                jitter_depth: true,
+            },
+        )?;
         total_spawned += spawn_count;
     }
 
@@ -294,6 +243,152 @@ pub fn process_emitters(
     state.particles.retain(|p| p.age_ticks < p.lifetime_ticks);
 
     Ok(total_spawned)
+}
+
+struct SpawnBatch {
+    origin: [f32; 3],
+    count: u32,
+    jitter: f32,
+    jitter_depth: bool,
+}
+
+fn spawn_particles(
+    state: &mut SimState,
+    tick: SimTick,
+    project_seed: [u8; 32],
+    emitter: NodeId,
+    settings: &anim_core::EmitterSettings,
+    batch: SpawnBatch,
+) -> SimResult<()> {
+    let generation = state.next_generation.get(&emitter).copied().unwrap_or(0);
+    let ordinal_base = state.next_ordinal.get(&emitter).copied().unwrap_or(0);
+    let next_generation = generation.checked_add(1).ok_or_else(|| {
+        SimError::TickOverflow(format!("emitter {emitter} generation overflow"))
+    })?;
+    let next_ordinal = ordinal_base.checked_add(batch.count).ok_or_else(|| {
+        SimError::TickOverflow(format!("emitter {emitter} ordinal overflow"))
+    })?;
+    if !batch.origin.iter().all(|v| v.is_finite()) {
+        return Err(SimError::NonfiniteState {
+            tick: tick.0,
+            what: format!("emitter {emitter} origin"),
+        });
+    }
+    let key = StreamKey {
+        project_seed,
+        system_id: 1, // particle_system, pinned in ADR-0009
+        entity_id: emitter,
+        purpose: purpose::PARTICLE_SPAWN,
+        stream_version: 1,
+    };
+    for ordinal in ordinal_base..next_ordinal {
+        let draws = particle_spawn_draws(&key, tick, ordinal)?;
+        let angle = draws[0] * 2.0 * std::f32::consts::PI;
+        let speed = settings.initial_speed as f32 * (0.5 + draws[1]);
+        let size = (settings.size as f32) * (0.6 + draws[3] * 0.8);
+        let rotation = draws[4] * 2.0 * std::f32::consts::PI;
+        let jz = if batch.jitter_depth { (draws[7] - 0.5) * 0.25 } else { 0.0 };
+        let [x, y, z] = batch.origin;
+        let position = [
+            x + (draws[5] - 0.5) * batch.jitter,
+            y + (draws[6] - 0.5) * batch.jitter,
+            z + jz,
+        ];
+        let band = 0.8f64 + draws[2] as f64 * 0.4;
+        let lifetime = ((settings.lifetime_ticks as f64) * band) as u64;
+        let id = derive_particle_id(emitter, generation, ordinal);
+        let particle = Particle {
+            id,
+            emitter,
+            generation,
+            spawn_ordinal: ordinal,
+            position,
+            previous_position: position,
+            velocity: [angle.cos() * speed, angle.sin() * speed, jz],
+            age_ticks: 0,
+            lifetime_ticks: lifetime.max(1),
+            size,
+            rotation,
+        };
+        let idx = state.particles.partition_point(|p| p.id < id);
+        state.particles.insert(idx, particle);
+    }
+    state.next_generation.insert(emitter, next_generation);
+    state.next_ordinal.insert(emitter, next_ordinal);
+    Ok(())
+}
+
+/// Publish arrivals on the destination tick, after its combat pose is known.
+/// The next step ages and integrates these particles through the legacy path.
+pub(crate) fn spawn_contact_effects(
+    state: &mut SimState,
+    schedule: &crate::events::TickSchedule,
+    context: &mut crate::state::SimulationContext,
+) -> SimResult<u32> {
+    use crate::events::EventPayload;
+    let tick = state.tick;
+    let first = schedule.lower_bound_tick(tick);
+    let mut spawned: u32 = 0;
+    let mut origins = None;
+    for event in schedule.events[first..].iter().take_while(|event| event.tick == tick) {
+        let EventPayload::ContactSpawn { emitter, prop, local_point_bits } = event.payload
+        else {
+            continue;
+        };
+        let origin = if let Some(prop) = prop {
+            state
+                .combat
+                .as_ref()
+                .and_then(|combat| combat.props.iter().find(|p| p.weapon == prop))
+                .ok_or_else(|| {
+                    SimError::MissingInput(format!(
+                        "contact effect has no posed prop {prop}"
+                    ))
+                })?
+                .contact_point(local_point_bits.map(f64::from_bits))
+        } else {
+            if origins.is_none() {
+                let at = state
+                    .clock
+                    .frame_rate
+                    .frame_containing(state.clock.time_of_tick(tick)?)
+                    .map_err(|err| SimError::TickOverflow(err.to_string()))?;
+                origins = Some(emitter_origins(
+                    &mut context.frame_cache,
+                    &context.document,
+                    context.scene,
+                    at,
+                )?);
+            }
+            origins.as_ref().and_then(|origins| origins.get(&emitter)).copied().ok_or_else(
+                || {
+                    SimError::MissingInput(format!(
+                        "contact emitter {emitter} has no origin"
+                    ))
+                },
+            )?
+        };
+        let settings = context
+            .document
+            .scenes
+            .get(&context.scene)
+            .and_then(|scene| scene.emitters.get(&emitter))
+            .ok_or_else(|| {
+                SimError::UnknownEventTarget(format!("contact emitter {emitter}"))
+            })?;
+        spawn_particles(
+            state,
+            tick,
+            context.settings.project_seed,
+            emitter,
+            settings,
+            SpawnBatch { origin, count: 1, jitter: 0.0, jitter_depth: false },
+        )?;
+        spawned = spawned
+            .checked_add(1)
+            .ok_or_else(|| SimError::TickOverflow("contact spawn count overflow".into()))?;
+    }
+    Ok(spawned)
 }
 
 /// Semi-implicit Euler: v += a·dt; x += v·dt (§14.10). previous_position

@@ -22,6 +22,7 @@ use crate::alpha::{validate_alpha_mode, AlphaMode};
 use crate::camera::{quantize_view_depth, CameraMatrices, HistoryState};
 use crate::error::{RenderError, RenderResult};
 use crate::graph::{MATERIAL_ORDERED_2D, MATERIAL_TRANSPARENT};
+use crate::trail::{TrailGeometry, PROP_TRAIL_DRAW_INDEX};
 use crate::RenderQuality;
 use anim_scene::hierarchy::Mat3;
 use anim_scene::snapshot::{EvaluatedNode, SceneSnapshot};
@@ -76,10 +77,19 @@ pub struct RenderFrame {
     pub revision: anim_core::Revision,
     pub tick: anim_sim::SimTick,
     pub items: Vec<DrawItem>,
+    pub prop_trails: BTreeMap<anim_core::NodeId, TrailGeometry>,
+    pub meshes: BTreeMap<crate::skinning::MeshKey, crate::skinning::MeshGeometry>,
     pub camera: CameraMatrices,
     pub camera_id: Option<anim_core::NodeId>,
     pub cut: bool,
     pub quality: RenderQuality,
+}
+
+impl RenderFrame {
+    pub(crate) fn is_prop_trail(&self, item: &DrawItem) -> bool {
+        item.draw_index == PROP_TRAIL_DRAW_INDEX
+            && self.prop_trails.contains_key(&item.entity)
+    }
 }
 
 /// Previous-frame state the CALLER (renderer) owns and updates only
@@ -95,6 +105,7 @@ pub struct PreviousFrameState {
     /// Last-submitted scene-node world transforms (BTreeMap — the sort
     /// prohibition concerns OUTPUT ORDER; storage stays deterministic).
     pub previous_node_transforms: BTreeMap<anim_core::NodeId, Mat4>,
+    pub mesh_history: BTreeMap<crate::skinning::MeshKey, crate::skinning::MeshHistoryEntry>,
 }
 
 impl PreviousFrameState {
@@ -105,6 +116,7 @@ impl PreviousFrameState {
             viewport_aspect: 1.0,
             previous_camera_id: None,
             previous_node_transforms: BTreeMap::new(),
+            mesh_history: BTreeMap::new(),
         }
     }
 
@@ -127,9 +139,39 @@ impl PreviousFrameState {
         }
         self.previous_camera_id = frame.camera_id;
         self.previous_node_transforms.clear();
-        for item in &frame.items {
+        for item in frame.items.iter().filter(|item| !frame.is_prop_trail(item)) {
             self.previous_node_transforms.insert(item.entity, item.current_transform);
         }
+        self.mesh_history.clear();
+        for (key, mesh) in &frame.meshes {
+            self.mesh_history.insert(
+                *key,
+                crate::skinning::MeshHistoryEntry {
+                    topology_version: mesh.topology_version,
+                    previous_positions: mesh
+                        .vertices
+                        .iter()
+                        .map(|vertex| vertex.current)
+                        .collect(),
+                },
+            );
+        }
+    }
+
+    pub fn previous_mesh(
+        &self,
+        key: crate::skinning::MeshKey,
+        topology_version: u64,
+        vertex_count: usize,
+    ) -> Option<&crate::skinning::MeshHistoryEntry> {
+        self.mesh_history.get(&key).filter(|entry| {
+            entry.topology_version == topology_version
+                && entry.previous_positions.len() == vertex_count
+        })
+    }
+
+    pub fn invalidate_meshes(&mut self) {
+        self.mesh_history.clear();
     }
 }
 
@@ -231,9 +273,18 @@ pub fn extract_frame_with_camera(
         bodies_by_id.insert(b.id, b);
     }
     let history_valid = previous.history.valid;
+    let prop_transforms: BTreeMap<_, _> = sim
+        .combat
+        .iter()
+        .flat_map(|combat| &combat.props)
+        .map(|prop| (prop.entity, crate::draw_bones::character_affine_to_mat4(prop.affine)))
+        .collect();
 
+    let mut prop_trails = BTreeMap::new();
     for node in scene.nodes.iter() {
-        if !node.visible || node.asset.is_none() {
+        if !node.visible
+            || (node.asset.is_none() && !sim.prop_trails.contains_key(&node.id))
+        {
             continue; // nothing to draw (MVP: asset-bearing + visible only)
         }
         validate_node_finiteness(node)?;
@@ -251,7 +302,19 @@ pub fn extract_frame_with_camera(
                 b.current[2],
             ),
             None => {
-                let current = scene_node_transform(node, authored);
+                let prop = prop_transforms.get(&entity);
+                let current = prop.copied().map_or_else(
+                    || scene_node_transform(node, authored),
+                    |mut transform| {
+                        transform.w_axis.z =
+                            if authored.is_some_and(|camera| camera.perspective) {
+                                -transform.w_axis.z
+                            } else {
+                                0.0
+                            };
+                        transform
+                    },
+                );
                 let previous_xform = previous
                     .previous_node_transforms
                     .get(&entity)
@@ -260,14 +323,15 @@ pub fn extract_frame_with_camera(
                 // A node without a recorded previous is NEW (topology
                 // change) → no velocity. History-invalid → none either.
                 let has_previous = previous.previous_node_transforms.contains_key(&entity);
-                (current, previous_xform, history_valid && has_previous, 0.0)
+                let depth = prop.map_or(0.0, |transform| transform.w_axis.z);
+                (current, previous_xform, history_valid && has_previous, depth)
             }
         };
         if !current.is_finite() || !previous_xform.is_finite() {
             return Err(RenderError::NaNTransform(entity.to_string(), 0));
         }
 
-        items.push(DrawItem {
+        let item = DrawItem {
             entity,
             draw_index: 0,
             layer_order,
@@ -284,7 +348,26 @@ pub fn extract_frame_with_camera(
             tint: [1.0, 1.0, 1.0, node.opacity as f32],
             velocity_valid,
             asset: node.asset,
-        });
+        };
+        if node.asset.is_some() {
+            items.push(item);
+        }
+        if let Some(points) = sim.prop_trails.get(&entity) {
+            let perspective = authored.is_some_and(|camera| camera.perspective);
+            if let Some(geometry) = TrailGeometry::from_samples(points, perspective)? {
+                prop_trails.insert(entity, geometry);
+                items.push(DrawItem {
+                    draw_index: PROP_TRAIL_DRAW_INDEX,
+                    current_transform: Mat4::IDENTITY,
+                    previous_transform: Mat4::IDENTITY,
+                    velocity_valid: false,
+                    alpha_mode: AlphaMode::Premultiplied,
+                    tint: [item.opacity; 4],
+                    asset: None,
+                    ..item
+                });
+            }
+        }
     }
     // Any remaining sim body whose node produced no item (node missing,
     // invisible or asset-less) is a topology discontinuity owned by the
@@ -346,6 +429,8 @@ pub fn extract_frame_with_camera(
         revision: scene.revision,
         tick: sim.tick,
         items,
+        prop_trails,
+        meshes: BTreeMap::new(),
         camera: CameraMatrices {
             current_view_proj: view_proj,
             previous_view_proj: if previous.history.valid
@@ -496,7 +581,43 @@ mod tests {
         particles: Vec<anim_sim::state::ParticleDraw>,
         bodies: Vec<anim_sim::state::BodyTransform>,
     ) -> anim_sim::state::SimulationFrame {
-        anim_sim::state::SimulationFrame { tick: SimTick(tick), particles, bodies, characters: Vec::new() }
+        anim_sim::state::SimulationFrame {
+            tick: SimTick(tick),
+            particles,
+            bodies,
+            characters: Vec::new(),
+            combat: None,
+            prop_trails: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn combat_prop_uses_solved_transform_and_keeps_scene_layer() {
+        use anim_sim::stages::combat::{CombatFrame, PropFrame};
+        let id = NodeId::from_u128(18);
+        let scene = snapshot(vec![node(id, 2.0, 1.0, true, true)], Vec::new());
+        let mut sim = sim_frame(1, Vec::new(), Vec::new());
+        let previous = PreviousFrameState::fresh();
+        let authored =
+            extract_frame(&scene, &sim, &previous, RenderQuality::Export).unwrap();
+        sim.combat = Some(CombatFrame {
+            props: vec![PropFrame {
+                weapon: NodeId::from_u128(1).0,
+                entity: id,
+                affine: [std::f64::consts::FRAC_PI_2, 2.0, 2.0, 7.0, 8.0, 9.0],
+                tip: [7.0, 10.0],
+                trail: Vec::new(),
+                trail_spec: None,
+                attached: true,
+            }],
+            ..CombatFrame::default()
+        });
+        let resolved =
+            extract_frame(&scene, &sim, &previous, RenderQuality::Export).unwrap();
+        assert_eq!(resolved.items[0].layer_order, authored.items[0].layer_order);
+        assert_eq!(resolved.items[0].view_depth, 9.0);
+        let tip = resolved.items[0].current_transform.transform_point3(Vec3::X);
+        assert!((tip - Vec3::new(7.0, 10.0, 0.0)).length() < 1e-5);
     }
 
     #[test]

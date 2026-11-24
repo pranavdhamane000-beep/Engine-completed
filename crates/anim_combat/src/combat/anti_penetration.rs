@@ -17,6 +17,14 @@ pub fn check_anti_penetration(
     weapon: &Capsule2,
     body: &Capsule2,
 ) -> CombatResult<Option<f64>> {
+    Ok(penetration_with_direction(weapon, body)?.map(|(depth, _)| depth))
+}
+
+/// Depth and direction for translating the body away from the prop.
+pub fn penetration_with_direction(
+    weapon: &Capsule2,
+    body: &Capsule2,
+) -> CombatResult<Option<(f64, glam::DVec2)>> {
     for (context, c) in [("weapon", weapon), ("body", body)] {
         for (what, p) in [("point1", c.point1), ("point2", c.point2)] {
             if !p.x.is_finite() || !p.y.is_finite() {
@@ -33,10 +41,24 @@ pub fn check_anti_penetration(
             });
         }
     }
-    let d =
-        segment_segment_distance(weapon.point1, weapon.point2, body.point1, body.point2);
-    let depth = weapon.radius + body.radius - d;
-    Ok(if depth > 0.0 { Some(depth) } else { None })
+    let toward_weapon =
+        segment_segment_delta(weapon.point1, weapon.point2, body.point1, body.point2);
+    let depth = weapon.radius + body.radius - toward_weapon.length();
+    if !depth.is_finite() {
+        return Err(CombatError::NonFinite {
+            context: "capsule separation".into(),
+            value: depth,
+        });
+    }
+    if depth <= 0.0 {
+        return Ok(None);
+    }
+    let axis = weapon.point2 - weapon.point1;
+    let direction = (-toward_weapon)
+        .try_normalize()
+        .or_else(|| glam::DVec2::new(-axis.y, axis.x).try_normalize())
+        .unwrap_or(glam::DVec2::X);
+    Ok(Some((depth, direction)))
 }
 
 /// One authored weapon-vs-body capsule pair to query.
@@ -61,12 +83,12 @@ pub fn check_all_anti_penetration(
 /// Detection, closest-point clamp formulation). Deterministic plain
 /// f64 arithmetic; degenerate (zero-length) segments fall through to
 /// the point/segment cases naturally.
-fn segment_segment_distance(
+fn segment_segment_delta(
     a1: glam::DVec2,
     a2: glam::DVec2,
     b1: glam::DVec2,
     b2: glam::DVec2,
-) -> f64 {
+) -> glam::DVec2 {
     let d1 = a2 - a1;
     let d2 = b2 - b1;
     let r = a1 - b1;
@@ -75,7 +97,7 @@ fn segment_segment_distance(
     let f = d2.dot(r);
     let (mut s, mut t);
     if a <= 1e-12 && e <= 1e-12 {
-        return r.length();
+        return r;
     }
     if a <= 1e-12 {
         s = 0.0;
@@ -99,8 +121,7 @@ fn segment_segment_distance(
             }
         }
     }
-    let closest_a = r + d1 * s - d2 * t;
-    closest_a.length()
+    r + d1 * s - d2 * t
 }
 
 #[cfg(test)]

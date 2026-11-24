@@ -69,28 +69,28 @@ pub fn compile_plan(
             return Err(AudioError::UnsupportedChannelLayout(channels));
         }
 
-        // NAMED DEBT (WP22 Tier 3, ADR-0023) - cue length is FABRICATED, not
-        // authored. `AudioCue` carries only a start position, so every planned
-        // clip gets EXACTLY ONE SECOND of timeline regardless of the asset's
-        // real length, and the comment here already admitted "in a real
-        // implementation, this would come from the asset metadata". A
-        // two-second footstep and a ten-second line of dialogue therefore plan
-        // identically; the mix is deterministic, but its LENGTH per cue is a
-        // constant wearing the shape of authored data. Deriving it from decoded
-        // asset frames is WP08 feature work (it changes planned ranges and
-        // therefore pcm digests), not a repair, so it is recorded rather than
-        // quietly kept invisible. The `let _clip_end_sample = ...` line that sat
-        // here computed a value and discarded it - the underscore form silences
-        // the unused-variable lint exactly like `#[allow(dead_code)]` does, so it
-        // is deleted rather than counted.
-        let clip_start_frame = cue.at.frame();
-        let clip_start_sample =
-            spec.frame_rate.frame_samples(clip_start_frame, OUTPUT_SAMPLE_RATE)?.start
-                as u64;
+        // Legacy cues retain their frame-start timing and one-second plan
+        // window (ADR-0023). Contact cues use their exact authored subframe
+        // and play once, up to source exhaustion or an authored sample cap.
+        let clip_start = if cue.contact_playback.is_some() {
+            spec.frame_rate.sample_at(cue.at, OUTPUT_SAMPLE_RATE)?
+        } else {
+            spec.frame_rate.frame_samples(cue.at.frame(), OUTPUT_SAMPLE_RATE)?.start
+        };
+        let clip_start_sample = u64::try_from(clip_start)
+            .map_err(|_| AudioError::NegativeExportOffset(clip_start.to_string()))?;
         const DEFAULT_DURATION_SAMPLES: u64 = OUTPUT_SAMPLE_RATE as u64;
-
-        let clip_timeline =
-            SampleRange::new(SampleOffset(clip_start_sample), DEFAULT_DURATION_SAMPLES);
+        let duration = match cue.contact_playback {
+            // Mixing checks the actual decoded source length. Limit the work
+            // to this render's end when the one-shot has no authored cap.
+            Some(playback) => {
+                let remaining = sample_range.end().0.saturating_sub(clip_start_sample);
+                playback.duration_samples.map_or(remaining, |limit| limit.min(remaining))
+            }
+            None => DEFAULT_DURATION_SAMPLES,
+        };
+        SampleOffset(clip_start_sample).checked_add(duration)?;
+        let clip_timeline = SampleRange::new(SampleOffset(clip_start_sample), duration);
 
         // Intersect with export range.
         let intersection = sample_range.intersection(&clip_timeline);
@@ -102,9 +102,7 @@ pub fn compile_plan(
         // Source offset: how many samples into the source the export starts.
         let source_start = timeline.start.0.saturating_sub(clip_start_sample);
 
-        // Source length from asset metadata.
-        // For now use a default - in practice this would come from the decoded asset
-        let source_len = DEFAULT_DURATION_SAMPLES;
+        let source_len = duration;
 
         // Validate loop requirements (spec Section17.7).
         let looped = false; // default, could be from track definition
@@ -113,7 +111,7 @@ pub fn compile_plan(
         }
 
         // Validate gain and fades.
-        let gain: f64 = 1.0; // default
+        let gain = cue.contact_playback.map_or(1.0, |playback| playback.gain);
         if !gain.is_finite() {
             return Err(AudioError::NonFiniteGain(TrackId::from(cue.definition), gain));
         }
@@ -124,7 +122,11 @@ pub fn compile_plan(
         }
 
         planned.push(PlannedClip {
-            clip_id: TrackId(cue.definition.0),
+            clip_id: TrackId(if cue.contact_playback.is_some() {
+                cue.occurrence.0
+            } else {
+                cue.definition.0
+            }),
             asset_id,
             timeline,
             source_start: SampleOffset(source_start),

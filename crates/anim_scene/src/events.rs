@@ -65,11 +65,31 @@ pub fn audio_cues_before(
                 name: event.name.clone(),
                 asset: event.asset,
                 at,
+                contact_playback: None,
             });
         }
     }
     cues.sort_by(|a, b| a.at.cmp(&b.at).then(a.occurrence.cmp(&b.occurrence)));
     Ok(cues)
+}
+
+/// Contact markers own their exact definition/time occurrence. Preserve any
+/// unrelated explicit cue times, then merge in canonical mix order.
+pub fn merge_contact_audio(
+    mut cues: Vec<AudioCue>,
+    contact: &[AudioCue],
+    end_frame: i64,
+) -> Vec<AudioCue> {
+    use std::collections::BTreeSet;
+    let active = contact.iter().filter(|cue| (0..end_frame).contains(&cue.at.frame()));
+    let replaced: BTreeSet<_> =
+        active.clone().map(|cue| (cue.definition, cue.at)).collect();
+    cues.retain(|cue| !replaced.contains(&(cue.definition, cue.at)));
+    cues.extend(active.cloned());
+    cues.sort_by_key(|cue| (cue.at, cue.occurrence));
+    let mut seen = BTreeSet::new();
+    cues.retain(|cue| seen.insert(cue.occurrence));
+    cues
 }
 
 /// All occurrences of every definition whose containing frame == `frame`,

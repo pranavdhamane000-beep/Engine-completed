@@ -4,9 +4,10 @@
 //! State-machine evaluation is pure from authored start/end data; it does
 //! not depend on real elapsed frames.
 
-use crate::error::CombatResult;
+use crate::combat::timeline::{ActionTrigger, TriggerKind};
+use crate::error::{CombatError, CombatResult};
 use crate::types::{WeaponAction, WeaponTrack};
-use anim_core::FramePos;
+use anim_core::{FramePos, NodeId};
 use anim_scene::SceneEvent;
 
 /// Valid weapon action transitions (explicit table from spec §27).
@@ -86,9 +87,80 @@ pub fn step_weapon_state(
     _snapshot: &anim_scene::SceneSnapshot,
 ) -> CombatResult<Vec<SceneEvent>> {
     Err(crate::error::CombatError::Unsupported(
-        "weapon event emission needs the owning scene node (weapon -> node mapping);          the previous single all-zero Note was fabricated"
+        "weapon event emission needs the owning scene node (weapon -> node mapping);          the previous single all-zero Note was fabricated; use step_weapon_state_recorded with WeaponStepState"
             .into(),
     ))
+}
+
+/// Record-aware weapon state carried across compiled triggers.
+///
+/// The legacy [`step_weapon_state`] signature cannot know the owning scene
+/// node, the prior action or the emitted sequence, so it refuses. This state
+/// supplies exactly those missing pieces: the current action (prior state),
+/// the scene entity that owns the weapon event, and the next local sequence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WeaponStepState {
+    /// Action currently in effect for this weapon.
+    pub action: WeaponAction,
+    /// Scene node that owns the weapon event (`source_id`).
+    pub entity: NodeId,
+    /// Next `local_sequence` for this weapon's event stream.
+    pub local_sequence: u32,
+}
+
+impl WeaponStepState {
+    /// Start an idle weapon owned by `entity`.
+    pub fn new(entity: NodeId) -> Self {
+        Self { action: WeaponAction::Idle, entity, local_sequence: 0 }
+    }
+}
+
+/// Apply one compiled trigger to a record-aware weapon state.
+///
+/// - `Entry` enforces the explicit [`valid_transition`] table against the
+///   prior action, then emits exactly one canonical event at the authored
+///   onset.
+/// - `Release` emits the action's release event without changing the action
+///   (the transition table has no universal return-to-idle edge).
+/// - `Reaction` and `Contact` are owned by other subsystems and emit nothing
+///   from the weapon state machine.
+///
+/// The event uses the trigger's own derived occurrence id, the owning scene
+/// entity as `source_id` (never the participant UUID), and the next local
+/// sequence. Invalid transitions refuse with
+/// [`CombatError::InvalidWeaponActionTransition`].
+pub fn step_weapon_state_recorded(
+    state: &mut WeaponStepState,
+    trigger: &ActionTrigger,
+) -> CombatResult<Option<SceneEvent>> {
+    match trigger.trigger {
+        TriggerKind::Entry => {
+            if !valid_transition(&state.action, &trigger.kind) {
+                return Err(CombatError::InvalidWeaponActionTransition {
+                    weapon: trigger.weapon,
+                    from: format!("{:?}", state.action),
+                    to: format!("{:?}", trigger.kind),
+                });
+            }
+            state.action = trigger.kind.clone();
+        }
+        TriggerKind::Release => {}
+        TriggerKind::Reaction | TriggerKind::Contact => return Ok(None),
+    }
+    let event = SceneEvent {
+        occurrence_id: trigger.occurrence_id,
+        time: trigger.at,
+        priority: 0,
+        source_id: state.entity,
+        local_sequence: state.local_sequence,
+        kind: if trigger.audio_cue.is_some() {
+            anim_project::EventKind::Cue
+        } else {
+            anim_project::EventKind::Note
+        },
+    };
+    state.local_sequence = state.local_sequence.saturating_add(1);
+    Ok(Some(event))
 }
 
 #[cfg(test)]

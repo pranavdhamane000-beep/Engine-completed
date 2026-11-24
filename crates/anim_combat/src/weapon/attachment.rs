@@ -61,28 +61,86 @@ pub fn resolve_weapon_attachment(
             let transform = resolve_attachment(world, socket, grip)?;
             Ok(Some(transform))
         }
-        AttachState::Blending { grip: grip_id, progress } => {
-            let grip = grip_definitions
-                .get(grip_id)
-                .ok_or(crate::error::CombatError::GripNotFound(*grip_id))?;
-            let socket = sockets.get(&grip.hand).ok_or({
-                crate::error::CombatError::SocketNotFound {
-                    grip: *grip_id,
-                    socket: grip.hand,
-                }
-            })?;
-            let attached = resolve_attachment(world, socket, grip)?;
-            let free = anim_character::WorldTransform::identity();
-            let p = progress.num() as f64 / progress.den() as f64;
-            Ok(Some(anim_character::WorldTransform {
-                translation: free.translation * (1.0 - p) + attached.translation * p,
-                rotation: free.rotation * (1.0 - p) + attached.rotation * p,
-                scale: free.scale * (1.0 - p) + attached.scale * p,
-                depth: free.depth * (1.0 - p) + attached.depth * p,
-            }))
-        }
+        AttachState::Blending { .. } => Err(crate::error::CombatError::Unsupported(
+            "blended attachment requires an authored free pose".into(),
+        )),
         AttachState::Detached { .. } => Ok(None),
     }
+}
+
+/// Blend from a captured free pose to an attached pose using the shortest arc.
+pub fn blend_attachment(
+    free: &anim_character::WorldTransform,
+    attached: &anim_character::WorldTransform,
+    progress: f64,
+) -> CombatResult<anim_character::WorldTransform> {
+    if !progress.is_finite() || !(0.0..=1.0).contains(&progress) {
+        return Err(crate::error::CombatError::BlendWeightOutOfRange(progress));
+    }
+    for value in [
+        free.translation.x,
+        free.translation.y,
+        free.rotation,
+        free.scale.x,
+        free.scale.y,
+        free.depth,
+        attached.translation.x,
+        attached.translation.y,
+        attached.rotation,
+        attached.scale.x,
+        attached.scale.y,
+        attached.depth,
+    ] {
+        if !value.is_finite() {
+            return Err(crate::error::CombatError::NonFinite {
+                context: "attachment pose".into(),
+                value,
+            });
+        }
+    }
+    if progress == 0.0 {
+        return Ok(*free);
+    }
+    if progress == 1.0 {
+        return Ok(*attached);
+    }
+    let start = free.rotation.rem_euclid(std::f64::consts::TAU);
+    let end = attached.rotation.rem_euclid(std::f64::consts::TAU);
+    let delta = (end - start + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
+        - std::f64::consts::PI;
+    Ok(anim_character::WorldTransform {
+        translation: free.translation * (1.0 - progress) + attached.translation * progress,
+        rotation: free.rotation + delta * progress,
+        scale: free.scale * (1.0 - progress) + attached.scale * progress,
+        depth: free.depth * (1.0 - progress) + attached.depth * progress,
+    })
+}
+
+/// Resolve a blend with the free pose captured by the caller at blend start.
+/// Other attachment states retain the existing resolver's behavior.
+pub fn resolve_weapon_attachment_with_free_pose(
+    world: &WorldPose,
+    skeleton: &anim_character::Skeleton,
+    track: &WeaponTrack,
+    grip_definitions: &std::collections::BTreeMap<GripId, crate::types::GripDefinition>,
+    sockets: &std::collections::BTreeMap<SocketId, Socket>,
+    free: &anim_character::WorldTransform,
+) -> CombatResult<Option<anim_character::WorldTransform>> {
+    if let AttachState::Blending { grip, progress } = &track.state {
+        let definition = grip_definitions
+            .get(grip)
+            .ok_or(crate::error::CombatError::GripNotFound(*grip))?;
+        let socket = sockets.get(&definition.hand).ok_or(
+            crate::error::CombatError::SocketNotFound {
+                grip: *grip,
+                socket: definition.hand,
+            },
+        )?;
+        let attached = resolve_attachment(world, socket, definition)?;
+        let weight = progress.num() as f64 / progress.den() as f64;
+        return blend_attachment(free, &attached, weight).map(Some);
+    }
+    resolve_weapon_attachment(world, skeleton, track, grip_definitions, sockets)
 }
 
 /// Transition a weapon track to a new attachment state.
@@ -100,6 +158,20 @@ mod tests {
     use crate::types::{GripId, SocketId, WeaponAction, WeaponId};
     use anim_character::{pose::LocalTransform, SocketKind};
     use anim_core::Rational;
+
+    #[test]
+    fn blend_uses_free_pose_and_shortest_rotation() {
+        let mut free = anim_character::WorldTransform::identity();
+        free.translation = glam::DVec2::new(10.0, 4.0);
+        free.rotation = 179_f64.to_radians();
+        let mut attached = anim_character::WorldTransform::identity();
+        attached.translation = glam::DVec2::new(14.0, 8.0);
+        attached.rotation = (-179_f64).to_radians();
+        let middle = blend_attachment(&free, &attached, 0.5).unwrap();
+        assert_eq!(middle.translation, glam::DVec2::new(12.0, 6.0));
+        assert!((middle.rotation - std::f64::consts::PI).abs() < 1e-10);
+        assert!(blend_attachment(&free, &attached, 1.1).is_err());
+    }
 
     #[test]
     fn resolve_attachment_returns_transform() {

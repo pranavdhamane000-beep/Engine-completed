@@ -14,6 +14,7 @@ pub mod actions;
 pub mod annotations;
 pub mod camera;
 pub mod character;
+pub mod combat;
 pub mod dialogue;
 pub mod expression_library;
 pub mod face_blink;
@@ -23,6 +24,7 @@ pub mod face_override;
 pub mod face_rig;
 pub mod face_timeline;
 pub mod secondary;
+pub mod skin;
 pub mod timing;
 pub mod vfx;
 
@@ -37,9 +39,17 @@ pub use actions::{
     RootKey,
 };
 pub use character::{
-    ArtBinding, BoneRest, CharacterBinding, CharacterBone, ContactPin, ContactSpan, IkChainSpec,
-    IkTargetKey, MechanicOwner, SocketLocal, SocketSpec, WireFaceSocketKind, WireJointLimit,
-    WirePoleSource, WireSocketKind, WireSolverKind, CHARACTER_SCHEMA_VERSION,
+    ArtBinding, BoneRest, CharacterBinding, CharacterBone, ContactPin, ContactSpan,
+    IkChainSpec, IkTargetKey, MechanicOwner, SocketLocal, SocketSpec, WireFaceSocketKind,
+    WireJointLimit, WirePoleSource, WireSocketKind, WireSolverKind,
+    CHARACTER_SCHEMA_VERSION,
+};
+pub use combat::{
+    CombatData, WireActionRecord, WireAttachState, WireAttackerPoint, WireCapsule2,
+    WireCombatSequence, WireContactMarker, WireGripDefinition, WireLocalTransform,
+    WireParticipant, WireReactionEvent, WireReactionKind, WireRootCorrectionProposal,
+    WireRootTransform, WireTargetPoint, WireTimingLink, WireTrailSpec, WireWeapon,
+    WireWeaponAction, WireWeaponAnchor, WireWeaponTrack, COMBAT_SCHEMA_VERSION,
 };
 pub use dialogue::{
     CueSource, DialogueLine, DialogueScript, StableId, VisemeCue, VisemeId,
@@ -68,6 +78,9 @@ pub use face_timeline::{
 pub use secondary::{
     ChainParams, ColliderId, ColliderShape, FollowDriverComponent, SecondaryChainComponent,
     WarmupSpec,
+};
+pub use skin::{
+    SkinBindingV1, SkinBone, SkinInfluence, SkinVertex, WireMatrix3, SKIN_BINDING_VERSION,
 };
 pub use timing::{
     ClipboardKey, ClipboardPayloadV1, DrawableGroupId, ExposureMapData, GhostChannelSample,
@@ -147,7 +160,10 @@ pub fn validate_document(doc: &ProjectDocument) -> Result<(), ProjectError> {
         // Saved character rigs (blueprint task 03): one tree of scene pivots
         // per owner, no pivot shared with another rig, and no pivot used as a
         // spring endpoint. Per-binding rules live on `CharacterBinding`.
-        let mut bone_owner: std::collections::BTreeMap<NodeId, NodeId> = std::collections::BTreeMap::new();
+        let mut bone_owner: std::collections::BTreeMap<NodeId, NodeId> =
+            std::collections::BTreeMap::new();
+        let mut art_owner: std::collections::BTreeMap<NodeId, NodeId> =
+            std::collections::BTreeMap::new();
         for (owner, binding) in &scene.characters {
             binding.validate(*owner, scene)?;
             for bone_node in binding.bones.keys() {
@@ -157,6 +173,18 @@ pub fn validate_document(doc: &ProjectDocument) -> Result<(), ProjectError> {
                     )));
                 }
             }
+            for art_node in binding.bindings.keys() {
+                if let Some(previous) = art_owner.insert(*art_node, *owner) {
+                    return Err(ProjectError::Validation(format!(
+                        "character {owner}: art node {art_node} is already owned by character {previous}"
+                    )));
+                }
+            }
+        }
+        // Saved combat choreography (blueprint task 10): validate all
+        // weapons, grips, sequences, tracks and proposals against the scene.
+        if !scene.combat.is_empty() {
+            scene.combat.validate(scene)?;
         }
         for (track_id, track) in &scene.tracks {
             if track_id.0.is_nil() {

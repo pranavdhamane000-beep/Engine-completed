@@ -5,6 +5,7 @@
 
 pub mod actions;
 pub mod character;
+pub mod combat;
 pub mod face;
 pub mod timing;
 pub mod vfx;

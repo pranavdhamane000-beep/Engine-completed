@@ -6,6 +6,7 @@
 use crate::types::{
     ActionId, BoneId, ContactMarkerId, GripId, ParticipantId, SocketId, WeaponId,
 };
+use anim_core::FramePos;
 use thiserror::Error;
 
 /// Result type for combat operations.
@@ -49,6 +50,10 @@ pub enum CombatError {
     /// Timing link cycle detected.
     #[error("timing link cycle involving action {0}")]
     TimingLinkCycle(ActionId),
+
+    /// Multiple timing links point to the same action with conflicting offsets.
+    #[error("conflicting effective start for action {action}: existing {existing:?}, incoming {incoming:?}")]
+    ConflictingEffectiveStart { action: ActionId, existing: FramePos, incoming: FramePos },
 
     /// Missing contact participants produce no VFX/audio event.
     #[error("contact marker {contact} has missing participant: {participant}")]

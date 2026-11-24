@@ -240,13 +240,14 @@ fn load(
 }
 
 fn cues_for_range(
+    schedule: &anim_sim::TickSchedule,
     document: &ProjectDocument,
     scene_id: anim_core::SceneId,
     frames: u64,
 ) -> Result<Vec<AudioCue>, Refusal> {
     let end = i64::try_from(frames)
         .map_err(|e| Refusal::at("cues", format!("frames out of i64 range: {e}")))?;
-    Ok(stage!("cues", anim_scene::events::audio_cues_before(document, scene_id, end)))
+    Ok(stage!("cues", schedule.audio_cues_before(document, scene_id, end)))
 }
 
 fn kind_tag(kind: EventKind) -> u8 {
@@ -271,6 +272,17 @@ fn fold_payload(h: &mut blake3::Hasher, payload: &anim_sim::events::EventPayload
         P::Note { text_hash } => {
             h.update(&[2u8]);
             h.update(text_hash);
+        }
+        P::ContactSpawn { emitter, prop, local_point_bits } => {
+            h.update(&[3u8]);
+            h.update(emitter.0.as_bytes());
+            h.update(&[u8::from(prop.is_some())]);
+            if let Some(prop) = prop {
+                h.update(prop.as_bytes());
+            }
+            for point in local_point_bits {
+                h.update(&point.to_le_bytes());
+            }
         }
     }
 }
@@ -355,7 +367,7 @@ pub(crate) fn run(
     }
 
     // ---- pcm_hash: the offline mixer, driven chunk by chunk.
-    let cues = cues_for_range(&document, scene_id, frames)?;
+    let cues = cues_for_range(&schedule, &document, scene_id, frames)?;
     let cue_count = cues.len();
     let base =
         stage!("evaluate frame 0", SceneEvaluator::evaluate_frame(&document, scene_id, 0));
@@ -627,7 +639,10 @@ mod tests {
             union.extend(snapshot.audio_cues.iter().cloned());
         }
         union.sort_by(|a, b| a.at.cmp(&b.at).then(a.occurrence.cmp(&b.occurrence)));
-        let aggregated = cues_for_range(&document, scene_id, 144).expect("cues");
+        let context =
+            SimulationContext::build(document.clone(), scene_id, 0, 0).expect("context");
+        let aggregated =
+            cues_for_range(&context.schedule, &document, scene_id, 144).expect("cues");
         assert_eq!(
             aggregated, union,
             "the runner's cue aggregation diverged from the evaluator's frame-ownership \

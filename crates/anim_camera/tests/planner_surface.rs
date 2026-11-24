@@ -217,14 +217,15 @@ fn the_unimplemented_planner_surface_is_exactly_four_named_methods() {
         frame(0),
     )
     .expect("evaluate fixture scene");
-    let context = anim_sim::state::SimulationContext::build(
+    let mut context = anim_sim::state::SimulationContext::build(
         doc.clone(),
         anim_core::SceneId::from_u128(0xC0DE),
         0,
         4,
     )
     .expect("build sim context");
-    let sim = anim_sim::state::initial_state(&snapshot, &context.schedule, &context)
+    let schedule = context.schedule.clone();
+    let sim = anim_sim::state::initial_state(&snapshot, &schedule, &mut context)
         .expect("initial sim state");
     let events: Vec<anim_camera::SceneEvent> = Vec::new();
     let mut processor = anim_commands::CommandProcessor::new(doc);

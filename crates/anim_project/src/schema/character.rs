@@ -36,10 +36,7 @@ use uuid::Uuid;
 pub const CHARACTER_SCHEMA_VERSION: u32 = 1;
 
 fn bad(owner: NodeId, field: &str, detail: impl AsRef<str>) -> ProjectError {
-    ProjectError::Validation(format!(
-        "character {owner} {field}: {}",
-        detail.as_ref()
-    ))
+    ProjectError::Validation(format!("character {owner} {field}: {}", detail.as_ref()))
 }
 
 fn is_zero_pelvis_limit(value: &f64) -> bool {
@@ -73,7 +70,11 @@ impl WireJointLimit {
             WireJointLimit::Free | WireJointLimit::Fixed => Ok(()),
             WireJointLimit::Revolute { min, max } => {
                 if !min.is_finite() || !max.is_finite() {
-                    return Err(bad(owner, "limit", format!("bone {bone}: non-finite revolute limit")));
+                    return Err(bad(
+                        owner,
+                        "limit",
+                        format!("bone {bone}: non-finite revolute limit"),
+                    ));
                 }
                 if min >= max {
                     return Err(bad(
@@ -87,13 +88,19 @@ impl WireJointLimit {
             WireJointLimit::Ball { cone_half_angle } => {
                 let angle = *cone_half_angle;
                 if !angle.is_finite() {
-                    return Err(bad(owner, "limit", format!("bone {bone}: non-finite ball cone angle")));
+                    return Err(bad(
+                        owner,
+                        "limit",
+                        format!("bone {bone}: non-finite ball cone angle"),
+                    ));
                 }
                 if !(0.0..std::f64::consts::PI).contains(&angle) {
                     return Err(bad(
                         owner,
                         "limit",
-                        format!("bone {bone}: ball cone_half_angle {angle} must be in (0, PI)"),
+                        format!(
+                            "bone {bone}: ball cone_half_angle {angle} must be in (0, PI)"
+                        ),
                     ));
                 }
                 Ok(())
@@ -260,6 +267,9 @@ pub struct CharacterBinding {
     /// Art node → bound bone.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub bindings: BTreeMap<NodeId, ArtBinding>,
+    /// Art node → optional weighted mesh. Missing entries remain rigid.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub skins: BTreeMap<NodeId, crate::schema::skin::SkinBindingV1>,
     /// Chain UUID → ordered chain.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub chains: BTreeMap<Uuid, IkChainSpec>,
@@ -293,7 +303,11 @@ impl CharacterBinding {
             return Err(bad(owner, "root", "owner node missing from scene"));
         }
         if !scene.nodes.contains_key(&self.root) {
-            return Err(bad(owner, "root", format!("root node {} missing from scene", self.root)));
+            return Err(bad(
+                owner,
+                "root",
+                format!("root node {} missing from scene", self.root),
+            ));
         }
         if self.bones.is_empty() {
             return Err(bad(owner, "bones", "a rig must have at least one bone"));
@@ -315,7 +329,9 @@ impl CharacterBinding {
             let scene_parent = scene
                 .nodes
                 .get(node)
-                .ok_or_else(|| bad(owner, "bones", format!("pivot node {node} missing from scene")))?
+                .ok_or_else(|| {
+                    bad(owner, "bones", format!("pivot node {node} missing from scene"))
+                })?
                 .parent;
             // The rig root bone's scene parent is the character owner (not part of
             // the rig). For all other bones, binding parent must equal scene parent.
@@ -366,7 +382,8 @@ impl CharacterBinding {
                     format!("bone {node}: rest must be invertible (unit scale)"),
                 ));
             }
-            let is_fixed_pivot = !bone.deform && matches!(bone.limit, WireJointLimit::Fixed | WireJointLimit::Free);
+            let is_fixed_pivot = !bone.deform
+                && matches!(bone.limit, WireJointLimit::Fixed | WireJointLimit::Free);
             if !bone.length.is_finite() || (bone.length <= 0.0 && !is_fixed_pivot) {
                 return Err(bad(
                     owner,
@@ -387,7 +404,10 @@ impl CharacterBinding {
             return Err(bad(
                 owner,
                 "root",
-                format!("declared root {} is not the parentless bone {}", self.root, roots[0]),
+                format!(
+                    "declared root {} is not the parentless bone {}",
+                    self.root, roots[0]
+                ),
             ));
         }
 
@@ -432,7 +452,11 @@ impl CharacterBinding {
                 || !l.scale_y.is_finite()
                 || !l.depth.is_finite()
             {
-                return Err(bad(owner, "sockets", format!("socket {id}: non-finite local transform")));
+                return Err(bad(
+                    owner,
+                    "sockets",
+                    format!("socket {id}: non-finite local transform"),
+                ));
             }
         }
 
@@ -449,9 +473,16 @@ impl CharacterBinding {
                 return Err(bad(
                     owner,
                     "bindings",
-                    format!("art node {art}: bone {} is not part of this rig", binding.bone),
+                    format!(
+                        "art node {art}: bone {} is not part of this rig",
+                        binding.bone
+                    ),
                 ));
             }
+        }
+
+        for (art, skin) in &self.skins {
+            skin.validate(owner, *art, self, scene)?;
         }
 
         // Chains: solver parameters, adjacency, locked-effector uniqueness.
@@ -464,7 +495,10 @@ impl CharacterBinding {
                 return Err(bad(
                     owner,
                     "chains",
-                    format!("chain {id}: blend {} must be finite and within [0, 1]", chain.blend),
+                    format!(
+                        "chain {id}: blend {} must be finite and within [0, 1]",
+                        chain.blend
+                    ),
                 ));
             }
             validate_solver(owner, *id, &chain.solver, &self.bones)?;
@@ -473,7 +507,11 @@ impl CharacterBinding {
             }
             for link in &chain.bones {
                 let bone = self.bones.get(link).ok_or_else(|| {
-                    bad(owner, "chains", format!("chain {id}: link {link} is not a rig bone"))
+                    bad(
+                        owner,
+                        "chains",
+                        format!("chain {id}: link {link} is not a rig bone"),
+                    )
                 })?;
                 let _ = bone;
             }
@@ -483,28 +521,42 @@ impl CharacterBinding {
                     return Err(bad(
                         owner,
                         "chains",
-                        format!("chain {id}: links {} and {} are not adjacent", pair[0], pair[1]),
+                        format!(
+                            "chain {id}: links {} and {} are not adjacent",
+                            pair[0], pair[1]
+                        ),
                     ));
                 }
             }
             let effector = self.bones.get(&chain.effector).ok_or_else(|| {
-                bad(owner, "chains", format!("chain {id}: effector {} is not a rig bone", chain.effector))
+                bad(
+                    owner,
+                    "chains",
+                    format!("chain {id}: effector {} is not a rig bone", chain.effector),
+                )
             })?;
             let last = *chain.bones.last().expect("nonempty checked");
-            let adjacent = chain.effector == last
-                || effector.parent == Some(last);
+            let adjacent = chain.effector == last || effector.parent == Some(last);
             if !adjacent {
                 return Err(bad(
                     owner,
                     "chains",
-                    format!("chain {id}: effector {} is not adjacent to the last link {last}", chain.effector),
+                    format!(
+                        "chain {id}: effector {} is not adjacent to the last link {last}",
+                        chain.effector
+                    ),
                 ));
             }
-            if matches!(chain.solver, WireSolverKind::TwoBone { .. }) && chain.bones.len() != 2 {
+            if matches!(chain.solver, WireSolverKind::TwoBone { .. })
+                && chain.bones.len() != 2
+            {
                 return Err(bad(
                     owner,
                     "chains",
-                    format!("chain {id}: two-bone IK needs exactly two links, got {}", chain.bones.len()),
+                    format!(
+                        "chain {id}: two-bone IK needs exactly two links, got {}",
+                        chain.bones.len()
+                    ),
                 ));
             }
             if self.contacts.contains_key(&chain.effector) {
@@ -531,7 +583,11 @@ impl CharacterBinding {
                 ));
             }
             if keys.is_empty() {
-                return Err(bad(owner, "targets", format!("chain {chain_id}: empty target list")));
+                return Err(bad(
+                    owner,
+                    "targets",
+                    format!("chain {chain_id}: empty target list"),
+                ));
             }
             if keys.windows(2).any(|pair| pair[0].at >= pair[1].at) {
                 return Err(bad(
@@ -541,14 +597,22 @@ impl CharacterBinding {
                 ));
             }
             for key in keys {
-                if !key.x.is_finite() || !key.y.is_finite() || !key.orientation.is_finite() {
-                    return Err(bad(owner, "targets", format!("chain {chain_id}: non-finite target")));
+                if !key.x.is_finite() || !key.y.is_finite() || !key.orientation.is_finite()
+                {
+                    return Err(bad(
+                        owner,
+                        "targets",
+                        format!("chain {chain_id}: non-finite target"),
+                    ));
                 }
                 if !key.weight.is_finite() || !(0.0..=1.0).contains(&key.weight) {
                     return Err(bad(
                         owner,
                         "targets",
-                        format!("chain {chain_id}: target weight {} must be within [0, 1]", key.weight),
+                        format!(
+                            "chain {chain_id}: target weight {} must be within [0, 1]",
+                            key.weight
+                        ),
                     ));
                 }
                 if let Some(node) = key.node {
@@ -556,7 +620,9 @@ impl CharacterBinding {
                         return Err(bad(
                             owner,
                             "targets",
-                            format!("chain {chain_id}: target node {node} missing from scene"),
+                            format!(
+                                "chain {chain_id}: target node {node} missing from scene"
+                            ),
                         ));
                     }
                 }
@@ -584,7 +650,11 @@ impl CharacterBinding {
                 ));
             }
             if spans.is_empty() {
-                return Err(bad(owner, "contacts", format!("effector {effector}: empty span list")));
+                return Err(bad(
+                    owner,
+                    "contacts",
+                    format!("effector {effector}: empty span list"),
+                ));
             }
             let mut ordered: Vec<&ContactSpan> = spans.iter().collect();
             ordered.sort_by_key(|span| span.start);
@@ -602,7 +672,9 @@ impl CharacterBinding {
                     return Err(bad(
                         owner,
                         "contacts",
-                        format!("effector {effector}: contact span must satisfy start < end"),
+                        format!(
+                            "effector {effector}: contact span must satisfy start < end"
+                        ),
                     ));
                 }
                 let norm = span.normal_x.hypot(span.normal_y);
@@ -619,7 +691,11 @@ impl CharacterBinding {
                 }
                 if let Some(pin) = &span.pin {
                     if !pin.x.is_finite() || !pin.y.is_finite() {
-                        return Err(bad(owner, "contacts", format!("effector {effector}: non-finite pin")));
+                        return Err(bad(
+                            owner,
+                            "contacts",
+                            format!("effector {effector}: non-finite pin"),
+                        ));
                     }
                 }
             }
@@ -668,7 +744,11 @@ fn validate_solver(
             }
             WirePoleSource::Bone(node) => {
                 if !bones.contains_key(node) {
-                    return Err(bad(owner, &field, format!("pole bone {node} is not a rig bone")));
+                    return Err(bad(
+                        owner,
+                        &field,
+                        format!("pole bone {node} is not a rig bone"),
+                    ));
                 }
             }
             WirePoleSource::AuthoredSign(sign) => {
@@ -679,7 +759,11 @@ fn validate_solver(
         },
         WireSolverKind::Fabrik { tolerance } => {
             if !tolerance.is_finite() || *tolerance <= 0.0 {
-                return Err(bad(owner, &field, "fabrik tolerance must be finite and positive"));
+                return Err(bad(
+                    owner,
+                    &field,
+                    "fabrik tolerance must be finite and positive",
+                ));
             }
         }
         WireSolverKind::Ccd { gain } => {
@@ -689,7 +773,11 @@ fn validate_solver(
         }
         WireSolverKind::JacobianDls { lambda } => {
             if !lambda.is_finite() || *lambda < 0.0 {
-                return Err(bad(owner, &field, "jacobian lambda must be finite and non-negative"));
+                return Err(bad(
+                    owner,
+                    &field,
+                    "jacobian lambda must be finite and non-negative",
+                ));
             }
         }
     }

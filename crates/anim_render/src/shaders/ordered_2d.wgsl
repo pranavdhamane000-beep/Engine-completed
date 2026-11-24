@@ -75,6 +75,38 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     return out;
 }
 
+@vertex
+fn vs_mesh(
+    @location(0) current: vec3<f32>,
+    @location(1) previous: vec3<f32>,
+    @location(2) local_uv: vec2<f32>,
+    @builtin(instance_index) ii: u32,
+) -> VOut2D {
+    let inst = instances[ii];
+    var out: VOut2D;
+    out.clip = cam.current * vec4<f32>(current, 1.0);
+    out.tint = inst.tint;
+    out.flags = inst.flags;
+    out.atlas_uv = vec4<f32>(mix(inst.uv_rect.xy, inst.uv_rect.zw, local_uv), local_uv);
+    _ = previous;
+    return out;
+}
+
+@vertex
+fn vs_ribbon(
+    @location(0) world: vec3<f32>,
+    @location(1) opacity: f32,
+    @builtin(instance_index) ii: u32,
+) -> VOut2D {
+    let inst = instances[ii];
+    var out: VOut2D;
+    out.clip = cam.current * vec4<f32>(world, 1.0);
+    out.tint = inst.tint * opacity;
+    out.flags = inst.flags;
+    out.atlas_uv = vec4<f32>(0.0);
+    return out;
+}
+
 struct Frag2D {
     @location(0) color: vec4<f32>,
 };

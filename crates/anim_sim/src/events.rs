@@ -10,9 +10,12 @@
 
 use crate::clock::{SimTick, SimulationClock};
 use crate::error::{SimError, SimResult};
-use anim_core::{EventDefinitionId, EventOccurrenceId, NodeId, SceneId};
-use anim_project::{EventKind, ProjectDocument};
-use std::collections::BTreeMap;
+use crate::stages::combat::{CompiledCombat, ContactOnset};
+use anim_core::{EventDefinitionId, EventOccurrenceId, NodeId, Rational, SceneId};
+use anim_project::{EventKind, ProjectDocument, PropertyValue};
+use anim_scene::snapshot::ContactPlayback;
+use anim_scene::AudioCue;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Version of the compiled simulation input schema. Bump ONLY when the
 /// canonical sort key, payload encoding or emitted event set changes —
@@ -22,7 +25,7 @@ use std::collections::BTreeMap;
 /// exact rational. v1's expression divided by the rate (`ceil(t ÷ rate)`),
 /// collapsing nearly every event toward tick 0 at 24 fps — a wrong-but-
 /// deterministic schedule, so hash equality never exposed it.
-pub const SIMULATION_INPUT_VERSION: u32 = 2;
+pub const SIMULATION_INPUT_VERSION: u32 = 5;
 
 /// One entry in the flat compiled schedule. `tick` is the ABSOLUTE tick
 /// this event fires (ceil(t·rate) for the event's time). `priority` is
@@ -46,12 +49,13 @@ pub struct ScheduledEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EventPayload {
     Spawn { emitter: NodeId },
+    ContactSpawn { emitter: NodeId, prop: Option<uuid::Uuid>, local_point_bits: [u64; 2] },
     Cue { cue_id: u32 },
     Note { text_hash: [u8; 16] },
 }
 
 /// The complete flat schedule for one scene + clock setting.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TickSchedule {
     /// All events sorted by canonical order.
     pub events: Vec<ScheduledEvent>,
@@ -62,6 +66,8 @@ pub struct TickSchedule {
     /// Map from EventDefinitionId → (first local_seq, occurrence count)
     /// for fast cursor management. Not in canonical ordering — bookkeeping.
     pub definition_index: BTreeMap<EventDefinitionId, (u32, u32)>,
+    /// Contact audio retains exact authored time independently of the spawn tick.
+    pub contact_audio: Vec<AudioCue>,
 }
 
 impl TickSchedule {
@@ -76,9 +82,121 @@ impl TickSchedule {
             .scenes
             .get(&scene_id)
             .ok_or_else(|| SimError::UnknownEventTarget(format!("scene {scene_id}")))?;
+        let combat = CompiledCombat::compile(scene, document.frame_rate)?;
+        Self::compile_with_combat(document, scene_id, clock, combat.as_ref())
+    }
+
+    pub(crate) fn compile_with_combat(
+        document: &ProjectDocument,
+        scene_id: SceneId,
+        clock: SimulationClock,
+        combat: Option<&CompiledCombat>,
+    ) -> SimResult<Self> {
+        let scene = document
+            .scenes
+            .get(&scene_id)
+            .ok_or_else(|| SimError::UnknownEventTarget(format!("scene {scene_id}")))?;
 
         let mut all: Vec<ScheduledEvent> = Vec::new();
         let mut def_index = BTreeMap::new();
+        let mut contact_audio = Vec::new();
+        let mut replaced = BTreeSet::new();
+        if let Some(combat) = combat {
+            for onset in combat.contact_onsets() {
+                let at = clock.frame_rate.time_of(onset.at).map_err(schedule_time)?;
+                let rate = Rational::new(clock.rate.num.into(), clock.rate.den.into())
+                    .map_err(schedule_time)?;
+                let tick = SimTick(
+                    at.checked_mul(rate)
+                        .and_then(|t| t.ceil_to_i64())
+                        .map_err(schedule_time)?,
+                );
+                if at < Rational::zero() {
+                    return Err(schedule_time(format!(
+                        "contact {} starts before tick zero",
+                        onset.marker.id
+                    )));
+                }
+                for (kind, cue) in [
+                    (EventKind::Cue, onset.marker.audio_cue),
+                    (EventKind::Spawn, onset.marker.effect_cue),
+                ] {
+                    let Some(cue) = cue.map(EventDefinitionId) else { continue };
+                    let def =
+                        scene.events.get(&cue).filter(|def| def.kind == kind).ok_or_else(
+                            || {
+                                SimError::UnknownEventTarget(format!(
+                                    "contact {} expects a {kind:?} definition {cue}",
+                                    onset.marker.id
+                                ))
+                            },
+                        )?;
+                    let occurrence_id = contact_occurrence(&onset, cue, kind, at);
+                    let payload = if kind == EventKind::Cue {
+                        let asset = def
+                            .asset
+                            .filter(|id| {
+                                document.assets.get(id).is_some_and(|a| {
+                                    a.kind == anim_assets::AssetKind::Audio
+                                })
+                            })
+                            .ok_or_else(|| {
+                                SimError::MissingInput(format!(
+                                    "contact audio cue {cue} has no audio asset"
+                                ))
+                            })?;
+                        contact_audio.push(AudioCue {
+                            definition: cue,
+                            occurrence: occurrence_id,
+                            name: def.name.clone(),
+                            asset: Some(asset),
+                            at: onset.at,
+                            contact_playback: Some(contact_playback(cue, def)?),
+                        });
+                        EventPayload::Cue { cue_id: asset.0.as_u128() as u32 }
+                    } else {
+                        let event_flag = scene
+                            .nodes
+                            .get(&def.source)
+                            .and_then(|n| {
+                                n.properties
+                                    .get(anim_project::property::PROPERTY_EVENT_EMITTER)
+                            })
+                            .and_then(|p| p.default.as_ref());
+                        if !scene.emitters.contains_key(&def.source)
+                            || event_flag != Some(&PropertyValue::Bool(true))
+                        {
+                            return Err(SimError::UnknownEventTarget(format!(
+                                "contact effect {cue}: source {} is not an event emitter",
+                                def.source
+                            )));
+                        }
+                        let weapon = &scene.combat.weapons[&onset.marker.attacker.weapon];
+                        let prop = node_under(scene, def.source, weapon.entity)
+                            .then_some(weapon.id);
+                        EventPayload::ContactSpawn {
+                            emitter: def.source,
+                            prop,
+                            local_point_bits: onset
+                                .marker
+                                .attacker
+                                .position
+                                .map(f64::to_bits),
+                        }
+                    };
+                    replaced.insert((cue, at));
+                    all.push(ScheduledEvent {
+                        tick,
+                        kind,
+                        priority: def.priority,
+                        source: def.source,
+                        local_seq: 0,
+                        occurrence_id,
+                        payload,
+                    });
+                }
+            }
+        }
 
         // Iterate event definitions in NodeId order (stable source order)
         for (def_id, def) in &scene.events {
@@ -91,6 +209,9 @@ impl TickSchedule {
             let rate_den = clock.rate.den as i128;
 
             for (local_seq, time) in def.times.iter().enumerate() {
+                if replaced.contains(&(*def_id, *time)) {
+                    continue;
+                }
                 // tick = ceil(t × rate) = ceil((t.num × rate.num) /
                 // (t.den × rate.den)) on exact rationals, positive operands
                 // throughout, ceiling bias added to the product NUMERATOR
@@ -154,13 +275,24 @@ impl TickSchedule {
         });
 
         let first_tick = all.first().map(|e| e.tick);
-        let last_tick_plus_one = all.last().map(|e| SimTick(e.tick.0 + 1));
+        let last_tick_plus_one = all
+            .last()
+            .map(|e| {
+                e.tick
+                    .0
+                    .checked_add(1)
+                    .map(SimTick)
+                    .ok_or_else(|| schedule_time("last tick overflow"))
+            })
+            .transpose()?;
+        contact_audio.sort_by_key(|cue| (cue.at, cue.occurrence));
 
         Ok(Self {
             events: all,
             first_tick,
             last_tick_plus_one,
             definition_index: def_index,
+            contact_audio,
         })
     }
 
@@ -169,6 +301,81 @@ impl TickSchedule {
     pub fn lower_bound_tick(&self, target: SimTick) -> usize {
         self.events.partition_point(|e| e.tick.0 < target.0)
     }
+
+    /// Include cues that started before the requested range and can still play.
+    pub fn audio_cues_before(
+        &self,
+        document: &ProjectDocument,
+        scene_id: SceneId,
+        end_frame: i64,
+    ) -> anim_scene::error::SceneResult<Vec<AudioCue>> {
+        let authored =
+            anim_scene::events::audio_cues_before(document, scene_id, end_frame)?;
+        Ok(anim_scene::events::merge_contact_audio(
+            authored,
+            &self.contact_audio,
+            end_frame,
+        ))
+    }
+}
+
+fn schedule_time(error: impl std::fmt::Display) -> SimError {
+    SimError::TickOverflow(error.to_string())
+}
+
+fn node_under(scene: &anim_project::SceneData, mut node: NodeId, ancestor: NodeId) -> bool {
+    for _ in 0..scene.nodes.len() {
+        if node == ancestor {
+            return true;
+        }
+        let Some(parent) = scene.nodes.get(&node).and_then(|n| n.parent) else { break };
+        node = parent;
+    }
+    false
+}
+
+fn contact_playback(
+    cue: EventDefinitionId,
+    def: &anim_project::EventDefinition,
+) -> SimResult<ContactPlayback> {
+    let gain = match def.params.get("gain") {
+        None => 1.0,
+        Some(PropertyValue::Float(gain)) if gain.is_finite() && *gain >= 0.0 => *gain,
+        Some(PropertyValue::Int(gain)) if *gain >= 0 => *gain as f64,
+        _ => {
+            return Err(SimError::MissingInput(format!(
+                "contact audio cue {cue}: invalid gain"
+            )));
+        }
+    };
+    let duration_samples = match def.params.get("duration_samples") {
+        None => None,
+        Some(PropertyValue::Int(samples)) if *samples > 0 => Some(*samples as u64),
+        _ => {
+            return Err(SimError::MissingInput(format!(
+                "contact audio cue {cue}: invalid duration_samples"
+            )));
+        }
+    };
+    Ok(ContactPlayback { gain, duration_samples })
+}
+
+fn contact_occurrence(
+    onset: &ContactOnset<'_>,
+    cue: EventDefinitionId,
+    kind: EventKind,
+    at: Rational,
+) -> EventOccurrenceId {
+    let mut bytes = Vec::with_capacity(113);
+    for id in [onset.sequence, onset.participant.0, onset.action.0, onset.marker.id, cue.0]
+    {
+        bytes.extend_from_slice(id.as_bytes());
+    }
+    bytes.push(if kind == EventKind::Cue { 0 } else { 1 });
+    bytes.extend_from_slice(&at.num().to_le_bytes());
+    bytes.extend_from_slice(&at.den().to_le_bytes());
+    let hash = anim_core::domain_hash("anim_engine/contact_cue_v1", &bytes);
+    EventOccurrenceId(uuid::Uuid::from_bytes(hash[..16].try_into().expect("16 bytes")))
 }
 
 /// Derive EventOccurrenceId from definition id + local sequence.

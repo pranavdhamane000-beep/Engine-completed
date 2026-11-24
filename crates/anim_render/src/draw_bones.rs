@@ -41,7 +41,8 @@ pub fn rigid_attachment(
     authored_pivot: &Mat4,
     authored_art: &Mat4,
 ) -> RenderResult<Mat4> {
-    if !solved_pivot.is_finite() || !authored_pivot.is_finite() || !authored_art.is_finite() {
+    if !solved_pivot.is_finite() || !authored_pivot.is_finite() || !authored_art.is_finite()
+    {
         return Err(RenderError::NaNTransform("rigid_attachment input".into(), 0));
     }
     let inverse = authored_pivot.inverse();
@@ -97,10 +98,22 @@ pub fn character_affine_to_mat4(a: [f64; 6]) -> Mat4 {
     let c = rot.cos() as f32;
     let s = rot.sin() as f32;
     Mat4::from_cols_array(&[
-        c * sx as f32, s * sx as f32, 0.0, 0.0,
-        -s * sy as f32, c * sy as f32, 0.0, 0.0,
-        0.0, 0.0, 1.0, 0.0,
-        tx as f32, ty as f32, depth as f32, 1.0,
+        c * sx as f32,
+        s * sx as f32,
+        0.0,
+        0.0,
+        -s * sy as f32,
+        c * sy as f32,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        tx as f32,
+        ty as f32,
+        depth as f32,
+        1.0,
     ])
 }
 
@@ -116,7 +129,10 @@ pub fn character_affine_to_mat4(a: [f64; 6]) -> Mat4 {
 pub fn apply_character_attachments(
     frame: &mut RenderFrame,
     solved_world_by_bone: &BTreeMap<anim_core::NodeId, Mat4>,
-    authored_nodes: &std::collections::BTreeMap<anim_core::NodeId, anim_scene::snapshot::EvaluatedNode>,
+    authored_nodes: &std::collections::BTreeMap<
+        anim_core::NodeId,
+        anim_scene::snapshot::EvaluatedNode,
+    >,
     bindings: &BTreeMap<anim_core::NodeId, anim_core::NodeId>,
 ) -> RenderResult<()> {
     // Detect dual ownership: the same art node bound to more than one bone
@@ -181,7 +197,7 @@ pub fn apply_face_deform(
             .items
             .iter()
             .enumerate()
-            .filter(|(_, item)| item.entity == *node)
+            .filter(|(_, item)| item.entity == *node && !frame.is_prop_trail(item))
             .map(|(index, _)| index)
             .collect();
         match matches.len() {
@@ -224,6 +240,8 @@ mod tests {
             revision: anim_core::Revision::FIRST,
             tick: anim_sim::SimTick(0),
             items: Vec::new(),
+            prop_trails: BTreeMap::new(),
+            meshes: BTreeMap::new(),
             camera,
             camera_id: None,
             cut: false,
@@ -319,8 +337,8 @@ mod tests {
         let pivot = Mat4::from_translation(Vec3::new(3.0, 4.0, 0.0))
             * Mat4::from_rotation_z(0.6)
             * Mat4::from_scale(Vec3::new(1.2, 0.8, 1.0));
-        let art = Mat4::from_translation(Vec3::new(5.0, 1.0, 0.0))
-            * Mat4::from_rotation_z(0.2);
+        let art =
+            Mat4::from_translation(Vec3::new(5.0, 1.0, 0.0)) * Mat4::from_rotation_z(0.2);
         // solved == authored => child unchanged, EXACTLY (full affine).
         let result = rigid_attachment(&pivot, &pivot, &art).unwrap();
         let ra = result.to_cols_array();
@@ -332,15 +350,20 @@ mod tests {
 
     #[test]
     fn rigid_attachment_follows_the_solved_pivot_full_affine() {
-        let authored_pivot = Mat4::from_rotation_z(0.3) * Mat4::from_translation(Vec3::new(2.0, 0.0, 0.0));
-        let solved_pivot = Mat4::from_rotation_z(0.8) * Mat4::from_translation(Vec3::new(2.0, 0.0, 0.0));
+        let authored_pivot =
+            Mat4::from_rotation_z(0.3) * Mat4::from_translation(Vec3::new(2.0, 0.0, 0.0));
+        let solved_pivot =
+            Mat4::from_rotation_z(0.8) * Mat4::from_translation(Vec3::new(2.0, 0.0, 0.0));
         let art = Mat4::from_translation(Vec3::new(1.0, 0.0, 0.0)); // off-center marker
         let result = rigid_attachment(&solved_pivot, &authored_pivot, &art).unwrap();
         // The marker's world position must change with the pivot's rotation,
         // not merely translate — translation-only substitution would fail.
-        let authored_result = rigid_attachment(&authored_pivot, &authored_pivot, &art).unwrap();
-        assert!((result.w_axis - authored_result.w_axis).length() > 1e-3,
-            "a rotated solved pivot must move an off-center marker");
+        let authored_result =
+            rigid_attachment(&authored_pivot, &authored_pivot, &art).unwrap();
+        assert!(
+            (result.w_axis - authored_result.w_axis).length() > 1e-3,
+            "a rotated solved pivot must move an off-center marker"
+        );
     }
 
     #[test]
@@ -351,7 +374,8 @@ mod tests {
     }
 
     #[test]
-    fn apply_rigid_attachments_is_per_item_and_refuses_duplicates() {        let art_node = NodeId::from_u128(12);
+    fn apply_rigid_attachments_is_per_item_and_refuses_duplicates() {
+        let art_node = NodeId::from_u128(12);
         let other = NodeId::from_u128(13);
         let mut frame = frame_with(other, 1);
         frame.items.extend(frame_with(art_node, 2).items);
@@ -395,24 +419,33 @@ mod tests {
         let base = frame.clone();
 
         let art_node = EvaluatedNode {
-            id: art, parent: Some(bone),
+            id: art,
+            parent: Some(bone),
             world_transform: [[1.0, 0.0, 5.0], [0.0, 1.0, 1.0], [0.0, 0.0, 1.0]],
-            z: 0.0, opacity: 1.0, visible: true,
+            z: 0.0,
+            opacity: 1.0,
+            visible: true,
             asset: None,
         };
         let bone_node = EvaluatedNode {
-            id: bone, parent: None,
+            id: bone,
+            parent: None,
             world_transform: [[1.0, 0.0, 2.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-            z: 0.0, opacity: 1.0, visible: true,
+            z: 0.0,
+            opacity: 1.0,
+            visible: true,
             asset: None,
         };
         let authored: std::collections::BTreeMap<NodeId, EvaluatedNode> =
             [(art, art_node), (bone, bone_node)].into_iter().collect();
-        let bindings: std::collections::BTreeMap<NodeId, NodeId> = [(art, bone)].into_iter().collect();
+        let bindings: std::collections::BTreeMap<NodeId, NodeId> =
+            [(art, bone)].into_iter().collect();
 
         // Solved pivot == authored pivot -> art world unchanged (identity oracle).
-        let solved_bone = crate::draw_list::mat4_from_mat3(&authored[&bone].world_transform);
-        let solved: std::collections::BTreeMap<NodeId, Mat4> = [(bone, solved_bone)].into_iter().collect();
+        let solved_bone =
+            crate::draw_list::mat4_from_mat3(&authored[&bone].world_transform);
+        let solved: std::collections::BTreeMap<NodeId, Mat4> =
+            [(bone, solved_bone)].into_iter().collect();
         apply_character_attachments(&mut frame, &solved, &authored, &bindings).unwrap();
         let art_item = frame.items.iter().find(|i| i.entity == art).unwrap();
         let base_art = base.items.iter().find(|i| i.entity == art).unwrap();
@@ -422,8 +455,14 @@ mod tests {
         let expected = crate::draw_list::mat4_from_mat3(&authored[&art].world_transform);
         let a = art_item.current_transform.to_cols_array();
         let e = expected.to_cols_array();
-        for i in 0..16 { assert!((a[i] - e[i]).abs() < 1e-4); }
-        assert_eq!(a, art_item.previous_transform.to_cols_array(), "both sides move together");
+        for i in 0..16 {
+            assert!((a[i] - e[i]).abs() < 1e-4);
+        }
+        assert_eq!(
+            a,
+            art_item.previous_transform.to_cols_array(),
+            "both sides move together"
+        );
         // Unbound prop untouched.
         let prop_item = frame.items.iter().find(|i| i.entity == prop).unwrap();
         assert_eq!(prop_item, base.items.iter().find(|i| i.entity == prop).unwrap());
@@ -438,11 +477,14 @@ mod tests {
         let mut bindings = std::collections::BTreeMap::new();
         bindings.insert(a, b); // a is art bound to bone b
         bindings.insert(b, a); // b is ALSO art bound to bone a -> conflict
-        let authored: std::collections::BTreeMap<NodeId, EvaluatedNode> = std::collections::BTreeMap::new();
+        let authored: std::collections::BTreeMap<NodeId, EvaluatedNode> =
+            std::collections::BTreeMap::new();
         let solved = std::collections::BTreeMap::new();
         let mut frame = frame_with(a, 1);
         let before = frame.clone();
-        assert!(apply_character_attachments(&mut frame, &solved, &authored, &bindings).is_err());
+        assert!(
+            apply_character_attachments(&mut frame, &solved, &authored, &bindings).is_err()
+        );
         assert_eq!(frame, before, "a refusal must leave the frame unchanged");
     }
 }

@@ -1,4 +1,5 @@
 //! Exercise the shipped CLI, including the final published artifact.
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
@@ -2065,10 +2066,553 @@ fn ffmpeg_path() -> std::path::PathBuf {
     std::path::PathBuf::from("D:/ffmp/ffmpeg-9.0.2-essentials_build/bin/ffmpeg.exe")
 }
 
+fn combat_cue_fixture(root: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    use anim_core::{
+        AssetId, EmitterSettings, EventDefinitionId, FramePos, FrameRate, NodeId, Rational,
+        SceneId,
+    };
+    use anim_project::schema::{character::*, combat::*};
+    use anim_project::{
+        EventDefinition, EventKind, NodeData, ProjectDocument, PropertyTrack,
+        PropertyValue, SceneData,
+    };
+    use uuid::Uuid;
+
+    let mut document = ProjectDocument::new(FrameRate::new(24, 1).unwrap());
+    document.simulation.ticks_per_frame = 3; // frame 3.5 falls strictly between ticks
+    document.simulation.gravity = [0.0; 3];
+    let mut scene = SceneData::new("contact audio and spark");
+    let rat = |n, d| Rational::new(n, d).unwrap();
+    let mark = FramePos::new(3, rat(1, 2)).unwrap();
+    let time = document.frame_rate.time_of(mark).unwrap();
+    let node = |name: &str, parent| NodeData {
+        name: name.into(),
+        parent,
+        asset: None,
+        properties: Default::default(),
+    };
+    for i in 0..2 {
+        let owner = NodeId::from_u128(100 + i);
+        let bone = NodeId::from_u128(110 + i);
+        let rig = Uuid::from_u128(120 + i);
+        let participant = Uuid::from_u128(130 + i);
+        scene.nodes.insert(owner, node("participant", None));
+        scene.nodes.insert(bone, node("pivot", Some(owner)));
+        scene.characters.insert(
+            owner,
+            CharacterBinding {
+                version: CHARACTER_SCHEMA_VERSION,
+                rig_id: rig,
+                root: bone,
+                bones: [(
+                    bone,
+                    CharacterBone {
+                        parent: None,
+                        rest: BoneRest { x: 0.0, y: 0.0, rotation: 0.0, depth: 0.0 },
+                        length: 1.0,
+                        limit: WireJointLimit::Free,
+                        deform: true,
+                    },
+                )]
+                .into(),
+                sockets: Default::default(),
+                bindings: Default::default(),
+                chains: Default::default(),
+                targets: Default::default(),
+                contacts: Default::default(),
+                pelvis_correction_limit_world: 0.0,
+                skins: BTreeMap::new(),
+                mechanic: None,
+            },
+        );
+        scene.combat.participants.insert(
+            participant,
+            WireParticipant { id: participant, entity: owner, rig, root_override: None },
+        );
+    }
+
+    let prop = NodeId::from_u128(140);
+    let emitter = NodeId::from_u128(141);
+    let weapon = Uuid::from_u128(142);
+    let trajectory = Uuid::from_u128(143);
+    let audio = EventDefinitionId::from_u128(144);
+    let effect = EventDefinitionId::from_u128(145);
+    let sequence = Uuid::from_u128(146);
+    let action = Uuid::from_u128(147);
+    let contact = Uuid::from_u128(148);
+    let asset = AssetId::from_u128(149);
+    let mut prop_node = node("authored prop", None);
+    prop_node.properties.insert(
+        "translation_x".into(),
+        PropertyTrack::new(Some(PropertyValue::Float(-4.0))),
+    );
+    scene.nodes.insert(prop, prop_node);
+    let mut effect_node = node("spark", Some(prop));
+    effect_node.properties.insert(
+        anim_project::property::PROPERTY_EVENT_EMITTER.into(),
+        PropertyTrack::new(Some(PropertyValue::Bool(true))),
+    );
+    scene.nodes.insert(emitter, effect_node);
+    scene.emitters.insert(
+        emitter,
+        EmitterSettings {
+            spawn_rate: 0.0,
+            initial_speed: 0.0,
+            lifetime_ticks: 40,
+            size: 1.0,
+        },
+    );
+    scene.combat.weapons.insert(
+        weapon,
+        WireWeapon {
+            id: weapon,
+            entity: prop,
+            owner: Uuid::from_u128(130),
+            anchors: Vec::new(),
+            collision: Vec::new(),
+            trail: WireTrailSpec { enabled: false, ..WireTrailSpec::default() },
+            tip: [1.0, 0.0],
+        },
+    );
+    scene.combat.trajectories.insert(
+        trajectory,
+        vec![WireTrajectoryKey {
+            at: FramePos::zero(),
+            pose: WireLocalTransform { x: 1.5, y: 0.0, rotation: 0.0, depth: 0.0 },
+            scale: [1.0; 2],
+        }],
+    );
+    scene.combat.weapon_tracks.insert(
+        weapon,
+        WireWeaponTrack {
+            weapon,
+            state: WireAttachState::Detached { trajectory: Some(trajectory) },
+            action: WireWeaponAction::Idle,
+            override_pose: None,
+            blend_start: None,
+            blend_trajectory: None,
+        },
+    );
+    scene.events.insert(
+        audio,
+        EventDefinition {
+            name: "contact waveform".into(),
+            kind: EventKind::Cue,
+            priority: 0,
+            source: prop,
+            asset: Some(asset),
+            times: vec![time], // same explicit time must not schedule a second cue
+            params: [("gain".into(), PropertyValue::Float(0.5))].into(),
+        },
+    );
+    scene.events.insert(
+        effect,
+        EventDefinition {
+            name: "contact spark".into(),
+            kind: EventKind::Spawn,
+            priority: 0,
+            source: emitter,
+            asset: None,
+            times: vec![time],
+            params: Default::default(),
+        },
+    );
+    scene.combat.sequences.insert(
+        sequence,
+        WireCombatSequence {
+            id: sequence,
+            participants: vec![Uuid::from_u128(130), Uuid::from_u128(131)],
+            actions: [(
+                action,
+                WireActionRecord {
+                    id: action,
+                    participant: Uuid::from_u128(130),
+                    weapon,
+                    start: FramePos::zero(),
+                    // Authored durations are frame units: 6 frames is the
+                    // same real time as the old 1/4 second at 24 fps and
+                    // covers the marker at frame 3.5.
+                    duration: rat(6, 1),
+                    kind: WireWeaponAction::Ready,
+                },
+            )]
+            .into(),
+            contacts: [(
+                contact,
+                WireContactMarker {
+                    id: contact,
+                    at: mark,
+                    // 2 frames == the old 1/12 second at 24 fps.
+                    duration: rat(2, 1),
+                    attacker: WireAttackerPoint {
+                        weapon,
+                        bone: Uuid::from_u128(110),
+                        position: [1.0, 0.0],
+                    },
+                    target: WireTargetPoint {
+                        participant: Uuid::from_u128(131),
+                        bone: Uuid::from_u128(111),
+                        position: [0.0; 2],
+                    },
+                    reaction: None,
+                    effect_cue: Some(effect.0),
+                    audio_cue: Some(audio.0),
+                },
+            )]
+            .into(),
+            timing_links: Vec::new(),
+            auto_resolve: false,
+            correction_limits: None,
+        },
+    );
+    document.scenes.insert(SceneId::from_u128(99), scene);
+
+    // 3000 nonzero stereo frames. Both channels have an onset and keep their
+    // independent ramps across the export boundary at sample 8000.
+    let data_len = 3000 * 4u32;
+    let mut wav = Vec::new();
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&48_000u32.to_le_bytes());
+    wav.extend_from_slice(&192_000u32.to_le_bytes());
+    wav.extend_from_slice(&4u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_len.to_le_bytes());
+    for i in 0..3000i16 {
+        wav.extend_from_slice(&(2000 + 2 * i).to_le_bytes());
+        wav.extend_from_slice(&(-4000 - 2 * i).to_le_bytes());
+    }
+    let hash = anim_assets::ContentHash(*blake3::hash(&wav).as_bytes());
+    let entry = anim_assets::AssetManifestEntry::new(
+        asset,
+        hash,
+        wav.len() as u64,
+        anim_assets::AssetKind::Audio,
+        1,
+        vec![],
+        "contact.wav".into(),
+    )
+    .unwrap();
+    document.assets.insert(entry).unwrap();
+    let object = anim_assets::AssetStore::new(root).object_path(&hash);
+    std::fs::create_dir_all(object.parent().unwrap()).unwrap();
+    std::fs::write(&object, wav).unwrap();
+    let project = root.join("combat.anim.json");
+    anim_project::save_atomic(&document, &project).unwrap();
+    (project, object)
+}
+
+fn contact_pcm(path: &Path) -> Vec<u8> {
+    let decoded = Command::new(ffmpeg_path())
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-map", "0:a:0", "-f", "s16le", "pipe:1"])
+        .output()
+        .unwrap();
+    assert!(decoded.status.success(), "{}", String::from_utf8_lossy(&decoded.stderr));
+    decoded.stdout
+}
+
+#[test]
+fn combat_cue_overlaps_subrange() {
+    let root = tempfile::tempdir().unwrap();
+    let (project, _) = combat_cue_fixture(root.path());
+    let full = root.path().join("full.mov");
+    let repeated = root.path().join("repeat.mov");
+    let range = root.path().join("range.mov");
+    let doc = anim_project::load_document(&project).unwrap();
+    let scene = *doc.scenes.keys().next().unwrap();
+    let mut context = anim_sim::SimulationContext::build(doc, scene, 0, 1).unwrap();
+    let impact = anim_sim::seek(&mut context, anim_sim::SimTick(12), None).unwrap();
+    assert_eq!(impact.particles.len(), 1, "one scheduled sprite at frame 4");
+    let export = |out: &Path, frames: &str| {
+        let (ok, error) = run_export_with_extent(
+            &project,
+            out,
+            frames,
+            ["96", "96"],
+            &["--audio", "pcm"],
+        );
+        assert!(ok, "{error}");
+        decode_frames_rgba(out)
+    };
+    let frame_bytes = 96 * 96 * 4;
+    let frames = export(&full, "0..6");
+    assert_eq!(frames, export(&repeated, "0..6"));
+    assert_eq!(&frames[4 * frame_bytes..], export(&range, "4..6"));
+    assert_eq!(frames.len(), 6 * frame_bytes);
+    let bright = |pixel: &[u8; 4]| {
+        pixel[0] > 150 && pixel[1] > 150 && pixel[2] > 150 && pixel[3] > 192
+    };
+    assert!(frames[..4 * frame_bytes]
+        .chunks_exact(frame_bytes)
+        .all(|f| swatch_count(f, bright) == 0));
+    let spark = &frames[4 * frame_bytes..5 * frame_bytes];
+    let pixels: Vec<_> = spark
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .enumerate()
+        .filter(|(_, pixel)| bright(pixel))
+        .map(|(index, _)| index % 96)
+        .collect();
+    let brightest = spark.as_chunks::<4>().0.iter().max_by_key(|p| p[0]);
+    assert!(pixels.len() > 9, "contact spark missing (brightest pixel: {brightest:?})");
+    let center = pixels.iter().sum::<usize>() as f64 / pixels.len() as f64;
+    assert!((center - 71.5).abs() < 2.0, "spark used the wrong pose: {center}");
+
+    let samples = contact_pcm(&full);
+    let expected: Vec<_> = (0..12_000)
+        .flat_map(|sample| {
+            let [left, right] = if (7000..10_000).contains(&sample) {
+                let i = (sample - 7000) as i16;
+                [1000 + i, -2000 - i]
+            } else {
+                [0i16; 2]
+            };
+            left.to_le_bytes().into_iter().chain(right.to_le_bytes())
+        })
+        .collect();
+    assert_eq!(samples.len(), expected.len());
+    let mismatch = samples
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(expected.as_chunks::<4>().0)
+        .position(|(actual, expected)| actual != expected);
+    assert_eq!(mismatch, None, "PCM differs from the exact stereo onset/gain/source range");
+    assert_eq!(samples, contact_pcm(&repeated));
+    assert_eq!(&samples[8000 * 4..], contact_pcm(&range));
+}
+
+#[test]
+fn combat_cue_missing_asset_fails_before_publish() {
+    let root = tempfile::tempdir().unwrap();
+    let (project, object) = combat_cue_fixture(root.path());
+    std::fs::remove_file(object).unwrap();
+    let output = root.path().join("missing.mov");
+    let (ok, error) = run_export_at_frames(&project, &output, "4..6", &["--audio", "pcm"]);
+    assert!(!ok, "export accepted a missing contact asset");
+    assert!(
+        error.contains("missing source asset")
+            || (error.contains("missing or changed asset")
+                && error.contains("missing from store")),
+        "{error}"
+    );
+    assert!(!output.exists());
+}
+
+#[test]
+fn combat_trail_renders_curve_in_painter_order_and_replays() {
+    use anim_core::{AssetId, NodeId, Rational};
+    use anim_project::schema::{
+        character::{SocketLocal, SocketSpec, WireSocketKind},
+        combat::*,
+    };
+    use anim_project::{Easing, NodeData, PropertyKey, PropertyTrack, PropertyValue};
+    use uuid::Uuid;
+
+    let root = tempfile::tempdir().unwrap();
+    let (project, _) = combat_cue_fixture(root.path());
+    let mut doc = anim_project::load_document(&project).unwrap();
+    let red = AssetId::from_u128(550);
+    let png = anim_test_support::png::png_rgba8(1, 1, &[255, 0, 0, 255]);
+    let hash = anim_assets::ContentHash(*blake3::hash(&png).as_bytes());
+    let object = anim_assets::AssetStore::new(root.path()).object_path(&hash);
+    std::fs::create_dir_all(object.parent().unwrap()).unwrap();
+    std::fs::write(object, &png).unwrap();
+    doc.assets
+        .insert(
+            anim_assets::AssetManifestEntry::new(
+                red,
+                hash,
+                png.len() as u64,
+                anim_assets::AssetKind::Image,
+                1,
+                vec![],
+                "occluder.png".into(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+
+    let sid = *doc.scenes.keys().next().unwrap();
+    let scene = doc.scenes.get_mut(&sid).unwrap();
+    scene.events.clear();
+    scene.emitters.clear();
+    scene.combat.sequences.values_mut().next().unwrap().contacts.clear();
+    let weapon = *scene.combat.weapons.keys().next().unwrap();
+    let grip = Uuid::from_u128(551);
+    let socket = Uuid::from_u128(552);
+    let anchor = Uuid::from_u128(553);
+    let owner = NodeId::from_u128(100);
+    scene.characters.get_mut(&owner).unwrap().sockets.insert(
+        socket,
+        SocketSpec {
+            bone: NodeId::from_u128(110),
+            local: SocketLocal {
+                x: 0.0,
+                y: 0.0,
+                rotation: 0.0,
+                scale_x: 1.0,
+                scale_y: 1.0,
+                depth: 0.0,
+            },
+            kind: WireSocketKind::Hand { is_left: false },
+        },
+    );
+    let zero = WireLocalTransform { x: 0.0, y: 0.0, rotation: 0.0, depth: 0.0 };
+    scene.combat.grips.insert(
+        grip,
+        WireGripDefinition {
+            id: grip,
+            weapon,
+            anchor,
+            hand: socket,
+            offset: zero,
+            hand_pose: None,
+            second_hand: None,
+            second_anchor: None,
+            blend: Rational::zero(),
+        },
+    );
+    scene.combat.weapon_tracks.get_mut(&weapon).unwrap().state =
+        WireAttachState::Attached { grip };
+    let blade = scene.combat.weapons.get_mut(&weapon).unwrap();
+    blade.tip = [0.0, 0.0];
+    blade.anchors.push(WireWeaponAnchor { socket: anchor, offset: zero });
+    blade.trail = WireTrailSpec {
+        width: 0.20,
+        fade: 1.0,
+        max_points: 32,
+        ..WireTrailSpec::default()
+    };
+
+    let curve = [
+        [-3.0, -1.0],
+        [-2.0, -1.0],
+        [-1.25, -0.4],
+        [-0.25, 1.2],
+        [0.85, 1.55],
+        [2.1, 1.0],
+        [3.0, 0.0],
+    ];
+    for (axis, property) in ["translation_x", "translation_y"].into_iter().enumerate() {
+        let keys = curve
+            .iter()
+            .enumerate()
+            .map(|(frame, point)| PropertyKey {
+                time: Rational::new(frame as i128, 24).unwrap(),
+                value: PropertyValue::Float(point[axis]),
+                easing: Easing::Linear,
+            })
+            .collect();
+        scene
+            .nodes
+            .get_mut(&owner)
+            .unwrap()
+            .properties
+            .insert(property.into(), PropertyTrack { default: None, keys });
+    }
+    let card = NodeId::from_u128(554);
+    scene.nodes.insert(
+        card,
+        NodeData {
+            name: "foreground card".into(),
+            parent: None,
+            asset: Some(red),
+            properties: [
+                ("translation_x", -0.25),
+                ("translation_y", 1.2),
+                ("scale_x", 0.55),
+                ("scale_y", 0.60),
+                ("z", 2.0),
+            ]
+            .map(|(name, value)| {
+                (name.to_owned(), PropertyTrack::new(Some(PropertyValue::Float(value))))
+            })
+            .into(),
+        },
+    );
+
+    let export = |document: &anim_project::ProjectDocument, name: &str, range: &str| {
+        anim_project::save_atomic(document, &project).unwrap();
+        let out = root.path().join(format!("{name}.mov"));
+        let (ok, error) =
+            run_export_with_extent(&project, &out, range, ["128", "128"], &[]);
+        assert!(ok, "{error}");
+        decode_frames_rgba(&out)
+    };
+    let frame_bytes = 128 * 128 * 4;
+    let full = export(&doc, "trail-full", "0..7");
+    let partial = export(&doc, "trail-partial", "4..7");
+    assert_eq!(full.len(), frame_bytes * 7);
+    assert_eq!(&full[frame_bytes * 4..], partial);
+    let pixel = |movie: &[u8], x: f64, y: f64| {
+        let col = ((0.5 + x / 10.0) * 128.0).floor() as usize;
+        // The default export post chain maps positive scene Y to later rows.
+        let row = ((0.5 + y / 10.0) * 128.0).floor() as usize;
+        let offset = frame_bytes * 6 + (row * 128 + col) * 4;
+        <[u8; 4]>::try_from(&movie[offset..offset + 4]).unwrap()
+    };
+    let white = |p: [u8; 4]| p[0] > 130 && p[1] > 130 && p[2] > 130 && p[3] > 80;
+    let p = pixel(&full, -0.25, 1.2);
+    assert!(
+        p[0] > 145 && p[1] < 65 && p[2] < 65,
+        "the trail hid the foreground card: {p:?}"
+    );
+    assert!(white(pixel(&full, -2.0, -1.0)), "trail missing on its lower-left curve");
+    assert!(white(pixel(&full, 2.1, 1.0)), "trail missing on its upper-right curve");
+    assert!(!white(pixel(&full, 0.0, -0.5)), "trail drew outside the curve");
+
+    doc.scenes.get_mut(&sid).unwrap().nodes.remove(&card);
+    let revealed = export(&doc, "trail-revealed", "0..7");
+    assert!(
+        white(pixel(&revealed, -0.25, 1.2)),
+        "card location did not have a trail to cover"
+    );
+    let mut disabled = doc.clone();
+    disabled
+        .scenes
+        .get_mut(&sid)
+        .unwrap()
+        .combat
+        .weapons
+        .get_mut(&weapon)
+        .unwrap()
+        .trail
+        .enabled = false;
+    let off = export(&disabled, "trail-disabled", "0..7");
+    assert_eq!(swatch_count(&off[6 * frame_bytes..], |p| white(*p)), 0);
+    doc.scenes.get_mut(&sid).unwrap().combat.grips.get_mut(&grip).unwrap().offset.y = 1.0;
+    let shifted = export(&doc, "trail-shifted", "0..7");
+    assert!(white(pixel(&shifted, -2.0, 0.0)), "trail did not move with the grip offset");
+    assert!(!white(pixel(&shifted, -2.0, -1.0)), "trail remained at its old grip offset");
+}
+
 fn ffprobe_path() -> std::path::PathBuf {
     // The same binary anim_export resolves through config/default.toml; the test
     // names it directly rather than re-implementing that lookup.
     std::path::PathBuf::from("D:/ffmp/ffmpeg-9.0.2-essentials_build/bin/ffprobe.exe")
+}
+
+fn copy_dir_all(source: &Path, destination: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(destination)?;
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let target = destination.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir_all(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
 }
 
 /// The committed long-export fixture must be exactly what this file's generator
@@ -2288,93 +2832,6 @@ fn test_b_finger_pose_and_close_up_cel_survive_range_export() {
 }
 
 #[test]
-fn test_c_prop_and_trail_survive_mid_swing_export() {
-    use anim_test_support::TestSceneId::TestC;
-    let root = tempfile::tempdir().unwrap();
-    let project = benchmark_project(TestC);
-    let full = benchmark_export(&project, &root.path().join("full.mov"), "0..64", "none");
-    let range =
-        benchmark_export(&project, &root.path().join("swing.mov"), "26..45", "none");
-    assert_eq!(full.len(), 64 * BENCHMARK_FRAME_BYTES);
-    assert_eq!(&full[26 * BENCHMARK_FRAME_BYTES..45 * BENCHMARK_FRAME_BYTES], range);
-    let cyan = |p: &[u8; 4]| p[0] < 105 && p[1] > 155 && p[2] > 155 && p[3] > 192;
-    assert!(swatch_count(benchmark_frame(&full, 30), cyan) > 5, "prop missing in swing");
-
-    // The production particle material is white. Count it independently of
-    // the colored glove, grip and prop.
-    let trail = |p: &[u8; 4]| p[0] > 180 && p[1] > 180 && p[2] > 180 && p[3] > 192;
-    let count = |at| swatch_count(benchmark_frame(&full, at), trail);
-    assert_eq!(count(23), 0);
-    assert!(count(32) > 4, "trail is missing during the swing");
-    assert_eq!(count(48), 0, "expired trail particles are still visible");
-}
-
-#[test]
-fn test_e_cinematic_export_has_exact_streams_and_repeats() {
-    use anim_test_support::TestSceneId::TestE;
-    let root = tempfile::tempdir().unwrap();
-    let project = benchmark_project(TestE);
-    let first = root.path().join("first.mov");
-    let second = root.path().join("second.mov");
-    let video = benchmark_export(&project, &first, "0..240", "pcm");
-    let repeated = benchmark_export(&project, &second, "0..240", "pcm");
-    assert_eq!(video.len(), 240 * BENCHMARK_FRAME_BYTES);
-    assert!(video == repeated, "decoded cinematic pixels differ between exports");
-    let pcm = |path: &Path| {
-        let output = Command::new(ffmpeg_path())
-            .args(["-v", "error", "-i"])
-            .arg(path)
-            .args(["-map", "0:a:0", "-f", "s16le", "pipe:1"])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "could not decode {path:?}");
-        output.stdout
-    };
-    let samples = pcm(&first);
-    let bytes_per_frame = 2000 * 4;
-    assert_eq!(samples.len(), 240 * bytes_per_frame);
-    assert!(samples == pcm(&second), "cinematic PCM differs between exports");
-    let onset = 104 * bytes_per_frame;
-    let end = 116 * bytes_per_frame;
-    assert!(samples[..onset].iter().all(|&b| b == 0));
-    assert!(
-        samples[onset..onset + bytes_per_frame].iter().any(|&b| b != 0),
-        "no dialogue at its authored start time"
-    );
-    assert!(samples[end..].iter().all(|&b| b == 0));
-
-    let probe = Command::new(ffprobe_path())
-        .args([
-            "-v",
-            "error",
-            "-show_entries",
-            "stream=codec_type,sample_rate,channels",
-            "-of",
-            "json",
-        ])
-        .arg(&first)
-        .output()
-        .unwrap();
-    assert!(probe.status.success());
-    let probe: serde_json::Value = serde_json::from_slice(&probe.stdout).unwrap();
-    let streams = probe["streams"].as_array().unwrap();
-    assert_eq!(streams.len(), 2);
-    assert_eq!(streams[0]["codec_type"], "video");
-    assert_eq!(streams[1]["codec_type"], "audio");
-    assert_eq!(streams[1]["sample_rate"], "48000");
-    assert_eq!(streams[1]["channels"], 2);
-
-    let range_path = root.path().join("range.mov");
-    let range = benchmark_export(&project, &range_path, "106..118", "pcm");
-    assert_eq!(&video[106 * BENCHMARK_FRAME_BYTES..118 * BENCHMARK_FRAME_BYTES], range);
-    assert_eq!(&samples[106 * bytes_per_frame..118 * bytes_per_frame], pcm(&range_path));
-
-    let spark = |p: &[u8; 4]| p[0] > 180 && p[1] > 180 && p[2] > 180 && p[3] > 192;
-    assert_eq!(swatch_count(benchmark_frame(&video, 83), spark), 0);
-    assert!(swatch_count(benchmark_frame(&video, 92), spark) > 8, "spark burst missing");
-}
-
-#[test]
 fn task09_review_frames_reach_decoded_pixels() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let directory = tempfile::tempdir().unwrap();
@@ -2590,16 +3047,89 @@ fn task09_review_frames_reach_decoded_pixels() {
     );
 }
 
-fn copy_dir_all(source: &Path, destination: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(destination)?;
-    for entry in std::fs::read_dir(source)? {
-        let entry = entry?;
-        let target = destination.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copy_dir_all(&entry.path(), &target)?;
-        } else {
-            std::fs::copy(entry.path(), target)?;
-        }
-    }
-    Ok(())
+#[test]
+fn test_c_prop_and_trail_survive_mid_swing_export() {
+    use anim_test_support::TestSceneId::TestC;
+    let root = tempfile::tempdir().unwrap();
+    let project = benchmark_project(TestC);
+    let full = benchmark_export(&project, &root.path().join("full.mov"), "0..64", "none");
+    let range =
+        benchmark_export(&project, &root.path().join("swing.mov"), "26..45", "none");
+    assert_eq!(full.len(), 64 * BENCHMARK_FRAME_BYTES);
+    assert_eq!(&full[26 * BENCHMARK_FRAME_BYTES..45 * BENCHMARK_FRAME_BYTES], range);
+    let cyan = |p: &[u8; 4]| p[0] < 105 && p[1] > 155 && p[2] > 155 && p[3] > 192;
+    assert!(swatch_count(benchmark_frame(&full, 30), cyan) > 5, "prop missing in swing");
+
+    // The production particle material is white. Count it independently of
+    // the colored glove, grip and prop.
+    let trail = |p: &[u8; 4]| p[0] > 180 && p[1] > 180 && p[2] > 180 && p[3] > 192;
+    let count = |at| swatch_count(benchmark_frame(&full, at), trail);
+    assert_eq!(count(23), 0);
+    assert!(count(32) > 4, "trail is missing during the swing");
+    assert_eq!(count(48), 0, "expired trail particles are still visible");
+}
+
+#[test]
+fn test_e_cinematic_export_has_exact_streams_and_repeats() {
+    use anim_test_support::TestSceneId::TestE;
+    let root = tempfile::tempdir().unwrap();
+    let project = benchmark_project(TestE);
+    let first = root.path().join("first.mov");
+    let second = root.path().join("second.mov");
+    let video = benchmark_export(&project, &first, "0..240", "pcm");
+    let repeated = benchmark_export(&project, &second, "0..240", "pcm");
+    assert_eq!(video.len(), 240 * BENCHMARK_FRAME_BYTES);
+    assert!(video == repeated, "decoded cinematic pixels differ between exports");
+    let pcm = |path: &Path| {
+        let output = Command::new(ffmpeg_path())
+            .args(["-v", "error", "-i"])
+            .arg(path)
+            .args(["-map", "0:a:0", "-f", "s16le", "pipe:1"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "could not decode {path:?}");
+        output.stdout
+    };
+    let samples = pcm(&first);
+    let bytes_per_frame = 2000 * 4;
+    assert_eq!(samples.len(), 240 * bytes_per_frame);
+    assert!(samples == pcm(&second), "cinematic PCM differs between exports");
+    let onset = 104 * bytes_per_frame;
+    let end = 116 * bytes_per_frame;
+    assert!(samples[..onset].iter().all(|&b| b == 0));
+    assert!(
+        samples[onset..onset + bytes_per_frame].iter().any(|&b| b != 0),
+        "no dialogue at its authored start time"
+    );
+    assert!(samples[end..].iter().all(|&b| b == 0));
+
+    let probe = Command::new(ffprobe_path())
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_type,sample_rate,channels",
+            "-of",
+            "json",
+        ])
+        .arg(&first)
+        .output()
+        .unwrap();
+    assert!(probe.status.success());
+    let probe: serde_json::Value = serde_json::from_slice(&probe.stdout).unwrap();
+    let streams = probe["streams"].as_array().unwrap();
+    assert_eq!(streams.len(), 2);
+    assert_eq!(streams[0]["codec_type"], "video");
+    assert_eq!(streams[1]["codec_type"], "audio");
+    assert_eq!(streams[1]["sample_rate"], "48000");
+    assert_eq!(streams[1]["channels"], 2);
+
+    let range_path = root.path().join("range.mov");
+    let range = benchmark_export(&project, &range_path, "106..118", "pcm");
+    assert_eq!(&video[106 * BENCHMARK_FRAME_BYTES..118 * BENCHMARK_FRAME_BYTES], range);
+    assert_eq!(&samples[106 * bytes_per_frame..118 * bytes_per_frame], pcm(&range_path));
+
+    let spark = |p: &[u8; 4]| p[0] > 180 && p[1] > 180 && p[2] > 180 && p[3] > 192;
+    assert_eq!(swatch_count(benchmark_frame(&video, 83), spark), 0);
+    assert!(swatch_count(benchmark_frame(&video, 92), spark) > 8, "spark burst missing");
 }

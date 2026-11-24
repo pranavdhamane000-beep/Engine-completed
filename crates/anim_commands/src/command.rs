@@ -260,6 +260,64 @@ pub enum Command {
         socket_id: Uuid,
     },
 
+    // ------------------------------------------------------- combat (WP23 task 10)
+    /// Replace the entire CombatData section for a scene (atomic replace).
+    SetCombatData {
+        scene_id: SceneId,
+        data: anim_project::schema::combat::CombatData,
+    },
+    /// Replace a single combat sequence in a scene.
+    SetCombatSequence {
+        scene_id: SceneId,
+        sequence_id: Uuid,
+        sequence: anim_project::schema::combat::WireCombatSequence,
+    },
+    /// Remove a combat sequence from a scene.
+    RemoveCombatSequence {
+        scene_id: SceneId,
+        sequence_id: Uuid,
+    },
+    /// Add or update a weapon definition.
+    UpsertWeapon {
+        scene_id: SceneId,
+        weapon: anim_project::schema::combat::WireWeapon,
+    },
+    /// Remove a weapon definition.
+    RemoveWeapon {
+        scene_id: SceneId,
+        weapon_id: Uuid,
+    },
+    /// Add or update a grip definition.
+    UpsertGrip {
+        scene_id: SceneId,
+        grip: anim_project::schema::combat::WireGripDefinition,
+    },
+    /// Remove a grip definition.
+    RemoveGrip {
+        scene_id: SceneId,
+        grip_id: Uuid,
+    },
+    /// Add or update a weapon track.
+    UpsertWeaponTrack {
+        scene_id: SceneId,
+        track: anim_project::schema::combat::WireWeaponTrack,
+    },
+    /// Remove a weapon track.
+    RemoveWeaponTrack {
+        scene_id: SceneId,
+        weapon_id: Uuid,
+    },
+    /// Add or update a correction proposal.
+    UpsertCorrectionProposal {
+        scene_id: SceneId,
+        proposal: anim_project::schema::combat::WireRootCorrectionProposal,
+    },
+    /// Remove a correction proposal.
+    RemoveCorrectionProposal {
+        scene_id: SceneId,
+        proposal_id: Uuid,
+    },
+
     // ------------------------------------------------------- vfx (WP14)
     /// Attach a secondary motion chain to a scene.
     AttachSecondaryChain {
@@ -615,6 +673,18 @@ impl Command {
             Command::SetRootTransform { .. } => "set_root_transform",
             Command::AddSocket { .. } => "add_socket",
             Command::RemoveSocket { .. } => "remove_socket",
+            // ------------------------------------------------- combat (WP23 task 10)
+            Command::SetCombatData { .. } => "set_combat_data",
+            Command::SetCombatSequence { .. } => "set_combat_sequence",
+            Command::RemoveCombatSequence { .. } => "remove_combat_sequence",
+            Command::UpsertWeapon { .. } => "upsert_weapon",
+            Command::RemoveWeapon { .. } => "remove_weapon",
+            Command::UpsertGrip { .. } => "upsert_grip",
+            Command::RemoveGrip { .. } => "remove_grip",
+            Command::UpsertWeaponTrack { .. } => "upsert_weapon_track",
+            Command::RemoveWeaponTrack { .. } => "remove_weapon_track",
+            Command::UpsertCorrectionProposal { .. } => "upsert_correction_proposal",
+            Command::RemoveCorrectionProposal { .. } => "remove_correction_proposal",
             // ------------------------------------------------- vfx (WP14)
             Command::AttachSecondaryChain { .. } => "attach_secondary_chain",
             Command::DetachSecondaryChain { .. } => "detach_secondary_chain",
@@ -746,6 +816,9 @@ impl Command {
             Command::RemoveBlink { start } => {
                 crate::commands::face::remove_blink(txn, *start)
             }
+            Command::SetBlinkEpoch { epoch } => {
+                crate::commands::face::set_blink_epoch(txn, *epoch)
+            }
             Command::RegenerateBlinks { profile, blinks } => {
                 crate::commands::face::regenerate_blinks(txn, *profile, blinks.clone())
             }
@@ -795,34 +868,119 @@ impl Command {
                 })
             }
             Command::SetCharacterBinding { scene_id, owner, binding } => {
-                crate::commands::character::set_character_binding(txn, *scene_id, *owner, binding.clone())
+                crate::commands::character::set_character_binding(
+                    txn,
+                    *scene_id,
+                    *owner,
+                    binding.clone(),
+                )
             }
             Command::SetBoneControl { scene_id, owner, bone, property, key } => {
-                crate::commands::character::set_bone_control(txn, *scene_id, *owner, *bone, property.clone(), key.clone())
+                crate::commands::character::set_bone_control(
+                    txn,
+                    *scene_id,
+                    *owner,
+                    *bone,
+                    property.clone(),
+                    key.clone(),
+                )
             }
             Command::SetIkTarget { scene_id, owner, chain, key } => {
-                crate::commands::character::set_ik_target(txn, *scene_id, *owner, *chain, key.clone())
+                crate::commands::character::set_ik_target(
+                    txn,
+                    *scene_id,
+                    *owner,
+                    *chain,
+                    key.clone(),
+                )
             }
             Command::RemoveIkTarget { scene_id, owner, chain, at } => {
-                crate::commands::character::remove_ik_target(txn, *scene_id, *owner, *chain, *at)
+                crate::commands::character::remove_ik_target(
+                    txn, *scene_id, *owner, *chain, *at,
+                )
             }
             Command::SetIkFkBlend { scene_id, owner, chain, blend } => {
-                crate::commands::character::set_ik_fk_blend(txn, *scene_id, *owner, *chain, *blend)
+                crate::commands::character::set_ik_fk_blend(
+                    txn, *scene_id, *owner, *chain, *blend,
+                )
             }
             Command::SetContactLock { scene_id, owner, effector, lock } => {
-                crate::commands::character::set_contact_lock(txn, *scene_id, *owner, *effector, lock.clone())
+                crate::commands::character::set_contact_lock(
+                    txn,
+                    *scene_id,
+                    *owner,
+                    *effector,
+                    lock.clone(),
+                )
             }
             Command::SetRootTransform { scene_id, owner, position, rotation, depth } => {
-                crate::commands::character::set_root_transform(txn, *scene_id, *owner, *position, *rotation, *depth)
+                crate::commands::character::set_root_transform(
+                    txn, *scene_id, *owner, *position, *rotation, *depth,
+                )
             }
             Command::AddSocket { scene_id, owner, socket_id, socket } => {
-                crate::commands::character::add_socket(txn, *scene_id, *owner, *socket_id, socket.clone())
+                crate::commands::character::add_socket(
+                    txn,
+                    *scene_id,
+                    *owner,
+                    *socket_id,
+                    socket.clone(),
+                )
             }
             Command::RemoveSocket { scene_id, owner, socket_id } => {
-                crate::commands::character::remove_socket(txn, *scene_id, *owner, *socket_id)
+                crate::commands::character::remove_socket(
+                    txn, *scene_id, *owner, *socket_id,
+                )
             }
-            Command::SetBlinkEpoch { epoch } => {
-                crate::commands::face::set_blink_epoch(txn, *epoch)
+            Command::SetCombatData { scene_id, data } => {
+                crate::commands::combat::set_combat_data(txn, *scene_id, data.clone())
+            }
+            Command::SetCombatSequence { scene_id, sequence_id, sequence } => {
+                crate::commands::combat::set_combat_sequence(
+                    txn,
+                    *scene_id,
+                    *sequence_id,
+                    sequence.clone(),
+                )
+            }
+            Command::RemoveCombatSequence { scene_id, sequence_id } => {
+                crate::commands::combat::remove_combat_sequence(
+                    txn,
+                    *scene_id,
+                    *sequence_id,
+                )
+            }
+            Command::UpsertWeapon { scene_id, weapon } => {
+                crate::commands::combat::upsert_weapon(txn, *scene_id, weapon.clone())
+            }
+            Command::RemoveWeapon { scene_id, weapon_id } => {
+                crate::commands::combat::remove_weapon(txn, *scene_id, *weapon_id)
+            }
+            Command::UpsertGrip { scene_id, grip } => {
+                crate::commands::combat::upsert_grip(txn, *scene_id, grip.clone())
+            }
+            Command::RemoveGrip { scene_id, grip_id } => {
+                crate::commands::combat::remove_grip(txn, *scene_id, *grip_id)
+            }
+            Command::UpsertWeaponTrack { scene_id, track } => {
+                crate::commands::combat::upsert_weapon_track(txn, *scene_id, track.clone())
+            }
+            Command::RemoveWeaponTrack { scene_id, weapon_id } => {
+                crate::commands::combat::remove_weapon_track(txn, *scene_id, *weapon_id)
+            }
+            Command::UpsertCorrectionProposal { scene_id, proposal } => {
+                crate::commands::combat::upsert_correction_proposal(
+                    txn,
+                    *scene_id,
+                    proposal.clone(),
+                )
+            }
+            Command::RemoveCorrectionProposal { scene_id, proposal_id } => {
+                crate::commands::combat::remove_correction_proposal(
+                    txn,
+                    *scene_id,
+                    *proposal_id,
+                )
             }
             // ------------------------------------------------- vfx (WP14)
             Command::AttachSecondaryChain { scene_id, chain } => {

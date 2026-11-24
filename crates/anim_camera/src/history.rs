@@ -26,12 +26,7 @@ impl Default for CameraHistory {
 impl CameraHistory {
     /// Fresh session state: no valid history until first successful submission.
     pub fn fresh() -> Self {
-        Self {
-            epoch: 0,
-            valid: false,
-            previous_view_proj: None,
-            previous_pose: None,
-        }
+        Self { epoch: 0, valid: false, previous_view_proj: None, previous_pose: None }
     }
 
     /// Apply an invalidation reason. CameraCut additionally bumps the

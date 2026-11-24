@@ -552,9 +552,7 @@ fn jacobian_reports_honest_iterations_and_real_conflict_pairs() {
 // Task 05: full-body solve through the public dispatcher.
 // ---------------------------------------------------------------------------
 
-use anim_character::{
-    solve_full_body, RootTransform, Socket, SocketId, SocketKind,
-};
+use anim_character::{solve_full_body, RootTransform, Socket, SocketId, SocketKind};
 use anim_core::FramePos;
 
 fn full_body_state(

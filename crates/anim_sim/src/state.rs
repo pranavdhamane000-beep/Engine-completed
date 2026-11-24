@@ -99,6 +99,8 @@ pub struct SimState {
     /// Solved character frames, PRESENT ONLY for rig-bearing scenes. `None`
     /// encodes ZERO bytes in the checkpoint payload, keeping legacy digests.
     pub character: Option<Vec<crate::stages::character::CharacterFrame>>,
+    /// Combat is absent from the canonical payload of legacy scenes.
+    pub combat: Option<crate::stages::combat::CombatFrame>,
 }
 
 impl SimState {
@@ -119,6 +121,8 @@ pub struct SimulationFrame {
     pub bodies: Vec<BodyTransform>,
     /// Solved character frames at this tick (task 08); empty when no rig.
     pub characters: Vec<crate::stages::character::CharacterFrame>,
+    pub combat: Option<crate::stages::combat::CombatFrame>,
+    pub prop_trails: BTreeMap<NodeId, Vec<crate::stages::combat::PropTrailPoint>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -162,6 +166,8 @@ pub struct SimulationContext {
     pub checkpoint_cache: crate::checkpoint::CheckpointCache,
     /// Compiled character runtimes (immutable), built from the scene bindings.
     pub compiled_characters: Vec<crate::stages::character::CompiledCharacter>,
+    pub(crate) compiled_combat:
+        Option<std::sync::Arc<crate::stages::combat::CompiledCombat>>,
     initial: Option<SimState>,
 }
 
@@ -180,7 +186,6 @@ impl SimulationContext {
             document.frame_rate,
             settings.ticks_per_frame,
         )?;
-        let schedule = crate::events::TickSchedule::compile(&document, scene, clock)?;
         let mut compiled_characters = match document.scenes.get(&scene) {
             Some(s) => crate::stages::character::compile_all(s)
                 .map_err(|e| SimError::MissingInput(format!("character compile: {e}")))?,
@@ -192,6 +197,19 @@ impl SimulationContext {
             scene,
         )
         .map_err(|e| SimError::MissingInput(format!("character contacts: {e}")))?;
+        let compiled_combat = match document.scenes.get(&scene) {
+            Some(s) => {
+                crate::stages::combat::CompiledCombat::compile(s, document.frame_rate)?
+                    .map(std::sync::Arc::new)
+            }
+            None => None,
+        };
+        let schedule = crate::events::TickSchedule::compile_with_combat(
+            &document,
+            scene,
+            clock,
+            compiled_combat.as_deref(),
+        )?;
         Ok(Self {
             document,
             scene,
@@ -203,6 +221,7 @@ impl SimulationContext {
                 cache_capacity,
             ),
             compiled_characters,
+            compiled_combat,
             initial: None,
         })
     }
@@ -221,7 +240,9 @@ impl SimulationContext {
             Err(e) => return Err(SimError::MissingInput(format!("snapshot: {e}"))),
         };
         self.frame_cache = cache;
-        let state = initial_state(&snapshot, &self.schedule, self)?;
+        // Clone schedule to avoid borrow conflict with mutable self.
+        let schedule = self.schedule.clone();
+        let state = initial_state(&snapshot, &schedule, self)?;
         self.initial = Some(state.clone());
         Ok(state)
     }
@@ -234,8 +255,8 @@ impl SimulationContext {
 /// EVERY emitter, empty particles, cursor 0.
 pub fn initial_state(
     snapshot: &SceneSnapshot,
-    _schedule: &crate::events::TickSchedule,
-    context: &SimulationContext,
+    schedule: &crate::events::TickSchedule,
+    context: &mut SimulationContext,
 ) -> SimResult<SimState> {
     let clock = crate::clock::SimulationClock::new(
         context.document.frame_rate,
@@ -319,22 +340,29 @@ pub fn initial_state(
         face: None,
         gravity,
         character: None,
+        combat: None,
     };
     // At tick 0, solve the compiled characters once so frame 0 already has a
     // drawable pose (task 07 expected result).
     let mut state = state;
-    if !context.compiled_characters.is_empty() {
+    if let Some(combat) = context.compiled_combat.clone() {
+        let (frames, pose) =
+            crate::stages::combat::sample(&combat, context, state.tick, clock, None)?;
+        state.character = (!frames.is_empty()).then_some(frames);
+        state.combat = Some(pose);
+        crate::particles::spawn_contact_effects(&mut state, schedule, context)?;
+    } else if !context.compiled_characters.is_empty() {
         let fp = anim_core::FramePos::new(0, anim_core::Rational::zero()).unwrap();
-        let snapshot = anim_scene::SceneEvaluator::evaluate(
-            &context.document,
-            context.scene,
-            fp,
-        )
-        .map_err(|e| crate::error::SimError::MissingInput(format!("snapshot: {e}")))?;
+        let snapshot = context
+            .frame_cache
+            .get_or_evaluate(&context.document, context.scene, fp)
+            .map_err(|e| SimError::MissingInput(format!("snapshot: {e}")))?;
         let mut frames = Vec::with_capacity(context.compiled_characters.len());
         for c in &context.compiled_characters {
-            let frame = crate::stages::character::solve_frame(c, fp, &snapshot)
-                .map_err(|e| SimError::MissingInput(format!("character init solve: {e}")))?;
+            let frame =
+                crate::stages::character::solve_frame(c, fp, &snapshot).map_err(|e| {
+                    SimError::MissingInput(format!("character init solve: {e}"))
+                })?;
             frames.push(frame);
         }
         state.character = Some(frames);
@@ -377,7 +405,19 @@ pub fn extract_frame(state: &SimState) -> SimResult<SimulationFrame> {
         });
     }
     let characters = state.character.clone().unwrap_or_default();
-    Ok(SimulationFrame { tick: state.tick, particles, bodies, characters })
+    let prop_trails = crate::stages::combat::extract_trails(
+        state.combat.as_ref(),
+        state.clock,
+        state.tick,
+    )?;
+    Ok(SimulationFrame {
+        tick: state.tick,
+        particles,
+        bodies,
+        characters,
+        combat: state.combat.clone(),
+        prop_trails,
+    })
 }
 
 /// Deterministic particle id: BLAKE3 domain hash of (emitter, generation,

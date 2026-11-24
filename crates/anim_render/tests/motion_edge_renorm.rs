@@ -117,6 +117,8 @@ fn motion_blur_drops_out_of_frame_taps_and_renormalizes_weights() {
         revision: anim_core::Revision::FIRST,
         tick: anim_sim::SimTick(1),
         items: vec![white, black],
+        prop_trails: Default::default(),
+        meshes: Default::default(),
         camera: CameraMatrices::eval2d(None, f64::from(ASPECT)).expect("camera"),
         camera_id: None,
         cut: false,

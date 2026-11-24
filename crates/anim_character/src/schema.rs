@@ -57,14 +57,12 @@ impl RigDefinition {
             }
         }
 
-        let bone_ids: BTreeMap<BoneId, &Bone> = self.bones.iter().map(|b| (b.id, b)).collect();
+        let bone_ids: BTreeMap<BoneId, &Bone> =
+            self.bones.iter().map(|b| (b.id, b)).collect();
         for bone in &self.bones {
             if let Some(parent) = bone.parent {
                 if !bone_ids.contains_key(&parent) {
-                    return Err(CharError::MissingParent {
-                        bone: bone.id,
-                        parent,
-                    });
+                    return Err(CharError::MissingParent { bone: bone.id, parent });
                 }
             }
         }
@@ -122,9 +120,7 @@ pub fn default_humanoid_rig(id: RigDefinitionId) -> RigDefinition {
             None,
             LocalTransform::new(0.0, 0.0, 0.0, 1.0, 1.0, 0.0),
             0.0,
-            crate::limits::JointLimit::Ball {
-                cone_half_angle: 0.5,
-            },
+            crate::limits::JointLimit::Ball { cone_half_angle: 0.5 },
             true,
         ),
         Bone::new(
@@ -132,10 +128,7 @@ pub fn default_humanoid_rig(id: RigDefinitionId) -> RigDefinition {
             Some(root),
             LocalTransform::new(0.0, 5.0, 0.0, 1.0, 1.0, 0.0),
             5.0,
-            crate::limits::JointLimit::Revolute {
-                min: -0.3,
-                max: 0.3,
-            },
+            crate::limits::JointLimit::Revolute { min: -0.3, max: 0.3 },
             true,
         ),
         Bone::new(
@@ -143,10 +136,7 @@ pub fn default_humanoid_rig(id: RigDefinitionId) -> RigDefinition {
             Some(spine1),
             LocalTransform::new(0.0, 5.0, 0.0, 1.0, 1.0, 0.0),
             5.0,
-            crate::limits::JointLimit::Revolute {
-                min: -0.3,
-                max: 0.3,
-            },
+            crate::limits::JointLimit::Revolute { min: -0.3, max: 0.3 },
             true,
         ),
         Bone::new(
@@ -154,10 +144,7 @@ pub fn default_humanoid_rig(id: RigDefinitionId) -> RigDefinition {
             Some(spine2),
             LocalTransform::new(0.0, 5.0, 0.0, 1.0, 1.0, 0.0),
             3.0,
-            crate::limits::JointLimit::Revolute {
-                min: -0.8,
-                max: 0.8,
-            },
+            crate::limits::JointLimit::Revolute { min: -0.8, max: 0.8 },
             true,
         ),
         Bone::new(
@@ -165,9 +152,7 @@ pub fn default_humanoid_rig(id: RigDefinitionId) -> RigDefinition {
             Some(neck),
             LocalTransform::new(0.0, 3.0, 0.0, 1.0, 1.0, 0.0),
             2.0,
-            crate::limits::JointLimit::Ball {
-                cone_half_angle: 0.6,
-            },
+            crate::limits::JointLimit::Ball { cone_half_angle: 0.6 },
             true,
         ),
         Bone::new(
@@ -175,10 +160,7 @@ pub fn default_humanoid_rig(id: RigDefinitionId) -> RigDefinition {
             Some(spine2),
             LocalTransform::new(-2.0, 3.0, 0.0, 1.0, 1.0, 0.0),
             2.0,
-            crate::limits::JointLimit::Revolute {
-                min: -0.5,
-                max: 0.5,
-            },
+            crate::limits::JointLimit::Revolute { min: -0.5, max: 0.5 },
             true,
         ),
         Bone::new(
@@ -186,10 +168,7 @@ pub fn default_humanoid_rig(id: RigDefinitionId) -> RigDefinition {
             Some(l_clav),
             LocalTransform::new(-4.0, 0.0, 0.0, 1.0, 1.0, 0.0),
             8.0,
-            crate::limits::JointLimit::Revolute {
-                min: -2.0,
-                max: 1.5,
-            },
+            crate::limits::JointLimit::Revolute { min: -2.0, max: 1.5 },
             true,
         ),
         Bone::new(
@@ -197,10 +176,7 @@ pub fn default_humanoid_rig(id: RigDefinitionId) -> RigDefinition {
             Some(l_uparm),
             LocalTransform::new(-8.0, 0.0, 0.0, 1.0, 1.0, 0.0),
             7.0,
-            crate::limits::JointLimit::Revolute {
-                min: -0.1,
-                max: 2.5,
-            },
+            crate::limits::JointLimit::Revolute { min: -0.1, max: 2.5 },
             true,
         ),
         Bone::new(
@@ -208,9 +184,7 @@ pub fn default_humanoid_rig(id: RigDefinitionId) -> RigDefinition {
             Some(l_loarm),
             LocalTransform::new(-7.0, 0.0, 0.0, 1.0, 1.0, 0.0),
             2.0,
-            crate::limits::JointLimit::Ball {
-                cone_half_angle: 0.8,
-            },
+            crate::limits::JointLimit::Ball { cone_half_angle: 0.8 },
             true,
         ),
         Bone::new(
@@ -218,10 +192,7 @@ pub fn default_humanoid_rig(id: RigDefinitionId) -> RigDefinition {
             Some(spine2),
             LocalTransform::new(2.0, 3.0, 0.0, 1.0, 1.0, 0.0),
             2.0,
-            crate::limits::JointLimit::Revolute {
-                min: -0.5,
-                max: 0.5,
-            },
+            crate::limits::JointLimit::Revolute { min: -0.5, max: 0.5 },
             true,
         ),
         Bone::new(
@@ -229,10 +200,7 @@ pub fn default_humanoid_rig(id: RigDefinitionId) -> RigDefinition {
             Some(r_clav),
             LocalTransform::new(4.0, 0.0, 0.0, 1.0, 1.0, 0.0),
             8.0,
-            crate::limits::JointLimit::Revolute {
-                min: -1.5,
-                max: 2.0,
-            },
+            crate::limits::JointLimit::Revolute { min: -1.5, max: 2.0 },
             true,
         ),
         Bone::new(
@@ -240,10 +208,7 @@ pub fn default_humanoid_rig(id: RigDefinitionId) -> RigDefinition {
             Some(r_uparm),
             LocalTransform::new(8.0, 0.0, 0.0, 1.0, 1.0, 0.0),
             7.0,
-            crate::limits::JointLimit::Revolute {
-                min: -2.5,
-                max: 0.1,
-            },
+            crate::limits::JointLimit::Revolute { min: -2.5, max: 0.1 },
             true,
         ),
         Bone::new(
@@ -251,9 +216,7 @@ pub fn default_humanoid_rig(id: RigDefinitionId) -> RigDefinition {
             Some(r_loarm),
             LocalTransform::new(7.0, 0.0, 0.0, 1.0, 1.0, 0.0),
             2.0,
-            crate::limits::JointLimit::Ball {
-                cone_half_angle: 0.8,
-            },
+            crate::limits::JointLimit::Ball { cone_half_angle: 0.8 },
             true,
         ),
         Bone::new(
@@ -261,10 +224,7 @@ pub fn default_humanoid_rig(id: RigDefinitionId) -> RigDefinition {
             Some(root),
             LocalTransform::new(-1.5, -5.0, 0.0, 1.0, 1.0, 0.0),
             10.0,
-            crate::limits::JointLimit::Revolute {
-                min: -0.2,
-                max: 1.8,
-            },
+            crate::limits::JointLimit::Revolute { min: -0.2, max: 1.8 },
             true,
         ),
         Bone::new(
@@ -272,10 +232,7 @@ pub fn default_humanoid_rig(id: RigDefinitionId) -> RigDefinition {
             Some(l_thigh),
             LocalTransform::new(0.0, -10.0, 0.0, 1.0, 1.0, 0.0),
             9.0,
-            crate::limits::JointLimit::Revolute {
-                min: -0.1,
-                max: 0.0,
-            },
+            crate::limits::JointLimit::Revolute { min: -0.1, max: 0.0 },
             true,
         ),
         Bone::new(
@@ -283,10 +240,7 @@ pub fn default_humanoid_rig(id: RigDefinitionId) -> RigDefinition {
             Some(l_shin),
             LocalTransform::new(0.0, -9.0, 0.0, 1.0, 1.0, 0.0),
             3.0,
-            crate::limits::JointLimit::Revolute {
-                min: -0.5,
-                max: 0.5,
-            },
+            crate::limits::JointLimit::Revolute { min: -0.5, max: 0.5 },
             true,
         ),
         Bone::new(
@@ -294,10 +248,7 @@ pub fn default_humanoid_rig(id: RigDefinitionId) -> RigDefinition {
             Some(root),
             LocalTransform::new(1.5, -5.0, 0.0, 1.0, 1.0, 0.0),
             10.0,
-            crate::limits::JointLimit::Revolute {
-                min: -0.2,
-                max: 1.8,
-            },
+            crate::limits::JointLimit::Revolute { min: -0.2, max: 1.8 },
             true,
         ),
         Bone::new(
@@ -305,10 +256,7 @@ pub fn default_humanoid_rig(id: RigDefinitionId) -> RigDefinition {
             Some(r_thigh),
             LocalTransform::new(0.0, -10.0, 0.0, 1.0, 1.0, 0.0),
             9.0,
-            crate::limits::JointLimit::Revolute {
-                min: -0.1,
-                max: 0.0,
-            },
+            crate::limits::JointLimit::Revolute { min: -0.1, max: 0.0 },
             true,
         ),
         Bone::new(
@@ -316,10 +264,7 @@ pub fn default_humanoid_rig(id: RigDefinitionId) -> RigDefinition {
             Some(r_shin),
             LocalTransform::new(0.0, -9.0, 0.0, 1.0, 1.0, 0.0),
             3.0,
-            crate::limits::JointLimit::Revolute {
-                min: -0.5,
-                max: 0.5,
-            },
+            crate::limits::JointLimit::Revolute { min: -0.5, max: 0.5 },
             true,
         ),
     ];
@@ -341,9 +286,7 @@ pub fn default_humanoid_rig(id: RigDefinitionId) -> RigDefinition {
             SocketId::from_u128(3),
             head,
             LocalTransform::new(0.0, 1.5, 0.0, 1.0, 1.0, 0.0),
-            SocketKind::Face {
-                kind: FaceSocketKind::Head,
-            },
+            SocketKind::Face { kind: FaceSocketKind::Head },
         ),
         Socket::new(
             SocketId::from_u128(4),

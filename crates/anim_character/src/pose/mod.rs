@@ -101,6 +101,30 @@ pub fn mat_apply(m: &Matrix3, p: DVec2) -> DVec2 {
     )
 }
 
+/// Invert a 3×3 affine transform (row-major, `m[row][col]`).
+///
+/// Returns `None` for a non-finite matrix or a singular 2×2 linear part.
+/// Seeding a local control from authored worlds is exactly
+/// `inverse(rest) × inverse(parentWorld) × pivotWorld`, so the inverse is a
+/// checked primitive here rather than a silent division at each call site.
+pub fn invert_affine(m: &Matrix3) -> Option<Matrix3> {
+    if !m.iter().flatten().all(|v| v.is_finite()) {
+        return None;
+    }
+    let det = m[0][0] * m[1][1] - m[0][1] * m[1][0];
+    if !det.is_finite() || det.abs() <= 1e-12 {
+        return None;
+    }
+    let inv_det = 1.0 / det;
+    let a = m[1][1] * inv_det;
+    let b = -m[0][1] * inv_det;
+    let c = -m[1][0] * inv_det;
+    let d = m[0][0] * inv_det;
+    let tx = -(a * m[0][2] + b * m[1][2]);
+    let ty = -(c * m[0][2] + d * m[1][2]);
+    Some([[a, b, tx], [c, d, ty], [0.0, 0.0, 1.0]])
+}
+
 /// Decompose a T·R·S matrix back into (rotation, sx, sy, tx, ty),
 /// recovering the ANGLE from row 0/column 0 (c·sx, s·sx). Negative
 /// determinant reports sx ≥ 0 with sy negated (mirror convention);
@@ -255,12 +279,17 @@ pub fn world_to_matrix(w: &WorldTransform) -> Matrix3 {
 }
 
 fn matrix_to_world_transform(m: &Matrix3) -> WorldTransform {
+    matrix_to_world_transform_with_depth(m, 0.0)
+}
+
+/// Convert a row-major 3x3 affine matrix plus explicit depth to a WorldTransform.
+pub fn matrix_to_world_transform_with_depth(m: &Matrix3, depth: f64) -> WorldTransform {
     let (rotation, scale_x, scale_y, tx, ty) = decompose_trs(m);
     WorldTransform {
         translation: DVec2::new(tx, ty),
         rotation,
         scale: DVec2::new(scale_x, scale_y),
-        depth: 0.0,
+        depth,
     }
 }
 
@@ -354,15 +383,8 @@ mod tests {
         assert!((back.translation.y + 2.5).abs() < 1e-12);
     }
 
-    /// Two stacked quarter-turn TRS transforms compose to rotation π.
-    /// IMPORTANT convention fact (verified against the corrected math):
-    /// the layout is T·R·S — R·S = [[c·sx, −s·sy], [s·sx, c·sy]] — so
-    /// composing non-uniform scales CROSSES: sx_composed = sx·sy and
-    /// sy_composed = sy·sx (2·3 = 6 both ways here). Expecting sx·sx
-    /// would be the S·R convention, which this engine does NOT use
-    /// (anim_scene::hierarchy builds the same R·S shape).
     #[test]
-    fn rotated_parent_composition_is_hand_checkable() {
+    fn composition_applies_parent_after_child() {
         let quarter = std::f64::consts::FRAC_PI_2;
         let parent = WorldTransform {
             translation: DVec2::ZERO,
@@ -410,7 +432,7 @@ mod tests {
     /// test pins the convention: a translated parent must carry its
     /// child's translation.
     #[test]
-    fn composition_applies_parent_after_child() {
+    fn translation_then_rotation_carries_offset() {
         let parent = WorldTransform {
             translation: DVec2::new(5.0, 0.0),
             rotation: 0.0,

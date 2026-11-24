@@ -99,7 +99,7 @@ fn rigged_fixture(root: &Path) -> (std::path::PathBuf, anim_core::NodeId, anim_c
         rig_id: uuid::Uuid::from_u128(900),
         root: root_j,
         bones: BTreeMap::new(), sockets: BTreeMap::new(), bindings: BTreeMap::new(),
-        chains: BTreeMap::new(), targets: BTreeMap::new(), contacts: BTreeMap::new(),
+        chains: BTreeMap::new(), targets: BTreeMap::new(), contacts: BTreeMap::new(), pelvis_correction_limit_world: 0.0,
         mechanic: None,
     };
     let bone = |parent: Option<u128>, x: f64, len: f64, deform: bool| CharacterBone {

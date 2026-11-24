@@ -29,7 +29,7 @@ use anim_project::schema::face_rig::{
     FaceChannelId, FaceRig, FaceRigId, FaceZone, FACE_RIG_VERSION,
 };
 use anim_project::schema::face_timeline::{
-    ActingLane, ActingLaneId, FaceKeyframe, FaceTimeline, FACE_TIMELINE_VERSION,
+    ActingLane, ActingLaneId, FaceKeyframe, FaceTimeline,
 };
 use anim_project::ProjectDocument;
 

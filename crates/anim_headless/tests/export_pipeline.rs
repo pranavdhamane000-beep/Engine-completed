@@ -2373,3 +2373,233 @@ fn test_e_cinematic_export_has_exact_streams_and_repeats() {
     assert_eq!(swatch_count(benchmark_frame(&video, 83), spark), 0);
     assert!(swatch_count(benchmark_frame(&video, 92), spark) > 8, "spark burst missing");
 }
+
+#[test]
+fn task09_review_frames_reach_decoded_pixels() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let directory = tempfile::tempdir().unwrap();
+    let project = root.join("benchmarks/scenes/level3_walk_jump_landing/project.anim.json");
+    let output = directory.path().join("task09.mov");
+    let export = |project: &Path, output: &Path, frames: &str| {
+        Command::new(env!("CARGO_BIN_EXE_anim_headless"))
+            .current_dir(&root)
+            .args(["export", "--project"])
+            .arg(project)
+            .arg("--output")
+            .arg(output)
+            .arg("--frames")
+            .arg(frames)
+            .args([
+                "--width",
+                "1920",
+                "--height",
+                "1080",
+                "--codec",
+                "prores-mov",
+                "--quality",
+                "high",
+                "--alpha",
+                "keep",
+                "--audio",
+                "none",
+                "--timeout",
+                "600",
+                "--overwrite",
+            ])
+            .output()
+            .unwrap()
+    };
+    let exported = export(&project, &output, "0..120");
+    assert!(
+        exported.status.success(),
+        "Task 09 export failed: {}",
+        String::from_utf8_lossy(&exported.stderr)
+    );
+    let probe = Command::new(ffprobe_path())
+        .args([
+            "-v",
+            "error",
+            "-count_frames",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=nb_read_frames,avg_frame_rate",
+            "-of",
+            "json",
+        ])
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(probe.status.success(), "{}", String::from_utf8_lossy(&probe.stderr));
+    let probe: serde_json::Value = serde_json::from_slice(&probe.stdout).unwrap();
+    assert_eq!(probe["streams"][0]["nb_read_frames"].as_str(), Some("120"));
+    assert_eq!(probe["streams"][0]["avg_frame_rate"].as_str(), Some("24/1"));
+
+    let decoded = Command::new(ffmpeg_path())
+        .args(["-v", "error", "-i"])
+        .arg(&output)
+        .args([
+            "-vf",
+            "select=eq(n\\,2)+eq(n\\,15)+eq(n\\,30)+eq(n\\,86)+eq(n\\,96)+eq(n\\,118)",
+            "-fps_mode",
+            "passthrough",
+            "-pix_fmt",
+            "rgba",
+            "-f",
+            "rawvideo",
+            "pipe:1",
+        ])
+        .output()
+        .unwrap();
+    assert!(decoded.status.success(), "{}", String::from_utf8_lossy(&decoded.stderr));
+    const WIDTH: usize = 1920;
+    const HEIGHT: usize = 1080;
+    const FRAME_BYTES: usize = WIDTH * HEIGHT * 4;
+    let (frames, tail) = decoded.stdout.as_chunks::<FRAME_BYTES>();
+    assert!(tail.is_empty(), "decoded Task 09 frames have {} trailing bytes", tail.len());
+    assert_eq!(
+        frames.len(),
+        6,
+        "exact planted/passing/running/airborne/touchdown/recovered frames"
+    );
+
+    let vertical_bounds = |frame: &[u8]| {
+        let mut top = HEIGHT;
+        let mut bottom = 0usize;
+        let mut opaque = 0usize;
+        for (index, pixel) in frame.as_chunks::<4>().0.iter().enumerate() {
+            if pixel[3] > 32 {
+                let y = index / WIDTH;
+                top = top.min(y);
+                bottom = bottom.max(y);
+                opaque += 1;
+            }
+        }
+        assert!(
+            opaque > 10_000,
+            "review frame is blank or nearly blank: {opaque} opaque pixels"
+        );
+        (top, bottom)
+    };
+    let bounds: Vec<_> = frames.iter().map(|frame| vertical_bounds(frame)).collect();
+    for (label, (top, _)) in
+        ["planted", "passing", "running", "airborne", "touchdown", "recovered"]
+            .into_iter()
+            .zip(bounds.iter())
+    {
+        assert!(*top > 0, "{label}: artwork touches the top edge");
+    }
+    for (label, index) in [("planted", 0), ("passing", 1), ("running", 2), ("touchdown", 4)]
+    {
+        assert!(
+            bounds[index].1 >= 792,
+            "{label}: no sole reaches the 1080p ground line: {:?}",
+            bounds[index]
+        );
+    }
+    assert!(
+        bounds[3].1 <= 768,
+        "airborne: sole fails to clear the ground line: {:?}",
+        bounds[3]
+    );
+    for left in 0..frames.len() {
+        for right in left + 1..frames.len() {
+            assert_ne!(
+                frames[left], frames[right],
+                "review frames {left} and {right} are identical"
+            );
+        }
+    }
+
+    let decode_one = |path: &Path| {
+        let decoded = Command::new(ffmpeg_path())
+            .args(["-v", "error", "-i"])
+            .arg(path)
+            .args([
+                "-fps_mode",
+                "passthrough",
+                "-pix_fmt",
+                "rgba",
+                "-f",
+                "rawvideo",
+                "pipe:1",
+            ])
+            .output()
+            .unwrap();
+        assert!(decoded.status.success(), "{}", String::from_utf8_lossy(&decoded.stderr));
+        assert_eq!(decoded.stdout.len(), FRAME_BYTES);
+        decoded.stdout
+    };
+    let range_output = directory.path().join("task09_frame86.mov");
+    let range_export = export(&project, &range_output, "86..87");
+    assert!(
+        range_export.status.success(),
+        "Task 09 range export failed: {}",
+        String::from_utf8_lossy(&range_export.stderr)
+    );
+    let range_frame = decode_one(&range_output);
+    assert_eq!(
+        range_frame.as_slice(),
+        frames[3],
+        "range export must preserve source frame 86 exactly"
+    );
+
+    let copied_scene = directory.path().join("task09_scene");
+    copy_dir_all(&root.join("benchmarks/scenes/level3_walk_jump_landing"), &copied_scene)
+        .unwrap();
+    let mutated_project = copied_scene.join("project.anim.json");
+    let mut mutated =
+        anim_project::load_document(&mutated_project).expect("mutated fixture");
+    let mut removed = false;
+    for scene in mutated.scenes.values_mut() {
+        let art = scene
+            .nodes
+            .iter()
+            .find(|(_, node)| node.name == "foot_near")
+            .map(|(id, _)| *id);
+        if let Some(art) = art {
+            for binding in scene.characters.values_mut() {
+                if binding.bindings.remove(&art).is_some() {
+                    removed = true;
+                    break;
+                }
+            }
+        }
+        if removed {
+            break;
+        }
+    }
+    assert!(removed, "near-foot artwork binding must exist in the fixture");
+    std::fs::write(
+        &mutated_project,
+        anim_project::canonical_json(&mutated).expect("serialize mutated fixture"),
+    )
+    .unwrap();
+    let mutated_output = directory.path().join("task09_unbound.mov");
+    let mutated_export = export(&mutated_project, &mutated_output, "86..87");
+    assert!(
+        mutated_export.status.success(),
+        "Task 09 unbound export failed: {}",
+        String::from_utf8_lossy(&mutated_export.stderr)
+    );
+    let mutated_frame = decode_one(&mutated_output);
+    assert_ne!(
+        mutated_frame.as_slice(),
+        range_frame.as_slice(),
+        "removing the near-foot binding must change production pixels"
+    );
+}
+
+fn copy_dir_all(source: &Path, destination: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(destination)?;
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let target = destination.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir_all(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}

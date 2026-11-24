@@ -251,8 +251,7 @@ impl ActionAwareCameraPlanner {
         _events: &[crate::SceneEvent],
     ) -> crate::error::CameraResult<DryRunResult> {
         Err(crate::error::CameraError::Unsupported(
-            "dry_run requires scene queries and the planner implementation (see ADR-0022)"
-                .into(),
+            "dry_run requires scene queries and the planner implementation (see ADR-0022)".into(),
         ))
     }
 
@@ -274,17 +273,15 @@ impl ActionAwareCameraPlanner {
     }
 
     /// Set manual override protecting a camera channel (spec §31 Interfaces).
-    pub fn set_override(
-        &mut self,
-        keyframe: OverrideKeyframe,
-    ) -> crate::error::CameraResult<()> {
+    pub fn set_override(&mut self, keyframe: OverrideKeyframe) -> crate::error::CameraResult<()> {
         self.overrides.insert(keyframe.id, keyframe);
         Ok(())
     }
 
     /// Clear manual override for a shot and field (spec §31 Interfaces).
     pub fn clear_override(&mut self, shot_id: ShotId, field: OverrideField) {
-        self.overrides.retain(|_, k| !(k.shot_id == shot_id && k.field == field));
+        self.overrides
+            .retain(|_, k| !(k.shot_id == shot_id && k.field == field));
     }
 
     /// Full re-plan: regenerate all segments from scratch (spec §31 Interfaces).
@@ -314,8 +311,7 @@ impl ActionAwareCameraPlanner {
         _processor: &mut crate::CommandProcessor,
     ) -> crate::error::CameraResult<()> {
         Err(crate::error::CameraError::Unsupported(
-            "replan_from requires the incremental planner implementation (see ADR-0022)"
-                .into(),
+            "replan_from requires the incremental planner implementation (see ADR-0022)".into(),
         ))
     }
 
@@ -328,8 +324,7 @@ impl ActionAwareCameraPlanner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CameraId, FramePos};
-    use anim_core::Rational;
+    use crate::CameraId;
 
     #[test]
     fn distance_level_multiplier() {
@@ -349,10 +344,8 @@ mod tests {
 
     #[test]
     fn planner_new() {
-        let planner = ActionAwareCameraPlanner::new(
-            CameraId::from_u64(1),
-            ChoreographyConfig::default(),
-        );
+        let planner =
+            ActionAwareCameraPlanner::new(CameraId::from_u64(1), ChoreographyConfig::default());
         assert_eq!(planner.camera_id, CameraId::from_u64(1));
         assert!(planner.segments.is_empty());
     }

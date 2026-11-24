@@ -8,7 +8,6 @@
 use anim_character::face::{
     channel_id, select_face_cel, select_face_cel_with_fallback, viseme_channel_map,
     viseme_to_channels, ChannelWeights, COARTICULATION_NEXT_WEIGHT,
-    COARTICULATION_PREV_WEIGHT,
 };
 use anim_core::FramePos;
 use anim_project::import::{

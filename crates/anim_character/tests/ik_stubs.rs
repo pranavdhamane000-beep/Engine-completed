@@ -16,11 +16,9 @@ fn solve_full_body_no_chains_yields_rest_fk() {
 
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let r: CharResult<anim_character::ResolvedCharacter> = solve_full_body(&state, at);
-        assert!(r.is_ok(), "solve_full_body with no chains must resolve, got {r:?}");
-        r.unwrap()
+        r.expect("solve_full_body with no chains must resolve")
     }));
-    assert!(caught.is_ok(), "solve_full_body still panics");
-    let resolved = caught.unwrap();
+    let resolved = caught.expect("solve_full_body still panics");
 
     assert_eq!(resolved.skeleton_id, rig.id);
     assert_eq!(resolved.frame, at);
@@ -51,7 +49,9 @@ fn solve_full_body_bad_chain_weight_refuses_typed() {
             id: chain_id,
             bones: vec![b1, b2],
             effector: eff,
-            solver: SolverKind::TwoBone { pole: anim_character::ik::two_bone::PoleSource::AuthoredSign(1) },
+            solver: SolverKind::TwoBone {
+                pole: anim_character::ik::two_bone::PoleSource::AuthoredSign(1),
+            },
             blend: 1.0,
         },
     );
@@ -67,7 +67,10 @@ fn solve_full_body_bad_chain_weight_refuses_typed() {
 
     let at = FramePos::new(0, Rational::zero()).unwrap();
     let result = solve_full_body(&state, at);
-    assert!(matches!(result, Err(CharError::NonFinite { .. })), "negative weight must refuse typed: {result:?}");
+    assert!(
+        matches!(result, Err(CharError::NonFinite { .. })),
+        "negative weight must refuse typed: {result:?}"
+    );
 
     // The caller's state is unchanged (transactional).
     assert_eq!(state.active_chains.len(), 1);

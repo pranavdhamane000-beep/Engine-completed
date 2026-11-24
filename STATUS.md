@@ -75,9 +75,9 @@ _Source of truth for "where we are". Updated at the END of every work step._
 
 ---
 
-## Snapshot (updated: 2026-11-23, close of WP23 blueprint Tasks 01–04; HEAD `1138bdd`)
+## Snapshot (updated: 2026-11-24, WP23 blueprint Tasks 01–09 committed)
 
-**WP23 Blueprint Tasks 01–04 complete.** Authored camera tracks → headless export (E3) → baseline recorded → dependency cycle broken → character binding schema saved → character commands implemented (all with exact inverses).
+**WP23 Blueprint Tasks 01–09 are committed.** Tasks 01–08 were already committed; Task 09 contact acceptance is committed here but remains uncertified pending the full release gate and human review.
 
 | Task | Status | Commit | Evidence |
 |------|--------|--------|----------|
@@ -85,16 +85,21 @@ _Source of truth for "where we are". Updated at the END of every work step._
 | 02. Break dependency cycle | ✅ | `62f51eb` | `FaceStreamState` moved to `anim_project::schema::face_blink`; `anim_character`/`anim_combat` no longer depend on `anim_sim`; 426 tests pass; checkpoint bytes identical |
 | 03. Character binding schema | ✅ | `9e45bce` | `CharacterBinding` in `anim_project::schema::character`; 10 acceptance tests pass; pre-feature docs round-trip byte-identically |
 | 04. Character commands | ✅ | `1138bdd` | 9 JSON-dispatchable commands with exact inverses; `cargo test --locked -p anim_commands --test character_commands` = 9/9 pass |
+| 05. Pure full-body solve | ✅ | `940b448` | `solve_full_body` implemented; `ik_truth` 16 + `ik_stubs` 2 tests; all 4 solver kinds (TwoBone, FABRIK, CCD, JacobianDLS) |
+| 06. Ground contact + stabilization | ✅ | `d8dcb85` | `GroundPlane`, `GroundContact`, cumulative bounded pelvis correction and inferred two-bone re-solve in `stabilize_contacts`; `ground_contact` 12 tests pass |
+| 07. Sim tick solve + checkpoint | ✅ | `252c73f` | `anim_sim` character stage; `anim_sim` 55 tests; determinism pin `56b867728e31809b...` unchanged |
+| 08. Rigid bone attachment to artwork | ✅ | `77db7ec` | `CharacterFrame.world_affines`, `draw_bones.rs` rigid_attachment + apply_character_attachments; decoded-pixel test `rig_pixel.rs` passes; plant proof |
+| 09. Locomotion → contact acceptance scene | ✅ acceptance complete | HEAD | 15 articulated bones / 26 art bindings, ten heel/toe contact spans, 384 airborne target keys; `character_acceptance` 9/9; 480-tick trace max stance residual `0.000108 px`, min flight clearance `2.281350 px`; production export proves 120 frames at 24 fps, exact frame-86 mapping and binding-to-pixel causality; not committed or full-gate certified |
 
-**Workspace status:** All non-GPU suites green. 2 GPU golden tests (`higher_layer_paints_over_lower_layer`, `output_transfer_runs_exactly_once_for_srgb_and_manual`) fail because the adapter probe now selects `IntegratedGpu (Intel)` instead of the required `DiscreteGpu (NVIDIA RTX 3050 A)` — pre-existing environment issue, not a code regression. Clippy 44 == ceiling. `cargo check --workspace --all-targets` clean.
+**Workspace status:** Full workspace tests report 1467 passed / 0 failed / 3 ignored. Forced Clippy is 17 warning lines against the unchanged ceiling of 44. Dead surface measures 2721 / 1236 / 1395 / 90, weak assertions remain within every ceiling, and release-gate SelfTest passes.
 
-**Key findings:** 
-- Apex clipping at frame 86 (head y=0) remains from baseline; zero headroom at jump apex
-- `FaceStreamState` relocation verified byte-identical checkpoint payloads (`eeee333cf10d...`)
-- Character binding schema validates tree structure, positive lengths, solver params, foot-only contacts, cross-character pivot uniqueness
-- Character commands: 9/9 tests pass after fixing nil-binding-insertion on removal and wrong inverse variants for socket add/remove
+**Key findings:**
+- Task 09 uses 15 articulated bones / 26 artwork bindings, ten measured heel/toe contact spans, 384 airborne targets and valid phase-linked bakes.
+- The 480-tick trace measures max stance residual `0.000108 px`, min flight clearance `2.281350 px`, and landing recovery at frames 96/104/118.
+- Production export verifies 120 frames at 24 fps, exact frame-86 range mapping and binding-to-pixel causality.
+- Public `stabilize_contacts` now enforces a cumulative pelvis budget and re-solves inferred two-bone chains.
 
-**Next:** Task 05 (pure full-body solve).
+**Next:** Task 10 (persist authored combat choreography and attachments).
 
 ## Snapshot (historical — 2026-11-17, end of WP22 Tier 3 blind-spot closure pass; all numbers re-measured at commit 446913b — ADR-0023. **10 of 11 Tier-3 items CLOSED; T3.goldens is OPEN and re-queued. Single writer from 2026-11-17: the user stopped the concurrent sessions.**)
 

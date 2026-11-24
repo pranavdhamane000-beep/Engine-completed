@@ -56,7 +56,12 @@ impl Socket {
         local: crate::pose::LocalTransform,
         kind: SocketKind,
     ) -> Self {
-        Self { id, bone, local, kind }
+        Self {
+            id,
+            bone,
+            local,
+            kind,
+        }
     }
 
     pub fn validate(&self, skeleton: &Skeleton) -> CharResult<()> {
@@ -71,7 +76,9 @@ pub fn resolve_socket(
     _skeleton: &Skeleton,
     socket: &Socket,
 ) -> CharResult<WorldTransform> {
-    let bone_world = world.get(socket.bone).ok_or(CharError::BoneNotFound(socket.bone))?;
+    let bone_world = world
+        .get(socket.bone)
+        .ok_or(CharError::BoneNotFound(socket.bone))?;
     let socket_local = socket.local;
 
     let m_bone = crate::pose::world_to_matrix(bone_world);
@@ -110,7 +117,6 @@ mod tests {
     use crate::schema::default_humanoid_rig;
     use crate::skeleton::Skeleton;
     use crate::RigDefinitionId;
-    use glam::DVec2;
 
     #[test]
     fn socket_resolve_works() {
@@ -132,7 +138,7 @@ mod tests {
 
     #[test]
     fn socket_validation_catches_bad_bone() {
-        let mut socket = Socket::new(
+        let socket = Socket::new(
             SocketId::from_u128(99),
             crate::BoneId::from_u128(999),
             crate::pose::LocalTransform::identity(),

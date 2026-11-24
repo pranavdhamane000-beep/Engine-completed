@@ -181,11 +181,17 @@ impl SimulationContext {
             settings.ticks_per_frame,
         )?;
         let schedule = crate::events::TickSchedule::compile(&document, scene, clock)?;
-        let compiled_characters = match document.scenes.get(&scene) {
+        let mut compiled_characters = match document.scenes.get(&scene) {
             Some(s) => crate::stages::character::compile_all(s)
                 .map_err(|e| SimError::MissingInput(format!("character compile: {e}")))?,
             None => Vec::new(),
         };
+        crate::stages::character::prepare_contacts(
+            &mut compiled_characters,
+            &document,
+            scene,
+        )
+        .map_err(|e| SimError::MissingInput(format!("character contacts: {e}")))?;
         Ok(Self {
             document,
             scene,
@@ -319,9 +325,15 @@ pub fn initial_state(
     let mut state = state;
     if !context.compiled_characters.is_empty() {
         let fp = anim_core::FramePos::new(0, anim_core::Rational::zero()).unwrap();
+        let snapshot = anim_scene::SceneEvaluator::evaluate(
+            &context.document,
+            context.scene,
+            fp,
+        )
+        .map_err(|e| crate::error::SimError::MissingInput(format!("snapshot: {e}")))?;
         let mut frames = Vec::with_capacity(context.compiled_characters.len());
         for c in &context.compiled_characters {
-            let frame = crate::stages::character::solve_frame(c, fp)
+            let frame = crate::stages::character::solve_frame(c, fp, &snapshot)
                 .map_err(|e| SimError::MissingInput(format!("character init solve: {e}")))?;
             frames.push(frame);
         }

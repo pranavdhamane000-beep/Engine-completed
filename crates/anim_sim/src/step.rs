@@ -47,15 +47,21 @@ pub fn step_once(
     // position from the clock and solve every compiled rig. The result is a
     // thin PartialEq packet stored on the state and included in checkpoints.
     if !context.compiled_characters.is_empty() {
-        let n = state.clock.ticks_per_frame as i64;
-        let frame = state.clock.tick_to_frame(state.tick);
-        let subframe_num = state.tick.0.rem_euclid(n);
-        let subframe = anim_core::Rational::new(subframe_num as i128, n as i128).unwrap_or_else(|_| anim_core::Rational::zero());
-        let fp = anim_core::FramePos::new(frame, subframe)
-            .unwrap_or_else(|_| state.clock.frame_start_position(frame).unwrap());
+        let solve_tick = SimTick(state.tick.0 + 1);
+        let fp = state
+            .clock
+            .frame_rate
+            .frame_containing(state.clock.time_of_tick(solve_tick)?)
+            .map_err(|e| crate::error::SimError::TickOverflow(e.to_string()))?;
+        let snapshot = anim_scene::SceneEvaluator::evaluate(
+            &context.document,
+            context.scene,
+            fp,
+        )
+        .map_err(|e| crate::error::SimError::MissingInput(format!("snapshot: {e}")))?;
         let mut frames = Vec::with_capacity(context.compiled_characters.len());
         for c in &context.compiled_characters {
-            let frame = crate::stages::character::solve_frame(c, fp)
+            let frame = crate::stages::character::solve_frame(c, fp, &snapshot)
                 .map_err(|e| crate::error::SimError::MissingInput(format!("character solve: {e}")))?;
             frames.push(frame);
         }

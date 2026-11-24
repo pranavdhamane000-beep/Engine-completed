@@ -7,11 +7,10 @@
 
 use std::collections::BTreeMap;
 
-use anim_core::{FramePos, FrameRate, MechanicInstanceId, NodeId, ProjectId, Rational, SceneId};
+use anim_core::{FramePos, FrameRate, NodeId, ProjectId, SceneId};
 use anim_project::schema::character::*;
-use anim_project::schema::camera::AuthoredCamera;
 use anim_project::{
-    load_document, parse_document, save_atomic, ProjectDocument, SceneData, SceneMarker,
+    load_document, save_atomic, ProjectDocument, SceneData,
 };
 use uuid::Uuid;
 
@@ -86,13 +85,13 @@ fn valid_nonconsecutive_uuids_passes() {
     let mut binding = CharacterBinding {
         version: CHARACTER_SCHEMA_VERSION,
         rig_id: Uuid::from_u128(0xBEEF_0000_0000_0000_0000_0000_0000_0001),
-        root: root,
+        root,
         bones: BTreeMap::new(),
         sockets: BTreeMap::new(),
         bindings: BTreeMap::new(),
         chains: BTreeMap::new(),
         targets: BTreeMap::new(),
-        contacts: BTreeMap::new(),
+        contacts: BTreeMap::new(), pelvis_correction_limit_world: 0.0,
         mechanic: None,
     };
 
@@ -149,7 +148,7 @@ fn valid_nonconsecutive_uuids_passes() {
     if let Err(ref e) = result {
         eprintln!("Validation error: {e}");
     }
-    assert!(result.is_ok());
+    result.expect("valid nonconsecutive UUID fixture");
 }
 
 #[test]
@@ -175,7 +174,7 @@ fn missing_bone_parent_fails() {
         bindings: BTreeMap::new(),
         chains: BTreeMap::new(),
         targets: BTreeMap::new(),
-        contacts: BTreeMap::new(),
+        contacts: BTreeMap::new(), pelvis_correction_limit_world: 0.0,
         mechanic: None,
     };
 
@@ -216,7 +215,7 @@ fn cyclic_bone_fails() {
         bindings: BTreeMap::new(),
         chains: BTreeMap::new(),
         targets: BTreeMap::new(),
-        contacts: BTreeMap::new(),
+        contacts: BTreeMap::new(), pelvis_correction_limit_world: 0.0,
         mechanic: None,
     };
 
@@ -256,7 +255,7 @@ fn zero_segment_on_active_chain_fails() {
         bindings: BTreeMap::new(),
         chains: BTreeMap::new(),
         targets: BTreeMap::new(),
-        contacts: BTreeMap::new(),
+        contacts: BTreeMap::new(), pelvis_correction_limit_world: 0.0,
         mechanic: None,
     };
 
@@ -289,7 +288,7 @@ fn duplicate_pivot_ownership_fails() {
     let owner1 = pivot(0x5000);
     let owner2 = pivot(0x5001);
     for o in [owner1, owner2] {
-        sc.nodes.insert(o, anim_project::NodeData { name: format!("o{}", o.0.as_u128()).into(), parent: None, asset: None, properties: BTreeMap::new() });
+        sc.nodes.insert(o, anim_project::NodeData { name: format!("o{}", o.0.as_u128()), parent: None, asset: None, properties: BTreeMap::new() });
     }
     let shared = pivot(0x5100);
     sc.nodes.insert(shared, anim_project::NodeData { name: "shared".into(), parent: Some(owner1), asset: None, properties: BTreeMap::new() });
@@ -303,7 +302,7 @@ fn duplicate_pivot_ownership_fails() {
         bindings: BTreeMap::new(),
         chains: BTreeMap::new(),
         targets: BTreeMap::new(),
-        contacts: BTreeMap::new(),
+        contacts: BTreeMap::new(), pelvis_correction_limit_world: 0.0,
         mechanic: None,
     };
     b1.bones.insert(shared, bone(None, rest(0.0, 0.0, 0.0, 0.0), 5.0, WireJointLimit::Fixed, false));
@@ -317,7 +316,7 @@ fn duplicate_pivot_ownership_fails() {
         bindings: BTreeMap::new(),
         chains: BTreeMap::new(),
         targets: BTreeMap::new(),
-        contacts: BTreeMap::new(),
+        contacts: BTreeMap::new(), pelvis_correction_limit_world: 0.0,
         mechanic: None,
     };
     b2.bones.insert(shared, bone(None, rest(0.0, 0.0, 0.0, 0.0), 5.0, WireJointLimit::Fixed, false));
@@ -354,7 +353,7 @@ fn reversed_target_keys_fails() {
         bindings: BTreeMap::new(),
         chains: BTreeMap::new(),
         targets: BTreeMap::new(),
-        contacts: BTreeMap::new(),
+        contacts: BTreeMap::new(), pelvis_correction_limit_world: 0.0,
         mechanic: None,
     };
 
@@ -412,7 +411,7 @@ fn bad_solver_params_fail() {
         bindings: BTreeMap::new(),
         chains: BTreeMap::new(),
         targets: BTreeMap::new(),
-        contacts: BTreeMap::new(),
+        contacts: BTreeMap::new(), pelvis_correction_limit_world: 0.0,
         mechanic: None,
     };
 
@@ -439,6 +438,55 @@ fn bad_solver_params_fail() {
 }
 
 #[test]
+fn invalid_pelvis_correction_limit_is_rejected() {
+    let mut sc = scene("pelvis_limit");
+    let owner = pivot(0x9000);
+    let root = pivot(0x9001);
+    sc.nodes.insert(
+        owner,
+        anim_project::NodeData {
+            name: "owner".into(),
+            parent: None,
+            asset: None,
+            properties: BTreeMap::new(),
+        },
+    );
+    sc.nodes.insert(
+        root,
+        anim_project::NodeData {
+            name: "root".into(),
+            parent: Some(owner),
+            asset: None,
+            properties: BTreeMap::new(),
+        },
+    );
+    let mut binding = CharacterBinding {
+        version: CHARACTER_SCHEMA_VERSION,
+        rig_id: Uuid::from_u128(0x9002),
+        root,
+        bones: BTreeMap::new(),
+        sockets: BTreeMap::new(),
+        bindings: BTreeMap::new(),
+        chains: BTreeMap::new(),
+        targets: BTreeMap::new(),
+        contacts: BTreeMap::new(),
+        pelvis_correction_limit_world: -0.1,
+        mechanic: None,
+    };
+    binding.bones.insert(
+        root,
+        bone(None, rest(0.0, 0.0, 0.0, 0.0), 0.0, WireJointLimit::Fixed, false),
+    );
+    sc.characters.insert(owner, binding);
+    let mut doc = base_doc();
+    let scene_id = SceneId::from_u128(0x9003);
+    doc.scenes.insert(scene_id, sc);
+    let error = anim_project::validate_document(&doc).expect_err("negative pelvis limit");
+    assert!(error.to_string().contains("pelvis correction limit"), "{error}");
+}
+
+
+#[test]
 fn wrong_foot_contact_fails() {
     let mut sc = scene("wrong_foot");
     let owner = pivot(0x8000);
@@ -462,7 +510,7 @@ fn wrong_foot_contact_fails() {
         bindings: BTreeMap::new(),
         chains: BTreeMap::new(),
         targets: BTreeMap::new(),
-        contacts: BTreeMap::new(),
+        contacts: BTreeMap::new(), pelvis_correction_limit_world: 0.0,
         mechanic: None,
     };
 
@@ -517,11 +565,11 @@ fn pre_feature_document_roundtrips_byte_identical() {
 
     let dir = tempfile::tempdir().unwrap();
     let dest = dir.path().join("project.anim.json");
-    let r1 = save_atomic(&doc, &dest).unwrap();
+    let _r1 = save_atomic(&doc, &dest).unwrap();
     let bytes1 = std::fs::read(&dest).unwrap();
 
     let reopened = load_document(&dest).unwrap();
-    let r2 = save_atomic(&reopened, &dest).unwrap();
+    let _r2 = save_atomic(&reopened, &dest).unwrap();
     let bytes2 = std::fs::read(&dest).unwrap();
 
     assert_eq!(bytes1, bytes2, "pre-feature document must round-trip byte-identically");
@@ -563,13 +611,13 @@ fn valid_fixture_saves_and_loads() {
     let mut binding = CharacterBinding {
         version: CHARACTER_SCHEMA_VERSION,
         rig_id: Uuid::from_u128(0xBEEF_0000_0000_0000_0000_0000_0000_0010),
-        root: root,
+        root,
         bones: BTreeMap::new(),
         sockets: BTreeMap::new(),
         bindings: BTreeMap::new(),
         chains: BTreeMap::new(),
         targets: BTreeMap::new(),
-        contacts: BTreeMap::new(),
+        contacts: BTreeMap::new(), pelvis_correction_limit_world: 0.0,
         mechanic: None,
     };
 
@@ -634,13 +682,13 @@ fn valid_fixture_saves_and_loads() {
     // Save and reopen
     let dir = tempfile::tempdir().unwrap();
     let dest = dir.path().join("project.anim.json");
-    let r1 = save_atomic(&doc, &dest).unwrap();
+    let _r1 = save_atomic(&doc, &dest).unwrap();
     let bytes1 = std::fs::read(&dest).unwrap();
 
     let reopened = load_document(&dest).unwrap();
-    let r2 = save_atomic(&reopened, &dest).unwrap();
+    let _r2 = save_atomic(&reopened, &dest).unwrap();
     let bytes2 = std::fs::read(&dest).unwrap();
 
     assert_eq!(bytes1, bytes2, "fixture document must round-trip byte-identically");
-    assert!(anim_project::validate_document(&reopened).is_ok());
+    anim_project::validate_document(&reopened).expect("reopened fixture must validate");
 }

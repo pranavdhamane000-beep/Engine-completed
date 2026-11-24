@@ -523,7 +523,7 @@ pub fn solution_viseme(solution: &crate::face::FaceSolution) -> Option<VisemeId>
 mod tests {
     use super::*;
     use anim_project::schema::expression_library::ExpressionPresetId;
-    use anim_project::schema::face_rig::{FaceChannel, FaceZone};
+    use anim_project::schema::face_rig::FaceZone;
     use anim_project::schema::face_timeline::FaceKeyframe;
 
     fn timeline_with_keys() -> FaceTimeline {

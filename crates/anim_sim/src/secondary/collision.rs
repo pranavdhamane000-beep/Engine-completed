@@ -67,7 +67,7 @@ mod tests {
         // Node at (0,0), circle at (1,0) radius 2 → node is inside
         let result = check_node_collision(&node, &collision);
         assert!(result.is_some());
-        let (normal, depth) = result.unwrap();
+        let (_normal, depth) = result.unwrap();
         assert!(depth > 0.0);
     }
 

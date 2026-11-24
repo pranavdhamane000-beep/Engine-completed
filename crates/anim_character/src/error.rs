@@ -42,17 +42,23 @@ pub enum CharError {
 
     /// IK target unreachable — clamped to nearest reach.
     #[error("IK target unreachable for chain {chain}: requested {requested:.6}, max reach {max_reach:.6}")]
-    IkUnreachable { chain: IkChainId, requested: f64, max_reach: f64 },
+    IkUnreachable {
+        chain: IkChainId,
+        requested: f64,
+        max_reach: f64,
+    },
 
     /// IK singular — increased damping or fallback.
     #[error("IK singular for chain {chain}: {detail}")]
     IkSingular { chain: IkChainId, detail: String },
 
     /// Joint limit conflict.
-    #[error(
-        "limit conflict on bone {bone}: requested {requested:.6}, clamped to {clamped:.6}"
-    )]
-    LimitConflict { bone: BoneId, requested: f64, clamped: f64 },
+    #[error("limit conflict on bone {bone}: requested {requested:.6}, clamped to {clamped:.6}")]
+    LimitConflict {
+        bone: BoneId,
+        requested: f64,
+        clamped: f64,
+    },
 
     /// IK diverged — reverted to last bounded pose.
     #[error("IK diverged for chain {chain} after {iterations} iterations: reverted to last bounded pose")]
@@ -108,7 +114,6 @@ pub enum CharError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use anim_core::NodeId;
 
     #[test]
     fn error_messages_contain_ids() {

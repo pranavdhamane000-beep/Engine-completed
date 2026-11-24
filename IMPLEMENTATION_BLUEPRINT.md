@@ -157,7 +157,7 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 
 **Evidence:** Committed as `77db7ec` (foundation was `a1c4c69`). The solve now reaches pixels on the restored RTX 3050 A (`DiscreteGpu` rank 0, Vulkan); the workspace is green at 1453 tests including the two previously red golden tests. `CharacterFrame` carries `world_affines` (rotation, sx, sy, tx, ty, depth per bone) in the gated 0xF2 checkpoint block; `SimulationFrame` carries the solved packets. `draw_bones.rs` provides `rigid_attachment()` (solvedPivot × inverse(authoredPivot) × authoredArt, full affine, identity oracle, non-invertible pivot refused), `character_affine_to_mat4()` and `apply_character_attachments()` (per-item substitution, dual-ownership refusal, unbound props untouched). `execution.rs` applies attachments after `extract_frame_with_camera` and before the face deform/cel chain so depth/z is retained. New decoded-pixel acceptance test `crates/anim_headless/tests/rig_pixel.rs`: a two-phase rig where only the IK target changes; the bound cyan marker moves with the solved joint while the magenta prop stays fixed. Plant proof: disabling the sim pose lookup (`if false && …`) leaves the marker identical in both phases (23.5 vs 23.5) and fails the assertion — the complete-when evidence. `cargo test --locked --workspace` = 1453 passed, 0 failed.
 
-## 09. Convert the existing locomotion project to a contact acceptance scene
+## 09. Convert the existing locomotion project to a contact acceptance scene ✅ ACCEPTANCE COMPLETE 2026-11-24 (committed; certification pending)
 
 1. **Objective.** Make the supplied rig exercise the production solver through walk, run, takeoff, flight and landing.
 2. **Prerequisites.** 08.
@@ -168,6 +168,17 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 7. **Verification.** `cargo test --locked -p anim_test_support --test character_clip regenerate_clip_fixture -- --ignored`; `cargo test --locked -p anim_test_support --test character_clip`; review git diff for only expected generated changes. Test removing one lock, moving one target and removing one leg binding separately.
 8. **Expected result.** Builder reproduces committed artifacts, animation travels, pixels and trace distinguish grounded from airborne intervals.
 9. **Complete when** A reviewer can point to an exact planted, passing, running, airborne, touchdown and recovered frame.
+
+**Evidence (committed 2026-11-24; not full-gate certified):**
+- 15 articulated bones and 26 artwork bindings; decorative panels bind to their nearest articulated ancestor and alternate foot pictures bind to the base foot.
+- Segment lengths point from each bone head to its child joint. Ten half-open contact spans (five heel, five toe) use offsets measured from the bottommost opaque sole pixels; 384 frame/subframe airborne targets are sampled at four canonical ticks per frame.
+- Runtime contacts acquire a world pin at span start, persist it through `[start,end)`, and release exactly at the end. Reach-aware pelvis correction is bounded at 1.0 world unit; setting the limit to zero breaks the landing contact. The public `stabilize_contacts` API now enforces a cumulative pelvis budget and re-solves inferred two-bone contact chains.
+- Every span has a real Walk bake with non-empty keys/contact proposals. An independent re-bake reproduces the stored digest, keys, root motion and exact Contact-phase coverage.
+- `character_acceptance`: 9/9 pass. The 480-tick trace measured maximum stance residual `0.000108 px`, minimum flight clearance `2.281350 px`, and landing pelvis `0.761673 → 0.100000 → 0.001274` at frames 96/104/118.
+- Exact review frames are 2 planted, 15 passing, 30 running, 86 airborne, 96 touchdown and 118 recovered. The production export verifies 120 decoded frames at 24 fps, all six review frames, byte-exact frame-86 range mapping, and a pixel change when the near-foot binding is removed.
+- Removing one contact span changes exactly that pin, moving one airborne target moves the solved foot, removing one leg binding leaves its art authored, and the zero-correction plant fails independently.
+- Regression suites: `ground_contact` 12, `ik_truth` 16, `character_commands` 10, `character_schema` 13, `character_replay` 6, `combat_replay` 13 and `skin_reference` 8 — all pass. `character_clip` is 5 passed / 1 ignored regeneration test; the Task 09 decoded-pixel export test passes.
+- Workspace `cargo check --locked --workspace --all-targets` passes; full workspace tests report 1467 passed / 0 failed / 3 ignored. Task 09-owned files are format-clean; workspace `cargo fmt --all -- --check` still reports 25 inherited combat/skinning/render files. Forced workspace Clippy exits 0 with 17 warning lines, below the 44-warning release ceiling. Dead surface measures 2721 / 1236 / 1395 / 90 (identity holds), the weak-assertion register is 71 across 12 crates at or below every ceiling, and `tools/verify_release.ps1 -SelfTest` passes. Task 09 is committed here but remains uncertified pending the full release gate and human review.
 
 ## 10. Persist authored choreography and attachments
 

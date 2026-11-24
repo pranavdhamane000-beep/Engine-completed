@@ -414,15 +414,18 @@ dependencies = [
 name = "anim_test_support"
 version = "0.1.0"
 dependencies = [
+ "anim_actions",
  "anim_assets",
  "anim_character",
  "anim_core",
  "anim_project",
  "anim_render",
  "anim_scene",
+ "anim_sim",
  "ash",
  "blake3",
  "bytemuck",
+ "glam",
  "hound",
  "pollster",
  "rubato",
@@ -431,6 +434,7 @@ dependencies = [
  "symphonia",
  "tempfile",
  "thiserror 2.0.21",
+ "uuid",
  "wgpu",
  "windows 0.62.2",
 ]

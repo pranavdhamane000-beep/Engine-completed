@@ -16,6 +16,14 @@
 #   * an entry HERE that no longer orphaned fails the gate, so the register must
 #     be pruned and can only shrink deliberately.
 #
+# Measured 2026-11-24 with: tools/verify_release.ps1 -DeadSurfaceReport (WP23 Task 09 committed snapshot)
+#   declared pub items      2721
+#   consumed cross-crate    1236
+#   internal-only           1395
+#   orphans (this file)      90
+# Identity: 1236 + 1395 + 90 = 2721. Orphan-name diff from the prior register:
+# removed anim_actions::error_count, anim_character::resolve_all_sockets and
+# anim_character::stabilize_contacts because the Task 09 snapshot consumes them.
 # Measured 2026-11-22 with: tools/verify_release.ps1 -DeadSurfaceReport (WP23 E4-a, authored character clip)
 #   declared pub items      2662
 #   consumed cross-crate    1188
@@ -375,7 +383,6 @@
 #     first real consumers those two planner APIs ever had.
 anim_actions::contact_end
 anim_actions::contact_phase
-anim_actions::error_count
 anim_actions::from_name
 anim_actions::is_clean
 anim_actions::library_json
@@ -410,10 +417,8 @@ anim_character::lane_envelope_weighted
 anim_character::link_length
 anim_character::pair_asymmetry
 anim_character::project_to_plane
-anim_character::resolve_all_sockets
 anim_character::sides_are_mirrored
 anim_character::solution_viseme
-anim_character::stabilize_contacts
 anim_character::validate_fixations
 anim_character::viseme_id
 anim_character::with_locals

@@ -552,7 +552,9 @@ fn jacobian_reports_honest_iterations_and_real_conflict_pairs() {
 // Task 05: full-body solve through the public dispatcher.
 // ---------------------------------------------------------------------------
 
-use anim_character::{solve_full_body, ContactLock, RootTransform, Socket, SocketId, SocketKind};
+use anim_character::{
+    solve_full_body, RootTransform, Socket, SocketId, SocketKind,
+};
 use anim_core::FramePos;
 
 fn full_body_state(
@@ -610,7 +612,8 @@ fn full_body_all_four_solver_kinds_run() {
                 weight: 1.0,
             }],
         );
-        let r = solve_full_body(&state, frame()).unwrap_or_else(|e| panic!("{kind:?}: {e}"));
+        let r =
+            solve_full_body(&state, frame()).unwrap_or_else(|e| panic!("{kind:?}: {e}"));
         assert_eq!(r.world_pose.len(), state.skeleton.len());
         assert_eq!(r.frame, frame());
     }
@@ -638,11 +641,7 @@ fn full_body_reaches_target_and_is_transactional() {
     );
     let before = state.current_pose.clone();
     let r = solve_full_body(&state, frame()).expect("solve");
-    let achieved = r
-        .world_pose
-        .get(bid(B_E))
-        .expect("effector")
-        .translation;
+    let achieved = r.world_pose.get(bid(B_E)).expect("effector").translation;
     let reached = (achieved - target_pos).length();
     assert!(reached < 1e-4, "effector should reach target, residual {reached}");
     assert_eq!(state.current_pose.locals, before.locals, "input state must be unchanged");
@@ -735,23 +734,23 @@ fn full_body_weight_aggregation_sockets_and_unreachable() {
     unreachable.active_chains.get_mut(&IkChainId::from_u128(0x2b00)).unwrap().solver =
         SolverKind::Fabrik { tolerance: 1e-4 };
     let r2 = solve_full_body(&unreachable, frame()).expect("unreachable still finite");
-    assert!(r2.diagnostics.iter().any(|d| matches!(d, IkDiagnostic::Unreachable { .. }))
-        || r2.world_pose.get(bid(B_E)).unwrap().translation.x.is_finite());
+    assert!(
+        r2.diagnostics.iter().any(|d| matches!(d, IkDiagnostic::Unreachable { .. }))
+            || r2.world_pose.get(bid(B_E)).unwrap().translation.x.is_finite()
+    );
 }
 
 /// A rotated/translated owner maps world targets into rig-local and the final
 /// world includes the owner transform exactly once.
 #[test]
 fn full_body_owner_root_transform() {
-    let root = RootTransform {
-        position: DVec2::new(10.0, -5.0),
-        rotation: 0.6,
-        depth: 3.0,
-    };
+    let root =
+        RootTransform { position: DVec2::new(10.0, -5.0), rotation: 0.6, depth: 3.0 };
     // Compute the world head of bone A under the root, then aim at a point a
     // little to the right of it in WORLD space.
     let skeleton = arm_rig(3.0, JointLimit::Free, false);
-    let rig_head = fk_eval_world(&skeleton, &Pose::new()).unwrap().get(bid(B_A)).unwrap().translation;
+    let rig_head =
+        fk_eval_world(&skeleton, &Pose::new()).unwrap().get(bid(B_A)).unwrap().translation;
     let c = root.rotation.cos();
     let s = root.rotation.sin();
     let world_head = DVec2::new(
@@ -805,7 +804,8 @@ fn full_body_both_pole_signs() {
                 weight: 1.0,
             }],
         );
-        let r = solve_full_body(&state, frame()).unwrap_or_else(|e| panic!("sign {sign}: {e}"));
+        let r =
+            solve_full_body(&state, frame()).unwrap_or_else(|e| panic!("sign {sign}: {e}"));
         assert!(r.world_pose.get(bid(B_E)).unwrap().translation.x.is_finite());
     }
 }
@@ -831,11 +831,16 @@ fn full_body_contact_pin_overrides_target() {
         ContactLock {
             active: true,
             world_pin: pin,
+            sole_offset: glam::DVec2::ZERO,
+            orientation: 0.0,
             release: anim_character::LockRelease::Manual,
             bone: bid(B_E),
         },
     );
     let r = solve_full_body(&state, frame()).expect("solve");
     let achieved = r.world_pose.get(bid(B_E)).unwrap().translation;
-    assert!((achieved - pin).length() < 1e-3, "pin must override target: {achieved} vs {pin}");
+    assert!(
+        (achieved - pin).length() < 1e-3,
+        "pin must override target: {achieved} vs {pin}"
+    );
 }

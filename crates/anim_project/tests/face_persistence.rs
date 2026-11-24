@@ -17,7 +17,7 @@ use anim_project::schema::face_rig::{
     FaceChannel, FaceChannelId, FaceRig, FaceRigId, FaceZone, FACE_RIG_VERSION,
 };
 use anim_project::schema::face_timeline::{
-    ActingLane, ActingLaneId, FaceKeyframe, FaceTimeline, FACE_TIMELINE_VERSION,
+    ActingLane, ActingLaneId, FaceKeyframe, FaceTimeline,
 };
 use anim_project::{
     canonical_json, document_hash, load_document, parse_document, save_atomic,

@@ -8,7 +8,7 @@
 mod common;
 
 use anim_actions::library::MechanicLibrary;
-use anim_actions::types::{ActionPhaseLeg, MechanicKind, ParamsMap};
+use anim_actions::types::{MechanicKind, ParamsMap};
 use anim_actions::{bake_digest, bake_mechanic, phases, resolve_action_phase};
 use anim_core::MechanicInstanceId;
 use anim_core::Rational;

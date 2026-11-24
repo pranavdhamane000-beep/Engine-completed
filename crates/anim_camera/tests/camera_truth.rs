@@ -260,7 +260,6 @@ use anim_core::FrameRate;
 use anim_project::{ProjectDocument, SceneData};
 use anim_scene::SceneEvaluator;
 use anim_sim::clock::SimTick;
-use std::sync::Arc;
 
 fn fp(frame: i64) -> CamFramePos {
     CamFramePos::new(frame, Rational::zero()).expect("valid frame pos")

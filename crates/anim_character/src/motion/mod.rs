@@ -107,12 +107,19 @@ impl GroundContact {
         plane: GroundPlane,
         release: LockRelease,
     ) -> CharResult<Self> {
-        if !ankle_world.x.is_finite() || !ankle_world.y.is_finite()
-            || !orientation.is_finite() || !sole_offset.x.is_finite() || !sole_offset.y.is_finite()
+        if !ankle_world.x.is_finite()
+            || !ankle_world.y.is_finite()
+            || !orientation.is_finite()
+            || !sole_offset.x.is_finite()
+            || !sole_offset.y.is_finite()
         {
             return Err(CharError::NonFinite {
                 context: format!("ground contact acquisition for bone {bone}"),
-                value: ankle_world.x + ankle_world.y + orientation + sole_offset.x + sole_offset.y,
+                value: ankle_world.x
+                    + ankle_world.y
+                    + orientation
+                    + sole_offset.x
+                    + sole_offset.y,
             });
         }
         if !matches!(release, LockRelease::Frame(_) | LockRelease::Manual) {
@@ -159,14 +166,36 @@ impl GroundContact {
 #[derive(Debug, Clone)]
 pub struct ContactLock {
     pub active: bool,
+    /// World-space sole/contact pin, not the ankle target.
     pub world_pin: DVec2,
+    /// Effector-local offset from ankle to the pinned contact point.
+    pub sole_offset: DVec2,
+    /// Desired world-space effector orientation while planted.
+    pub orientation: f64,
     pub release: LockRelease,
     pub bone: BoneId,
 }
 
 impl ContactLock {
     pub fn new(bone: BoneId, world_pin: DVec2) -> Self {
-        Self { active: true, world_pin, release: LockRelease::Manual, bone }
+        Self {
+            active: true,
+            world_pin,
+            sole_offset: DVec2::ZERO,
+            orientation: 0.0,
+            release: LockRelease::Manual,
+            bone,
+        }
+    }
+
+    pub fn released_at(&self, at: anim_core::FramePos) -> CharResult<bool> {
+        match self.release {
+            LockRelease::Frame(frame) => Ok(at >= frame),
+            LockRelease::Manual => Ok(false),
+            LockRelease::Condition(_) => Err(CharError::InvalidRigDefinition(
+                "named contact release condition has no authored event mapping".into(),
+            )),
+        }
     }
 }
 
@@ -236,7 +265,11 @@ pub fn stabilize_contacts(
             "pelvis stabilization limit must be finite and non-negative".into(),
         ));
     }
+    if pelvis_limit == 0.0 {
+        return Ok(());
+    }
 
+    let mut remaining = pelvis_limit;
     let mut stabilized = pose.clone();
     let mut best = stabilized.clone();
     let mut best_residual = f64::INFINITY;
@@ -251,7 +284,8 @@ pub fn stabilize_contacts(
         for (bone_id, contact) in contacts.iter().filter(|(_, c)| c.active) {
             let bone_world =
                 world.get(*bone_id).ok_or(CharError::BoneNotFound(*bone_id))?;
-            let sole = bone_world.translation + rotate(bone_world.rotation, contact.sole_offset);
+            let sole =
+                bone_world.translation + rotate(bone_world.rotation, contact.sole_offset);
             let residual = (sole - contact.pin).length();
             max_residual = max_residual.max(residual);
 
@@ -275,25 +309,109 @@ pub fn stabilize_contacts(
             break;
         }
 
-        // Average, cap by the authored pelvis limit, apply to the pelvis root
-        // (the first bone of any locked chain's skeleton root).
+        // Average, cap by the REMAINING authored pelvis budget, apply to the
+        // pelvis root, then re-solve any inferable two-bone contact chain.
         let mut displacement = sum / (count as f64);
         let dlen = displacement.length();
-        if dlen > pelvis_limit && dlen > 0.0 {
-            displacement *= pelvis_limit / dlen;
+        if dlen > remaining && dlen > 0.0 {
+            displacement *= remaining / dlen;
         }
         if !apply_pelvis_translation(skeleton, &mut stabilized, displacement)? {
             break;
         }
-        // Re-solve locked chains against their pin-derived ankle targets.
-        for (_bone, contact) in contacts.iter().filter(|(_, c)| c.active) {
-            // Chain lookup is done by the caller through solve_full_body; here
-            // we only move the root, so link lengths remain unchanged.
-            let _ = contact;
+        remaining -= displacement.length();
+        for (bone, contact) in contacts.iter().filter(|(_, c)| c.active) {
+            solve_contact_chain(skeleton, &mut stabilized, *bone, contact)?;
+        }
+        if remaining <= crate::solver_constants::STABILIZATION_TOLERANCE {
+            break;
         }
     }
 
+    let final_residual = contact_residual(skeleton, &stabilized, contacts)?;
+    if final_residual < best_residual {
+        best = stabilized;
+    }
     *pose = best;
+    Ok(())
+}
+
+fn contact_residual(
+    skeleton: &Skeleton,
+    pose: &crate::pose::Pose,
+    contacts: &BTreeMap<BoneId, GroundContact>,
+) -> CharResult<f64> {
+    let world = crate::fk_eval_world(skeleton, pose)?;
+    let mut max_residual = 0.0f64;
+    for (bone, contact) in contacts.iter().filter(|(_, contact)| contact.active) {
+        let effector = world.get(*bone).ok_or(CharError::BoneNotFound(*bone))?;
+        let sole = effector.translation + rotate(effector.rotation, contact.sole_offset);
+        max_residual = max_residual.max((sole - contact.pin).length());
+    }
+    Ok(max_residual)
+}
+
+fn inferred_contact_chain(
+    skeleton: &Skeleton,
+    effector: BoneId,
+) -> CharResult<Option<crate::IkChain>> {
+    let Some(middle) = skeleton.parent(effector)? else {
+        return Ok(None);
+    };
+    let Some(proximal) = skeleton.parent(middle)? else {
+        return Ok(None);
+    };
+    if skeleton.bone(proximal)?.length <= 0.0 || skeleton.bone(middle)?.length <= 0.0 {
+        return Ok(None);
+    }
+    Ok(Some(crate::IkChain {
+        id: crate::IkChainId::from_u128(effector.0 .0.as_u128()),
+        bones: vec![proximal, middle],
+        effector,
+        solver: crate::SolverKind::TwoBone {
+            pole: crate::ik::two_bone::PoleSource::AuthoredSign(1),
+        },
+        blend: 1.0,
+    }))
+}
+
+fn solve_contact_chain(
+    skeleton: &Skeleton,
+    pose: &mut crate::pose::Pose,
+    effector: BoneId,
+    contact: &GroundContact,
+) -> CharResult<()> {
+    let Some(chain) = inferred_contact_chain(skeleton, effector)? else {
+        return Ok(());
+    };
+    let target = crate::IkTarget {
+        chain: chain.id,
+        position: contact.ankle_target(contact.orientation),
+        orientation: contact.orientation,
+        weight: 1.0,
+    };
+    let mut diagnostics = Vec::new();
+    crate::ik::solve_two_bone(
+        skeleton,
+        pose,
+        &chain,
+        &target,
+        &mut diagnostics,
+        crate::ik::two_bone::PoleSource::AuthoredSign(1),
+    )?;
+    if let Some(parent) = skeleton.bone(effector)?.parent {
+        let world = crate::fk_eval_world(skeleton, pose)?;
+        let parent_world = world.get(parent).ok_or(CharError::BoneNotFound(parent))?;
+        if let Some(local) = pose.get(effector).copied() {
+            let mut updated = local;
+            updated.rotation = crate::normalize_angle(
+                contact.orientation
+                    - parent_world.rotation
+                    - skeleton.bone(effector)?.rest.rotation,
+            );
+            pose.set(effector, updated);
+        }
+    }
     Ok(())
 }
 
@@ -308,7 +426,8 @@ fn apply_pelvis_translation(
         Some(r) => r,
         None => return Ok(false),
     };
-    let mut local = pose.get(root).copied().unwrap_or_else(crate::pose::LocalTransform::identity);
+    let mut local =
+        pose.get(root).copied().unwrap_or_else(crate::pose::LocalTransform::identity);
     local.translation += delta;
     pose.set(root, local);
     Ok(true)
@@ -322,10 +441,7 @@ fn rotate(orientation: f64, v: DVec2) -> DVec2 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pose::Pose;
-    use crate::schema::default_humanoid_rig;
-    use crate::skeleton::Skeleton;
-    use crate::RigDefinitionId;
+
     use anim_core::Rational;
     use glam::DVec2;
 

@@ -42,6 +42,10 @@ fn bad(owner: NodeId, field: &str, detail: impl AsRef<str>) -> ProjectError {
     ))
 }
 
+fn is_zero_pelvis_limit(value: &f64) -> bool {
+    *value == 0.0
+}
+
 /// Rest transform of a bone: translation, rotation and depth, NO scale.
 ///
 /// Scale is absent on purpose: unit bone scale for v1 IK (see module header).
@@ -265,6 +269,9 @@ pub struct CharacterBinding {
     /// Effector node → contact spans.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub contacts: BTreeMap<NodeId, Vec<ContactSpan>>,
+    /// Maximum world-space pelvis correction used to keep planted soles fixed.
+    #[serde(default, skip_serializing_if = "is_zero_pelvis_limit")]
+    pub pelvis_correction_limit_world: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mechanic: Option<MechanicOwner>,
 }
@@ -616,6 +623,16 @@ impl CharacterBinding {
                     }
                 }
             }
+        }
+
+        if !self.pelvis_correction_limit_world.is_finite()
+            || self.pelvis_correction_limit_world < 0.0
+        {
+            return Err(bad(
+                owner,
+                "pelvis_correction_limit_world",
+                "pelvis correction limit must be finite and non-negative",
+            ));
         }
 
         if let Some(mechanic) = &self.mechanic {

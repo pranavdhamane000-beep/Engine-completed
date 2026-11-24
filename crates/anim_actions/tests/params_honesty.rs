@@ -37,13 +37,13 @@ fn missing_correction_bone_is_reported_not_fabricated_at_origin() {
     let library = MechanicLibrary::builtin();
     let template =
         library.by_kind(MechanicKind::Walk).first().cloned().expect("walk template");
-    let resolved = params::resolve(&template, &empty_params()).unwrap();
+    let resolved = params::resolve(template, &empty_params()).unwrap();
     let total = 32i64;
     let ph = phases::allocate(&template.phases, total).unwrap();
     // Only ONE of the two FootPlant bones has a position.
     let mut positions = std::collections::BTreeMap::new();
     positions.insert("foot_l".to_string(), [0.4, 0.0]);
-    let plan = generate(&template, &resolved, &ph, &positions, 0.08);
+    let plan = generate(template, &resolved, &ph, &positions, 0.08);
     let missing: Vec<_> =
         plan.diagnostics.iter().filter(|d| d.code == DiagnosticCode::MissingBone).collect();
     assert!(
@@ -73,7 +73,7 @@ fn override_weight_is_derived_from_the_documented_envelope() {
     let library = MechanicLibrary::builtin();
     let template =
         library.by_kind(MechanicKind::Walk).first().cloned().expect("walk template");
-    let resolved = params::resolve(&template, &empty_params()).unwrap();
+    let resolved = params::resolve(template, &empty_params()).unwrap();
     let ph = phases::allocate(&template.phases, 32).unwrap();
     let mut positions = std::collections::BTreeMap::new();
     for bone in template.corrections.bones_for(CorrectionKind::FootPlant) {
@@ -82,7 +82,7 @@ fn override_weight_is_derived_from_the_documented_envelope() {
     for bone in template.corrections.bones_for(CorrectionKind::PelvisHeight) {
         positions.insert(bone.clone(), [0.1, 0.2]);
     }
-    let plan = generate(&template, &resolved, &ph, &positions, 0.08);
+    let plan = generate(template, &resolved, &ph, &positions, 0.08);
     for o in &plan.ik_overrides {
         let span = o.valid_to.frame() - o.valid_from.frame();
         let mid = o.valid_from.frame() + span / 2;
@@ -109,7 +109,7 @@ fn override_weight_is_derived_from_the_documented_envelope() {
     );
 }
 
-fn phase_covering<'a>(ph: &'a [ActionPhase], frame: i64) -> &'a ActionPhase {
+fn phase_covering(ph: &[ActionPhase], frame: i64) -> &ActionPhase {
     ph.iter()
         .find(|p| p.start.frame() <= frame && frame <= p.end.frame())
         .expect("window midpoint lies inside a phase")

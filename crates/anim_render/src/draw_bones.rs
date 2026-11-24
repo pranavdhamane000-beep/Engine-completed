@@ -136,7 +136,7 @@ pub fn apply_character_attachments(
             Some(n) => n,
             None => continue,
         };
-        let pivot_node = match art_node.parent.and_then(|p| authored_nodes.get(&p)) {
+        let pivot_node = match authored_nodes.get(bone) {
             Some(n) => n,
             None => continue,
         };

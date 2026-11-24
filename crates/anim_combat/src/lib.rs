@@ -102,9 +102,9 @@ mod tests {
     #[test]
     fn typed_id_from_u128() {
         let wid = WeaponId::from_u128(42);
-        let gid = GripId::from_u128(7);
+        let _gid = GripId::from_u128(7);
         let cid = ContactMarkerId::from_u128(99);
-        let aid = ActionId::from_u128(5);
+        let _aid = ActionId::from_u128(5);
         assert_ne!(wid, WeaponId::from_u128(7));
         assert_ne!(cid, ContactMarkerId::from_u128(5));
     }

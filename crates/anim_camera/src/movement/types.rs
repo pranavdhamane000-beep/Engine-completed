@@ -252,7 +252,11 @@ pub struct ContinuityState {
 
 impl Default for ContinuityState {
     fn default() -> Self {
-        Self { last_axis: None, last_camera_side: 0.0, eyeline_tolerance: 0.05 }
+        Self {
+            last_axis: None,
+            last_camera_side: 0.0,
+            eyeline_tolerance: 0.05,
+        }
     }
 }
 
@@ -305,7 +309,11 @@ pub struct PostParamState {
 
 impl Default for PostParamState {
     fn default() -> Self {
-        Self { motion_blur_shutter_deg: 180.0, dof_aperture: 2.8, dof_focal_distance: 10.0 }
+        Self {
+            motion_blur_shutter_deg: 180.0,
+            dof_aperture: 2.8,
+            dof_focal_distance: 10.0,
+        }
     }
 }
 
@@ -457,7 +465,6 @@ impl Default for MovementFrame {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use anim_core::Rational;
 
     #[test]
     fn movement_state_default_is_finite() {

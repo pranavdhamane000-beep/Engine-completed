@@ -15,10 +15,12 @@ use anim_character::{
 };
 use anim_core::FramePos;
 use anim_project::schema::character::{
-    CharacterBinding, WireJointLimit, WirePoleSource, WireSolverKind,
+    CharacterBinding, IkTargetKey, WireJointLimit, WirePoleSource, WireSocketKind,
+    WireSolverKind,
 };
 use anim_project::SceneData;
 use glam::DVec2;
+use std::collections::BTreeMap;
 
 /// Thin hashable/replayable packet for one solved character at one tick.
 /// Matrix entries are row-major [f64; 3]; sockets/pins/diagnostics are
@@ -37,27 +39,39 @@ pub struct CharacterFrame {
 }
 
 impl CharacterFrame {
-    fn from_resolved(owner: anim_core::NodeId, r: &ResolvedCharacter) -> Self {
+    pub(super) fn from_resolved(owner: anim_core::NodeId, r: &ResolvedCharacter) -> Self {
         let mut local_rotations: Vec<(u128, f64, [f64; 2])> = r
             .pose
             .iter()
-            .map(|(id, t)| (id.0.0.as_u128(), t.rotation, [t.translation.x, t.translation.y]))
+            .map(|(id, t)| {
+                (id.0 .0.as_u128(), t.rotation, [t.translation.x, t.translation.y])
+            })
             .collect();
         local_rotations.sort_by_key(|x| x.0);
         let mut world_translations: Vec<(u128, [f64; 2])> = r
             .world_pose
             .world
             .iter()
-            .map(|(id, w)| (id.0.0.as_u128(), [w.translation.x, w.translation.y]))
+            .map(|(id, w)| (id.0 .0.as_u128(), [w.translation.x, w.translation.y]))
             .collect();
         world_translations.sort_by_key(|x| x.0);
         let mut world_affines: Vec<(u128, [f64; 6])> = r
             .world_pose
             .world
             .iter()
-            .map(|(id, w)| (id.0.0.as_u128(), [
-                w.rotation, w.scale.x, w.scale.y, w.translation.x, w.translation.y, w.depth,
-            ]))
+            .map(|(id, w)| {
+                (
+                    id.0 .0.as_u128(),
+                    [
+                        w.rotation,
+                        w.scale.x,
+                        w.scale.y,
+                        w.translation.x,
+                        w.translation.y,
+                        w.depth,
+                    ],
+                )
+            })
             .collect();
         world_affines.sort_by_key(|x| x.0);
         let mut socket_translations: Vec<(u128, [f64; 2])> = r
@@ -70,7 +84,7 @@ impl CharacterFrame {
             .contacts
             .iter()
             .filter(|(_, c)| c.active)
-            .map(|(id, c)| (id.0.0.as_u128(), [c.world_pin.x, c.world_pin.y]))
+            .map(|(id, c)| (id.0 .0.as_u128(), [c.world_pin.x, c.world_pin.y]))
             .collect();
         pins.sort_by_key(|x| x.0);
         Self {
@@ -85,11 +99,25 @@ impl CharacterFrame {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct CompiledContact {
+    pub start: FramePos,
+    pub end: FramePos,
+    pub plane: anim_character::motion::GroundPlane,
+    pub sole_offset: DVec2,
+    pub pin: Option<DVec2>,
+    pub orientation: f64,
+}
+
 /// A compiled, immutable character runtime. Built once from the saved
 /// binding; never mutated by stepping or seeking.
 pub struct CompiledCharacter {
     pub owner: anim_core::NodeId,
     pub state: CharacterState,
+    /// Maps BoneId -> scene pivot NodeId (from binding.bones keys).
+    pub bone_to_pivot: BTreeMap<BoneId, anim_core::NodeId>,
+    pub target_keys: BTreeMap<IkChainId, Vec<IkTargetKey>>,
+    pub contacts: BTreeMap<BoneId, Vec<CompiledContact>>,
     pub root_motion_keys: Vec<(f64, [f64; 3])>, // (seconds, [x,y,rotation])
 }
 
@@ -97,8 +125,12 @@ fn map_limit(l: &WireJointLimit) -> JointLimit {
     match l {
         WireJointLimit::Free => JointLimit::Free,
         WireJointLimit::Fixed => JointLimit::Fixed,
-        WireJointLimit::Revolute { min, max } => JointLimit::Revolute { min: *min, max: *max },
-        WireJointLimit::Ball { cone_half_angle } => JointLimit::Ball { cone_half_angle: *cone_half_angle },
+        WireJointLimit::Revolute { min, max } => {
+            JointLimit::Revolute { min: *min, max: *max }
+        }
+        WireJointLimit::Ball { cone_half_angle } => {
+            JointLimit::Ball { cone_half_angle: *cone_half_angle }
+        }
     }
 }
 
@@ -106,27 +138,43 @@ fn map_solver(s: &WireSolverKind) -> SolverKind {
     match s {
         WireSolverKind::TwoBone { pole } => SolverKind::TwoBone {
             pole: match pole {
-                WirePoleSource::Fixed { x, y } => anim_character::ik::two_bone::PoleSource::Fixed(DVec2::new(*x, *y)),
-                WirePoleSource::Bone(id) => anim_character::ik::two_bone::PoleSource::Bone(BoneId(*id)),
-                WirePoleSource::AuthoredSign(sign) => anim_character::ik::two_bone::PoleSource::AuthoredSign(*sign),
+                WirePoleSource::Fixed { x, y } => {
+                    anim_character::ik::two_bone::PoleSource::Fixed(DVec2::new(*x, *y))
+                }
+                WirePoleSource::Bone(id) => {
+                    anim_character::ik::two_bone::PoleSource::Bone(BoneId(*id))
+                }
+                WirePoleSource::AuthoredSign(sign) => {
+                    anim_character::ik::two_bone::PoleSource::AuthoredSign(*sign)
+                }
             },
         },
-        WireSolverKind::Fabrik { tolerance } => SolverKind::Fabrik { tolerance: *tolerance },
+        WireSolverKind::Fabrik { tolerance } => {
+            SolverKind::Fabrik { tolerance: *tolerance }
+        }
         WireSolverKind::Ccd { gain } => SolverKind::Ccd { gain: *gain },
-        WireSolverKind::JacobianDls { lambda } => SolverKind::JacobianDls { lambda: *lambda },
+        WireSolverKind::JacobianDls { lambda } => {
+            SolverKind::JacobianDls { lambda: *lambda }
+        }
     }
 }
 
 /// Compile one saved character binding into a runtime state. The `rig_id`
 /// UUID is mapped to a deterministic RigDefinitionId from its bytes.
-pub fn compile_character(owner: anim_core::NodeId, b: &CharacterBinding) -> Result<CompiledCharacter, String> {
-    let mut state = CharacterState::new(anim_character::skeleton::Skeleton::from_rig(&RigDefinition {
-        id: RigDefinitionId(b.rig_id),
-        schema_version: anim_character::schema::RIG_SCHEMA_VERSION,
-        name: format!("compiled-{owner}"),
-        bones: Vec::new(),
-        sockets: Vec::new(),
-    }).map_err(|e| e.to_string())?);
+pub fn compile_character(
+    owner: anim_core::NodeId,
+    b: &CharacterBinding,
+) -> Result<CompiledCharacter, String> {
+    let mut state = CharacterState::new(
+        anim_character::skeleton::Skeleton::from_rig(&RigDefinition {
+            id: RigDefinitionId(b.rig_id),
+            schema_version: anim_character::schema::RIG_SCHEMA_VERSION,
+            name: format!("compiled-{owner}"),
+            bones: Vec::new(),
+            sockets: Vec::new(),
+        })
+        .map_err(|e| e.to_string())?,
+    );
 
     // Build the skeleton directly from the binding bones so we can preserve
     // the authored IDs and parent links.
@@ -136,7 +184,12 @@ pub fn compile_character(owner: anim_core::NodeId, b: &CharacterBinding) -> Resu
             BoneId(*node),
             cb.parent.map(BoneId),
             anim_character::pose::LocalTransform::new(
-                cb.rest.x, cb.rest.y, cb.rest.rotation, 1.0, 1.0, cb.rest.depth,
+                cb.rest.x,
+                cb.rest.y,
+                cb.rest.rotation,
+                1.0,
+                1.0,
+                cb.rest.depth,
             ),
             cb.length,
             map_limit(&cb.limit),
@@ -150,9 +203,13 @@ pub fn compile_character(owner: anim_core::NodeId, b: &CharacterBinding) -> Resu
         bones,
         sockets: Vec::new(),
     };
-    state.skeleton = anim_character::skeleton::Skeleton::from_rig(&rig).map_err(|e| e.to_string())?;
+    state.skeleton =
+        anim_character::skeleton::Skeleton::from_rig(&rig).map_err(|e| e.to_string())?;
+    state.pelvis_correction_limit_world = b.pelvis_correction_limit_world;
 
-    // Chains and targets.
+    // Chains and frame-keyed targets. Runtime targets are sampled per solve;
+    // storing every key as simultaneous targets would average the whole track.
+    let mut target_keys = BTreeMap::new();
     for (cid, spec) in &b.chains {
         let chain_id = IkChainId(*cid);
         state.active_chains.insert(
@@ -166,37 +223,44 @@ pub fn compile_character(owner: anim_core::NodeId, b: &CharacterBinding) -> Resu
             },
         );
         if let Some(keys) = b.targets.get(cid) {
-            let mut targets: Vec<IkTarget> = keys
-                .iter()
-                .map(|k| IkTarget {
-                    chain: chain_id,
-                    position: DVec2::new(k.x, k.y),
-                    orientation: k.orientation,
-                    weight: k.weight,
-                })
-                .collect();
-            targets.sort_by(|a, z| {
-                a.position.x.total_cmp(&z.position.x).then(a.position.y.total_cmp(&z.position.y))
-            });
-            state.targets.insert(chain_id, targets);
+            target_keys.insert(chain_id, keys.clone());
         }
     }
 
-    // Contact locks from authored spans with explicit pins.
+    // Contact spans become immutable schedules. Pins are acquired from the
+    // authored start-frame pose when the simulation context is prepared.
+    let mut contacts = BTreeMap::new();
     for (effector, spans) in &b.contacts {
+        let bone = BoneId(*effector);
+        let socket = b
+            .sockets
+            .values()
+            .find(|socket| {
+                socket.bone == *effector
+                    && matches!(socket.kind, WireSocketKind::Foot { .. })
+            })
+            .ok_or_else(|| format!("contact effector {effector} has no foot socket"))?;
+        let mut compiled = Vec::with_capacity(spans.len());
         for span in spans {
-            if let Some(pin) = &span.pin {
-                state.contact_locks.insert(
-                    BoneId(*effector),
-                    ContactLock {
-                        active: true,
-                        world_pin: DVec2::new(pin.x, pin.y),
-                        release: anim_character::motion::LockRelease::Frame(span.start),
-                        bone: BoneId(*effector),
-                    },
-                );
-            }
+            let plane = anim_character::motion::GroundPlane::new(
+                DVec2::new(span.normal_x, span.normal_y),
+                span.plane_distance,
+            )
+            .map_err(|e| e.to_string())?;
+            let sole_offset =
+                span.pin.map_or(DVec2::new(socket.local.x, socket.local.y), |pin| {
+                    DVec2::new(pin.x, pin.y)
+                });
+            compiled.push(CompiledContact {
+                start: span.start,
+                end: span.end,
+                plane,
+                sole_offset,
+                pin: None,
+                orientation: 0.0,
+            });
         }
+        contacts.insert(bone, compiled);
     }
 
     // Sockets.
@@ -207,8 +271,12 @@ pub fn compile_character(owner: anim_core::NodeId, b: &CharacterBinding) -> Resu
                 SocketId(*sid),
                 BoneId(spec.bone),
                 anim_character::pose::LocalTransform::new(
-                    spec.local.x, spec.local.y, spec.local.rotation,
-                    spec.local.scale_x, spec.local.scale_y, spec.local.depth,
+                    spec.local.x,
+                    spec.local.y,
+                    spec.local.rotation,
+                    spec.local.scale_x,
+                    spec.local.scale_y,
+                    spec.local.depth,
                 ),
                 map_socket_kind(spec),
             ),
@@ -218,16 +286,39 @@ pub fn compile_character(owner: anim_core::NodeId, b: &CharacterBinding) -> Resu
     // Root motion keys (explicit curve when authored) — seconds → [x,y,rot].
     let root_motion_keys = Vec::new();
 
-    Ok(CompiledCharacter { owner, state, root_motion_keys })
+    // Build bone_to_pivot map from binding.bones keys (BoneId == pivot NodeId).
+    let mut bone_to_pivot = BTreeMap::new();
+    for pivot_node in b.bones.keys() {
+        bone_to_pivot.insert(BoneId(*pivot_node), *pivot_node);
+    }
+
+    Ok(CompiledCharacter {
+        owner,
+        state,
+        bone_to_pivot,
+        target_keys,
+        contacts,
+        root_motion_keys,
+    })
 }
 
-fn map_socket_kind(spec: &anim_project::schema::character::SocketSpec) -> anim_character::socket::SocketKind {
+fn map_socket_kind(
+    spec: &anim_project::schema::character::SocketSpec,
+) -> anim_character::socket::SocketKind {
     use anim_project::schema::character::WireSocketKind;
     match spec.kind {
-        WireSocketKind::Hand { is_left } => anim_character::socket::SocketKind::Hand { is_left },
-        WireSocketKind::Foot { is_left } => anim_character::socket::SocketKind::Foot { is_left },
-        WireSocketKind::Face { .. } => anim_character::socket::SocketKind::Face { kind: anim_character::socket::FaceSocketKind::Head },
-        WireSocketKind::Weapon { slot } => anim_character::socket::SocketKind::Weapon { slot },
+        WireSocketKind::Hand { is_left } => {
+            anim_character::socket::SocketKind::Hand { is_left }
+        }
+        WireSocketKind::Foot { is_left } => {
+            anim_character::socket::SocketKind::Foot { is_left }
+        }
+        WireSocketKind::Face { .. } => anim_character::socket::SocketKind::Face {
+            kind: anim_character::socket::FaceSocketKind::Head,
+        },
+        WireSocketKind::Weapon { slot } => {
+            anim_character::socket::SocketKind::Weapon { slot }
+        }
         WireSocketKind::Custom(code) => anim_character::socket::SocketKind::Custom(code),
     }
 }
@@ -245,7 +336,217 @@ pub fn compile_all(scene: &SceneData) -> Result<Vec<CompiledCharacter>, String> 
 /// Solve one compiled character at the exact frame position; return the
 /// thin packet. The solve reads only immutable compiled state, so cold
 /// forward, warm-up and seek all produce identical bytes.
-pub fn solve_frame(c: &CompiledCharacter, at: FramePos) -> Result<CharacterFrame, String> {
-    let r = anim_character::solve_full_body(&c.state, at).map_err(|e| e.to_string())?;
-    Ok(CharacterFrame::from_resolved(c.owner, &r))
+///
+/// This function evaluates the scene snapshot to get the authored world
+/// transforms, seeds the character's local pose from them (per Task 07
+/// contract: Local control = inverse(rest) × inverse(parentWorld) × pivotWorld),
+/// then runs the full-body solve.
+pub fn solve_frame(
+    c: &CompiledCharacter,
+    at: FramePos,
+    snapshot: &anim_scene::snapshot::SceneSnapshot,
+) -> Result<CharacterFrame, String> {
+    let state = seed_frame(c, snapshot)?;
+    let resolved =
+        anim_character::solve_full_body(&state, at).map_err(|e| e.to_string())?;
+    Ok(CharacterFrame::from_resolved(c.owner, &resolved))
+}
+
+pub(super) fn seed_frame(
+    c: &CompiledCharacter,
+    snapshot: &anim_scene::snapshot::SceneSnapshot,
+) -> Result<CharacterState, String> {
+    use anim_character::pose::{matrix_to_world_transform_with_depth, WorldTransform};
+
+    // Extract authored world transforms for each bone's pivot node.
+    let mut authored_world: BTreeMap<BoneId, WorldTransform> = BTreeMap::new();
+    for (&bone_id, &pivot_node) in &c.bone_to_pivot {
+        // Find the node in the snapshot.
+        let node =
+            snapshot.nodes.iter().find(|n| n.id == pivot_node).ok_or_else(|| {
+                format!("pivot node {} not found in snapshot", pivot_node)
+            })?;
+        let wt = matrix_to_world_transform_with_depth(&node.world_transform, node.z);
+        authored_world.insert(bone_id, wt);
+    }
+
+    // Get owner world transform.
+    let owner_node = snapshot
+        .nodes
+        .iter()
+        .find(|n| n.id == c.owner)
+        .ok_or_else(|| format!("owner node {} not found in snapshot", c.owner))?;
+    let owner_world =
+        matrix_to_world_transform_with_depth(&owner_node.world_transform, owner_node.z);
+
+    // Clone state and seed from authored worlds.
+    let mut seeded_state = c.state.clone();
+    seeded_state
+        .seed_from_worlds(&authored_world, owner_world)
+        .map_err(|e| e.to_string())?;
+    sample_targets(c, &mut seeded_state, snapshot)?;
+    apply_contact_schedule(c, &mut seeded_state, snapshot.position)?;
+    Ok(seeded_state)
+}
+
+fn sample_targets(
+    c: &CompiledCharacter,
+    state: &mut CharacterState,
+    snapshot: &anim_scene::snapshot::SceneSnapshot,
+) -> Result<(), String> {
+    state.targets.clear();
+    for (chain_id, keys) in &c.target_keys {
+        let Some(key) = keys.iter().rev().find(|key| key.at <= snapshot.position) else {
+            continue;
+        };
+        let mut position = DVec2::new(key.x, key.y);
+        if let Some(node_id) = key.node {
+            let node =
+                snapshot.nodes.iter().find(|node| node.id == node_id).ok_or_else(|| {
+                    format!("target node {node_id} missing from snapshot")
+                })?;
+            let world = anim_character::pose::matrix_to_world_transform_with_depth(
+                &node.world_transform,
+                node.z,
+            );
+            let (sin, cos) = world.rotation.sin_cos();
+            position = world.translation
+                + DVec2::new(
+                    cos * position.x - sin * position.y,
+                    sin * position.x + cos * position.y,
+                );
+        }
+        state.targets.insert(
+            *chain_id,
+            vec![IkTarget {
+                chain: *chain_id,
+                position,
+                orientation: key.orientation,
+                weight: key.weight,
+            }],
+        );
+    }
+    Ok(())
+}
+
+fn apply_contact_schedule(
+    c: &CompiledCharacter,
+    state: &mut CharacterState,
+    at: FramePos,
+) -> Result<(), String> {
+    state.contact_locks.clear();
+    for (bone, contacts) in &c.contacts {
+        for contact in
+            contacts.iter().filter(|contact| contact.start <= at && at < contact.end)
+        {
+            let pin = contact
+                .pin
+                .ok_or_else(|| format!("contact pin for bone {bone} was not prepared"))?;
+            state.contact_locks.insert(
+                *bone,
+                ContactLock {
+                    active: true,
+                    world_pin: pin,
+                    sole_offset: contact.sole_offset,
+                    orientation: contact.orientation,
+                    release: anim_character::motion::LockRelease::Frame(contact.end),
+                    bone: *bone,
+                },
+            );
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn prepare_contacts(
+    characters: &mut [CompiledCharacter],
+    document: &anim_project::ProjectDocument,
+    scene: anim_core::SceneId,
+) -> Result<(), String> {
+    for character in characters {
+        let pending: Vec<_> = character
+            .contacts
+            .iter()
+            .flat_map(|(bone, contacts)| {
+                contacts
+                    .iter()
+                    .filter(|contact| contact.pin.is_none())
+                    .map(move |contact| (*bone, contact.clone()))
+            })
+            .collect();
+        for (bone, contact) in pending {
+            let snapshot =
+                anim_scene::SceneEvaluator::evaluate(document, scene, contact.start)
+                    .map_err(|e| e.to_string())?;
+            let mut authored = seed_authored_frame(character, &snapshot)?;
+            authored.active_chains.clear();
+            authored.targets.clear();
+            authored.contact_locks.clear();
+            let resolved = anim_character::solve_full_body(&authored, contact.start)
+                .map_err(|e| e.to_string())?;
+            let socket_id = character
+                .state
+                .sockets
+                .iter()
+                .find(|(_, socket)| socket.bone == bone)
+                .map(|(id, _)| *id)
+                .ok_or_else(|| format!("contact bone {bone} has no socket"))?;
+            let socket = resolved
+                .sockets
+                .get(&socket_id)
+                .ok_or_else(|| format!("contact bone {bone} has no resolved socket"))?;
+            let acquired = anim_character::motion::GroundContact::acquire(
+                bone,
+                resolved
+                    .world_pose
+                    .get(bone)
+                    .ok_or_else(|| format!("contact bone {bone} missing"))?
+                    .translation,
+                socket.rotation,
+                contact.sole_offset,
+                contact.plane,
+                anim_character::motion::LockRelease::Frame(contact.end),
+            )
+            .map_err(|e| e.to_string())?;
+            let target = character
+                .contacts
+                .get_mut(&bone)
+                .expect("contact bone")
+                .iter_mut()
+                .find(|entry| entry.start == contact.start && entry.end == contact.end)
+                .expect("pending contact");
+            target.pin = Some(acquired.pin);
+            target.orientation = acquired.orientation;
+        }
+    }
+    Ok(())
+}
+
+fn seed_authored_frame(
+    c: &CompiledCharacter,
+    snapshot: &anim_scene::snapshot::SceneSnapshot,
+) -> Result<CharacterState, String> {
+    use anim_character::pose::matrix_to_world_transform_with_depth;
+    let mut authored_world = BTreeMap::new();
+    for (&bone_id, &pivot_node) in &c.bone_to_pivot {
+        let node = snapshot
+            .nodes
+            .iter()
+            .find(|node| node.id == pivot_node)
+            .ok_or_else(|| format!("pivot node {pivot_node} missing from snapshot"))?;
+        authored_world.insert(
+            bone_id,
+            matrix_to_world_transform_with_depth(&node.world_transform, node.z),
+        );
+    }
+    let owner_node = snapshot
+        .nodes
+        .iter()
+        .find(|node| node.id == c.owner)
+        .ok_or_else(|| format!("owner node {} missing from snapshot", c.owner))?;
+    let owner_world =
+        matrix_to_world_transform_with_depth(&owner_node.world_transform, owner_node.z);
+    let mut state = c.state.clone();
+    state.seed_from_worlds(&authored_world, owner_world).map_err(|e| e.to_string())?;
+    Ok(state)
 }

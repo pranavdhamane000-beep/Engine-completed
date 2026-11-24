@@ -31,13 +31,25 @@
 //! || node.asset.is_none() { continue }`). So each foot is three sibling nodes
 //! with mutually exclusive visibility keys.
 
+use anim_actions::baker::{bake_digest, bake_mechanic};
+use anim_actions::types::{ActionClip, BakeContext, LoopMode, ParamsMap};
+use anim_actions::MechanicLibrary;
 use anim_assets::hash::ContentHash;
 use anim_assets::manifest::AssetManifestEntry;
 use anim_core::id::{AssetId, NodeId, SceneId};
+use anim_core::FramePos;
+use anim_core::MechanicInstanceId;
 use anim_core::Rational;
 use anim_project::scene::NodeData;
+use anim_project::schema::actions::{BakeRecord, MechanicInstance, ParamValue};
+use anim_project::schema::character::{
+    ArtBinding, BoneRest, CharacterBinding, CharacterBone, ContactPin, ContactSpan,
+    IkChainSpec, IkTargetKey, SocketLocal, SocketSpec, WireJointLimit, WirePoleSource,
+    WireSolverKind, CHARACTER_SCHEMA_VERSION,
+};
 use anim_project::{Easing, PropertyKey, PropertyTrack, PropertyValue};
 use std::collections::BTreeMap;
+use uuid::Uuid;
 
 /// 24 fps, 120 frames, 1920×1080 — the shot the user asked for.
 pub const CLIP_FPS_NUM: u32 = 24;
@@ -115,11 +127,309 @@ fn asset_slot(slot: usize) -> AssetId {
     AssetId::from_u128(ASSET_BASE + slot as u128)
 }
 
+/// Fixed rig UUID for the character binding — byte-stable across builds.
+const CLIP_RIG_UUID: Uuid = Uuid::from_u128(0x4c13_0000_0000_0000_0000_0000_0000_0000);
+
 /// Frame index → exact rational SECONDS, the same conversion the acceptance
 /// fixtures use after ADR-0023 §9 found frame counts authored as times.
 fn frame_time(frame: i64) -> Rational {
     Rational::new(i128::from(frame) * i128::from(CLIP_FPS_DEN), i128::from(CLIP_FPS_NUM))
         .expect("integral frame time at 24/1")
+}
+
+/// Convert a canvas pivot delta to scene-world units. Scene space is Y-down,
+/// matching the evaluated hierarchy and renderer; the solver consumes those
+/// same coordinates and must not mirror them a second time.
+fn pivot_to_world(pivot_px: [f64; 2], parent_pivot_px: [f64; 2]) -> [f64; 2] {
+    let dx = (pivot_px[0] - parent_pivot_px[0]) * UNITS_PER_PIXEL * CLIP_SCALE;
+    let dy = (pivot_px[1] - parent_pivot_px[1]) * UNITS_PER_PIXEL * CLIP_SCALE;
+    [dx, dy]
+}
+
+pub const ARTICULATED_PARTS: [&str; 15] = [
+    "upper_torso_collar",
+    "pelvis",
+    "head_neck",
+    "thigh_near",
+    "shin_near",
+    "foot_near",
+    "thigh_far",
+    "shin_far",
+    "foot_far",
+    "upper_arm_near",
+    "forearm_near",
+    "hand_near",
+    "upper_arm_far",
+    "forearm_far",
+    "hand_far",
+];
+
+fn binding_bone_for_part(part: &str) -> &'static str {
+    if let Some(part) =
+        ARTICULATED_PARTS.iter().copied().find(|candidate| *candidate == part)
+    {
+        return part;
+    }
+    let base = part
+        .strip_suffix("_heel_contact")
+        .or_else(|| part.strip_suffix("_toe_off"))
+        .unwrap_or(part);
+    if let Some(base) =
+        ARTICULATED_PARTS.iter().copied().find(|candidate| *candidate == base)
+    {
+        return base;
+    }
+    let mut parent = RIG_STACK
+        .iter()
+        .find(|rig| rig.part == part)
+        .and_then(|rig| rig.parent)
+        .expect("decorative part has a parent");
+    while !ARTICULATED_PARTS.contains(&parent) {
+        parent = RIG_STACK
+            .iter()
+            .find(|rig| rig.part == parent)
+            .and_then(|rig| rig.parent)
+            .expect("decorative part has an articulated ancestor");
+    }
+    parent
+}
+
+/// Build the CharacterBinding for the clip's character.
+///
+/// The owner is the virtual root node. The rig root bone is `upper_torso_collar`
+/// (parent None in binding; scene parent is owner). All other bones match
+/// their scene parents from RIG_STACK. Segment lengths are derived from
+/// consecutive pivots in world units. TwoBone IK chains for near/far legs
+/// (thigh→shin→foot, effector = foot). Ground contact spans from
+/// foot_windows heel/toe intervals. Foot sockets at ankle with sole offsets.
+fn build_character_binding(
+    table: &TrimTable,
+    foot_offsets: &BTreeMap<String, [f64; 2]>,
+    rig_root_node: NodeId,
+) -> CharacterBinding {
+    // Map part name -> pivot in canvas pixels
+    let pivot_px: std::collections::BTreeMap<&str, [f64; 2]> = RIG_STACK
+        .iter()
+        .filter_map(|rig| {
+            table
+                .row(rig.part)
+                .map(|row| (rig.part, [f64::from(row.pivot[0]), f64::from(row.pivot[1])]))
+        })
+        .collect();
+
+    // Bone rest transforms: translation from parent pivot to this pivot in world units
+    let mut bones: BTreeMap<NodeId, CharacterBone> = BTreeMap::new();
+    let slot_of: BTreeMap<&str, usize> =
+        RIG_STACK.iter().enumerate().map(|(i, p)| (p.part, i)).collect();
+
+    for rig in RIG_STACK.iter().filter(|rig| ARTICULATED_PARTS.contains(&rig.part)) {
+        let node = node_slot(slot_of[rig.part]);
+        let pivot = *pivot_px.get(rig.part).expect("pivot for part");
+        let parent_pivot = match rig.parent {
+            Some(p) => *pivot_px.get(p).expect("parent pivot"),
+            None => ROOT_ORIGIN,
+        };
+        let [rest_x, rest_y] = pivot_to_world(pivot, parent_pivot);
+
+        // A bone's length is the segment from its head to the next joint.
+        // Leaves retain their parent-segment length as a positive terminal
+        // length; active two-bone chains always have an articulated child.
+        let child_pivot = RIG_STACK
+            .iter()
+            .find(|child| {
+                child.parent == Some(rig.part) && ARTICULATED_PARTS.contains(&child.part)
+            })
+            .and_then(|child| pivot_px.get(child.part).copied())
+            .unwrap_or(parent_pivot);
+        let length = {
+            let dx = child_pivot[0] - pivot[0];
+            let dy = child_pivot[1] - pivot[1];
+            ((dx * dx + dy * dy).sqrt()) * UNITS_PER_PIXEL * CLIP_SCALE
+        };
+
+        // Joint limit: Fixed for root, Revolute for legs/arms, Free for torso/head
+        let limit = match rig.part {
+            "upper_torso_collar" => WireJointLimit::Fixed,
+            "pelvis" => WireJointLimit::Revolute { min: -0.5, max: 0.5 },
+            "thigh_near" | "thigh_far" => WireJointLimit::Revolute { min: -2.5, max: 1.0 },
+            "shin_near" | "shin_far" => WireJointLimit::Revolute { min: -2.5, max: 2.5 },
+            "foot_near" | "foot_far" => WireJointLimit::Revolute { min: -0.8, max: 0.8 },
+            "upper_arm_near" | "upper_arm_far" => {
+                WireJointLimit::Revolute { min: -2.5, max: 2.5 }
+            }
+            "forearm_near" | "forearm_far" => {
+                WireJointLimit::Revolute { min: -2.5, max: 0.0 }
+            }
+            "hand_near" | "hand_far" => WireJointLimit::Revolute { min: -1.0, max: 1.0 },
+            "head_neck" => WireJointLimit::Revolute { min: -0.8, max: 0.8 },
+            _ => WireJointLimit::Free,
+        };
+
+        // Deform: true for main body parts, false for decorative/clothing
+        let deform = matches!(
+            rig.part,
+            "upper_torso_collar"
+                | "pelvis"
+                | "head_neck"
+                | "thigh_near"
+                | "shin_near"
+                | "foot_near"
+                | "thigh_far"
+                | "shin_far"
+                | "foot_far"
+                | "upper_arm_near"
+                | "forearm_near"
+                | "hand_near"
+                | "upper_arm_far"
+                | "forearm_far"
+                | "hand_far"
+        );
+
+        // Parent in binding: None for rig root, else parent's node
+        let binding_parent = if rig.part == "upper_torso_collar" {
+            None
+        } else {
+            rig.parent.map(|p| node_slot(slot_of[p]))
+        };
+
+        bones.insert(
+            node,
+            CharacterBone {
+                parent: binding_parent,
+                rest: BoneRest {
+                    x: rest_x,
+                    y: rest_y,
+                    rotation: 0.0,
+                    depth: (RIG_STACK.len() - slot_of[rig.part]) as f64,
+                },
+                length,
+                limit,
+                deform,
+            },
+        );
+    }
+
+    // Every picture follows its own joint when articulated, the base foot for
+    // alternate foot art, or the nearest articulated ancestor for decoration.
+    let mut bindings: BTreeMap<NodeId, ArtBinding> = BTreeMap::new();
+    for rig in RIG_STACK {
+        let joint_node = node_slot(slot_of[binding_bone_for_part(rig.part)]);
+        let art_node = art_slot(slot_of[rig.part]);
+        bindings.insert(art_node, ArtBinding { bone: joint_node });
+    }
+
+    // The heel is the default foot socket; toe-off spans override it with
+    // their own measured effector-local contact pin.
+    let mut sockets: BTreeMap<Uuid, SocketSpec> = BTreeMap::new();
+    for (side, is_left) in [("foot_near", true), ("foot_far", false)] {
+        let foot_joint = node_slot(slot_of[side]);
+        let heel_part = format!("{}_heel_contact", side);
+        let [heel_x, heel_y] = foot_offsets[&heel_part];
+        let socket_id = Uuid::from_u128(match side {
+            "foot_near" => 0x4c14_0000_0000_0000_0000_0000_0000_0000,
+            _ => 0x4c15_0000_0000_0000_0000_0000_0000_0000,
+        });
+        sockets.insert(
+            socket_id,
+            SocketSpec {
+                bone: foot_joint,
+                local: SocketLocal {
+                    x: heel_x,
+                    y: heel_y,
+                    rotation: 0.0,
+                    scale_x: 1.0,
+                    scale_y: 1.0,
+                    depth: 0.0,
+                },
+                kind: anim_project::schema::character::WireSocketKind::Foot { is_left },
+            },
+        );
+    }
+
+    // IK Chains: TwoBone for near and far legs
+    // Chain: thigh -> shin -> foot (effector = foot)
+    let mut chains: BTreeMap<Uuid, IkChainSpec> = BTreeMap::new();
+    let targets: BTreeMap<Uuid, Vec<IkTargetKey>> = BTreeMap::new();
+
+    // Near leg
+    let thigh_near = node_slot(slot_of["thigh_near"]);
+    let shin_near = node_slot(slot_of["shin_near"]);
+    let foot_near = node_slot(slot_of["foot_near"]);
+    let chain_id_near = Uuid::from_u128(0x4c16_0000_0000_0000_0000_0000_0000_0000u128);
+
+    chains.insert(
+        chain_id_near,
+        IkChainSpec {
+            bones: vec![thigh_near, shin_near],
+            effector: foot_near,
+            solver: WireSolverKind::TwoBone { pole: WirePoleSource::AuthoredSign(1) },
+            blend: 1.0,
+        },
+    );
+    // Far leg
+    let thigh_far = node_slot(slot_of["thigh_far"]);
+    let shin_far = node_slot(slot_of["shin_far"]);
+    let foot_far = node_slot(slot_of["foot_far"]);
+    let chain_id_far = Uuid::from_u128(0x4c17_0000_0000_0000_0000_0000_0000_0000u128);
+
+    chains.insert(
+        chain_id_far,
+        IkChainSpec {
+            bones: vec![thigh_far, shin_far],
+            effector: foot_far,
+            solver: WireSolverKind::TwoBone { pole: WirePoleSource::AuthoredSign(1) },
+            blend: 1.0,
+        },
+    );
+    // No empty target lists — contact locks will drive the targets at runtime.
+
+    // Heel and toe windows are separate half-open contact spans. The saved
+    // pin is effector-local; runtime acquisition projects it onto the plane
+    // once at span start and then keeps that world point fixed.
+    let mut contacts: BTreeMap<NodeId, Vec<ContactSpan>> = BTreeMap::new();
+    let ground_plane_y = -GROUND_Y_UNITS; // n=(0,-1), n·p=distance => y=GROUND_Y_UNITS
+
+    for side in ["foot_near", "foot_far"] {
+        let foot = node_slot(slot_of[side]);
+        let windows = foot_windows(side);
+        let mut spans: Vec<ContactSpan> = Vec::new();
+
+        for (name, intervals) in &windows {
+            let variant = match *name {
+                "heel_contact" => format!("{side}_heel_contact"),
+                "toe_off" => format!("{side}_toe_off"),
+                _ => continue,
+            };
+            let [x, y] = foot_offsets[&variant];
+            for (start_frame, end_frame) in intervals {
+                spans.push(ContactSpan {
+                    start: FramePos::new(*start_frame, Rational::zero())
+                        .expect("frame pos"),
+                    end: FramePos::new(*end_frame, Rational::zero()).expect("frame pos"),
+                    normal_x: 0.0,
+                    normal_y: -1.0, // scene Y-down: upward is negative Y
+                    plane_distance: ground_plane_y,
+                    pin: Some(ContactPin { x, y }),
+                });
+            }
+        }
+
+        contacts.insert(foot, spans);
+    }
+
+    CharacterBinding {
+        version: CHARACTER_SCHEMA_VERSION,
+        rig_id: CLIP_RIG_UUID,
+        root: rig_root_node,
+        bones,
+        sockets,
+        bindings,
+        chains,
+        targets,
+        contacts,
+        pelvis_correction_limit_world: 1.0,
+        mechanic: None,
+    }
 }
 
 /// One rig entry: which part, which parent part, and its atlas slot.
@@ -454,6 +764,216 @@ impl MotionKeys {
     }
 }
 
+fn ground_root_to_near_sole(document: &mut anim_project::ProjectDocument) {
+    let scene_id = scene_id();
+    let at = FramePos::zero();
+    let snapshot = anim_scene::SceneEvaluator::evaluate(document, scene_id, at)
+        .expect("frame-zero snapshot");
+    let scene = document.scenes.get(&scene_id).expect("clip scene");
+    let owner = root_slot();
+    let binding = &scene.characters[&owner];
+    let near = *scene
+        .nodes
+        .iter()
+        .find(|(_, node)| node.name == "foot_near_joint")
+        .expect("near foot")
+        .0;
+    let socket =
+        binding.sockets.values().find(|socket| socket.bone == near).expect("near socket");
+    let node =
+        snapshot.nodes.iter().find(|node| node.id == near).expect("near foot snapshot");
+    let rotation = node.world_transform[1][0].atan2(node.world_transform[0][0]);
+    let (sin, cos) = rotation.sin_cos();
+    let offset = [
+        cos * socket.local.x - sin * socket.local.y,
+        sin * socket.local.x + cos * socket.local.y,
+    ];
+    let sole_y = node.world_transform[1][2] + offset[1];
+    let correction = GROUND_Y_UNITS - sole_y;
+    let scene = document.scenes.get_mut(&scene_id).expect("clip scene");
+    let root = scene.nodes.get_mut(&owner).expect("root node");
+    let track = root.properties.get_mut("translation_y").expect("root y track");
+    if let Some(anim_project::PropertyValue::Float(value)) = track.default.as_mut() {
+        *value += correction;
+    }
+    for key in &mut track.keys {
+        if let anim_project::PropertyValue::Float(value) = &mut key.value {
+            *value += correction;
+        }
+    }
+}
+
+fn author_airborne_targets(document: &mut anim_project::ProjectDocument) {
+    let scene_id = scene_id();
+    let scene = document.scenes.get(&scene_id).expect("clip scene");
+    let owner = root_slot();
+    let binding = &scene.characters[&owner];
+    let near = *scene
+        .nodes
+        .iter()
+        .find(|(_, node)| node.name == "foot_near_joint")
+        .expect("near foot")
+        .0;
+    let far = *scene
+        .nodes
+        .iter()
+        .find(|(_, node)| node.name == "foot_far_joint")
+        .expect("far foot")
+        .0;
+    let near_chain = *binding
+        .chains
+        .iter()
+        .find(|(_, chain)| chain.effector == near)
+        .expect("near chain")
+        .0;
+    let far_chain = *binding
+        .chains
+        .iter()
+        .find(|(_, chain)| chain.effector == far)
+        .expect("far chain")
+        .0;
+    let mut near_keys = Vec::new();
+    let mut far_keys = Vec::new();
+    for frame in 72..(CLIP_DURATION_FRAMES as i64) {
+        for subframe in 0..4i128 {
+            let at = FramePos::new(frame, Rational::new(subframe, 4).expect("subframe"))
+                .expect("position");
+            let snapshot = anim_scene::SceneEvaluator::evaluate(document, scene_id, at)
+                .expect("airborne snapshot");
+            let ankle = |foot| {
+                let node = snapshot
+                    .nodes
+                    .iter()
+                    .find(|node| node.id == foot)
+                    .expect("ankle in snapshot");
+                [node.world_transform[0][2], node.world_transform[1][2]]
+            };
+            near_keys.push(IkTargetKey {
+                at,
+                x: ankle(near)[0],
+                y: ankle(near)[1],
+                orientation: 0.0,
+                weight: 1.0,
+                node: None,
+            });
+            far_keys.push(IkTargetKey {
+                at,
+                x: ankle(far)[0],
+                y: ankle(far)[1],
+                orientation: 0.0,
+                weight: 1.0,
+                node: None,
+            });
+        }
+    }
+    let scene = document.scenes.get_mut(&scene_id).expect("clip scene");
+    let binding = scene.characters.get_mut(&owner).expect("binding");
+    binding.targets.insert(near_chain, near_keys);
+    binding.targets.insert(far_chain, far_keys);
+}
+
+fn author_phase_linked_stances(document: &mut anim_project::ProjectDocument) {
+    let scene_id = scene_id();
+    let frame_rate = document.frame_rate;
+    let scene = document.scenes.get_mut(&scene_id).expect("clip scene");
+    let owner = root_slot();
+    let contacts = scene.characters[&owner].contacts.clone();
+    let library = MechanicLibrary::builtin();
+    let template = library.by_kind(anim_actions::types::MechanicKind::Walk)[0].clone();
+    let duration_param = template
+        .param_by_name(anim_actions::baker::DURATION_PARAM)
+        .expect("duration parameter")
+        .id;
+    let mut index = 0u128;
+    for spans in contacts.values() {
+        for span in spans {
+            let length = span.end.frame() - span.start.frame();
+            let total = length * 4;
+            let id = MechanicInstanceId::from_u128(
+                0x4c18_0000_0000_0000_0000_0000_0000_0000 + index,
+            );
+            index += 1;
+            let anchor = FramePos::new(span.start.frame() - length, Rational::zero())
+                .expect("stance anchor");
+            let params =
+                ParamsMap::from_pairs(vec![(duration_param, ParamValue::Int(total))]);
+            let mut context = BakeContext {
+                character: owner,
+                instance: id,
+                anchor,
+                frame_rate,
+                rig: Vec::new(),
+                clips: BTreeMap::new(),
+                base_values: BTreeMap::new(),
+                current_positions: BTreeMap::new(),
+                correction_cap: template.corrections.cap,
+                seed: None,
+            };
+            for bone in &template.required_bones {
+                context.rig.push(bone.name.clone());
+                context.current_positions.insert(bone.name.clone(), [0.0, 0.0]);
+            }
+            for bones in template.corrections.bones.values() {
+                for bone in bones {
+                    if !context.rig.contains(bone) {
+                        context.rig.push(bone.clone());
+                    }
+                    context.current_positions.insert(bone.clone(), [0.0, 0.0]);
+                }
+            }
+            let clip_duration = Rational::new(i128::from(total), 1).expect("bake duration");
+            for layer in &template.required_layers {
+                context.clips.insert(
+                    layer.clip.clone(),
+                    ActionClip::single(
+                        &layer.clip,
+                        clip_duration,
+                        LoopMode::Loop,
+                        "spine.rotation",
+                        vec![(Rational::zero(), 0.0), (clip_duration, 1.0)],
+                    ),
+                );
+            }
+            let bake = bake_mechanic(&template, &params, &context).expect("stance bake");
+            assert_eq!(
+                bake.error_count(),
+                0,
+                "stance bake reported an error: {:?}",
+                bake.diagnostics
+            );
+            let digest = bake_digest(&bake).expect("bake digest");
+            scene.mechanic_instances.insert(
+                id,
+                MechanicInstance {
+                    id,
+                    character: owner,
+                    template: template.id,
+                    template_revision: template.revision,
+                    params: vec![(duration_param, ParamValue::Int(total))],
+                    anchor,
+                    bake_digest: Some(digest),
+                    enabled: true,
+                    corrections: BTreeMap::new(),
+                },
+            );
+            scene.bake_records.insert(
+                id,
+                BakeRecord {
+                    instance: id,
+                    template: template.id,
+                    template_revision: template.revision,
+                    digest,
+                    keys: bake.keys,
+                    root_motion: bake.root_motion,
+                    mixer_version: anim_actions::layers::POSE_MIXER_VERSION,
+                    root_motion_version:
+                        anim_actions::root_motion::ROOT_MOTION_ALGORITHM_VERSION,
+                },
+            );
+        }
+    }
+}
+
 /// Build the document plus the asset objects it references.
 ///
 /// Returns `(document, objects)` where objects are `(content hash, bytes)` —
@@ -490,6 +1010,7 @@ pub fn build(repo_root: &std::path::Path) -> Result<ClipBuild, String> {
         anim_core::FrameRate::new(CLIP_FPS_NUM, CLIP_FPS_DEN)
             .expect("24/1 is a valid frame rate"),
     );
+    document.simulation.ticks_per_frame = 4;
     let mut scene = anim_project::scene::SceneData {
         name: "walk_jump_landing".into(),
         ..Default::default()
@@ -501,6 +1022,7 @@ pub fn build(repo_root: &std::path::Path) -> Result<ClipBuild, String> {
         RIG_STACK.iter().enumerate().map(|(i, p)| (p.part, i)).collect();
 
     let mut objects: Vec<(ContentHash, Vec<u8>)> = Vec::new();
+    let mut foot_offsets: BTreeMap<String, [f64; 2]> = BTreeMap::new();
 
     for (slot, rig) in RIG_STACK.iter().enumerate() {
         let row = table
@@ -536,6 +1058,37 @@ pub fn build(repo_root: &std::path::Path) -> Result<ClipBuild, String> {
                 "part '{}': trimmed cell is {}x{} but the trim table says {}x{}",
                 rig.part, decoded.0, decoded.1, row.trim[2], row.trim[3]
             ));
+        }
+        let side = if rig.part.starts_with("foot_near") {
+            Some("foot_near")
+        } else if rig.part.starts_with("foot_far") {
+            Some("foot_far")
+        } else {
+            None
+        };
+        if let Some(side) = side {
+            let bottom = (0..decoded.1)
+                .rev()
+                .find(|y| {
+                    (0..decoded.0)
+                        .any(|x| decoded.2[((y * decoded.0 + x) * 4) as usize + 3] > 32)
+                })
+                .ok_or_else(|| format!("foot variant '{}' has no opaque sole", rig.part))?;
+            let sole_x: Vec<u32> = (0..decoded.0)
+                .filter(|x| decoded.2[((bottom * decoded.0 + x) * 4) as usize + 3] > 32)
+                .collect();
+            let contact_x = sole_x.iter().sum::<u32>() as f64 / sole_x.len() as f64;
+            let ankle = table.row(side).expect("ankle pivot");
+            foot_offsets.insert(
+                rig.part.to_string(),
+                pivot_to_world(
+                    [
+                        f64::from(row.trim[0]) + contact_x,
+                        f64::from(row.trim[1]) + f64::from(bottom),
+                    ],
+                    [f64::from(ankle.pivot[0]), f64::from(ankle.pivot[1])],
+                ),
+            );
         }
 
         let master_path = repo_root.join(&row.source);
@@ -749,9 +1302,17 @@ pub fn build(repo_root: &std::path::Path) -> Result<ClipBuild, String> {
         },
     );
 
+    // Build and insert the character binding (owner = virtual root).
+    let rig_root_node = node_slot(slot_of["upper_torso_collar"]);
+    let character = build_character_binding(&table, &foot_offsets, rig_root_node);
+    scene.characters.insert(root_slot(), character);
+
     // Cycle guard the validator wants: a part may not be its own ancestor.
     // RIG_STACK is authored as a tree, and this says so in data.
     document.scenes.insert(scene_id(), scene);
+    ground_root_to_near_sole(&mut document);
+    author_airborne_targets(&mut document);
+    author_phase_linked_stances(&mut document);
     Ok((document, objects))
 }
 
@@ -843,6 +1404,43 @@ pub fn write_fixture(repo_root: &std::path::Path) -> Result<(), String> {
     )
     .map_err(|e| format!("canonical JSON is not UTF-8: {e}"))?;
     std::fs::write(dir.join("project.anim.json"), text).map_err(|e| e.to_string())?;
+    let scene = &document.scenes[&scene_id()];
+    let counts = scene.counts();
+    let owner = root_slot();
+    let binding = &scene.characters[&owner];
+    let manifest = serde_json::json!({
+        "scene_id": "Level3WalkJumpLanding",
+        "title": "Level 3 — Walk, Jump and Landing",
+        "fps_num": CLIP_FPS_NUM,
+        "fps_den": CLIP_FPS_DEN,
+        "width": CLIP_WIDTH,
+        "height": CLIP_HEIGHT,
+        "duration_frames": CLIP_DURATION_FRAMES,
+        "node_count": counts.nodes,
+        "track_count": counts.tracks,
+        "event_count": counts.events,
+        "resource_counts": {
+            "meshes": 0,
+            "bones": binding.bones.len(),
+            "particles": 0,
+            "lights": 0,
+            "contact_spans": binding.contacts.values().map(Vec::len).sum::<usize>(),
+            "airborne_target_keys": binding.targets.values().map(Vec::len).sum::<usize>(),
+        },
+        "ticks_per_frame": document.simulation.ticks_per_frame,
+        "review_frames": {
+            "planted": 2,
+            "passing": 15,
+            "running": 30,
+            "airborne": 86,
+            "touchdown": 96,
+            "recovered": 118,
+        },
+        "image_tolerance": 2,
+        "pcm_tolerance": 0,
+    });
+    let manifest = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("manifest.json"), manifest).map_err(|e| e.to_string())?;
     let store = anim_assets::AssetStore::new(&dir);
     for (hash, bytes) in &objects {
         let object = store.object_path(hash);

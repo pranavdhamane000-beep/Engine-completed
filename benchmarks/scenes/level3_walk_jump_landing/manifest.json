@@ -1,0 +1,31 @@
+{
+  "duration_frames": 120,
+  "event_count": 0,
+  "fps_den": 1,
+  "fps_num": 24,
+  "height": 1080,
+  "image_tolerance": 2,
+  "node_count": 53,
+  "pcm_tolerance": 0,
+  "resource_counts": {
+    "airborne_target_keys": 384,
+    "bones": 15,
+    "contact_spans": 10,
+    "lights": 0,
+    "meshes": 0,
+    "particles": 0
+  },
+  "review_frames": {
+    "airborne": 86,
+    "passing": 15,
+    "planted": 2,
+    "recovered": 118,
+    "running": 30,
+    "touchdown": 96
+  },
+  "scene_id": "Level3WalkJumpLanding",
+  "ticks_per_frame": 4,
+  "title": "Level 3 — Walk, Jump and Landing",
+  "track_count": 207,
+  "width": 1920
+}

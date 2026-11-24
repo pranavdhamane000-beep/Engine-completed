@@ -1,9 +1,9 @@
 # HANDOVER — 2D/2.5D Animation Engine (spec v3.2)
 
 **Project root**: `Fight animation/animation_engine/`
-**Branch** main; E3 and the benchmark work are committed at `81415aa`. WP23 blueprint Tasks 01–04 committed at `9e45bce` (HEAD).
+**Branch** main. WP23 blueprint Tasks 01–09 are committed; Task 09 is HEAD.
 
-**Current phase — 2026-11-22**. WP23 blueprint Tasks 01–04 complete. E2 and E3 are complete and certified (E3 at `81415aa`). Blueprint Tasks 01–04 committed at `9e45bce`.
+**Current phase — 2026-11-24**. Task 09 contact acceptance is committed. Tasks 10–28 remain open.
 
 **WP23 Blueprint progress (Tasks 01–28):**
 
@@ -13,36 +13,24 @@
 | 02. Break dependency cycle | ✅ | `62f51eb` | `FaceStreamState` → `anim_project`; `anim_character`/`anim_combat` no longer depend on `anim_sim` |
 | 03. Character binding schema | ✅ | `9e45bce` | `CharacterBinding` in `anim_project`; 10 acceptance tests pass |
 | 04. Character commands | ✅ | `1138bdd` | 9 commands; 9/9 tests pass; exact inverses |
-| 05–28 | pending | — | — |
+| 05. Pure full-body solve | ✅ | `940b448` | `solve_full_body`; `ik_truth` 16 + `ik_stubs` 2; all 4 solver kinds |
+| 06. Ground contact + stabilization | ✅ | `d8dcb85` | `GroundPlane`, `GroundContact`, cumulative bounded pelvis and inferred two-bone re-solve; 12 tests |
+| 07. Sim tick solve + checkpoint | ✅ | `252c73f` | `anim_sim` character stage; 55 tests; determinism pin unchanged |
+| 08. Rigid bone attachment | ✅ | `77db7ec` | `CharacterFrame.world_affines`, decoded-pixel test `rig_pixel.rs`, plant proof |
+| 09. Locomotion → contact scene | ✅ acceptance complete | HEAD | 15 articulated bones / 26 art bindings, ten heel/toe contact spans, 384 airborne targets, valid phase-linked bakes, 480-tick trace, production-pixel controls and four mutation plants; manifest.json |
 
-**Workspace status:** All non-GPU suites green. 2 GPU golden tests fail due to `IntegratedGpu (Intel)` selected instead of the required `DiscreteGpu (NVIDIA RTX 3050 A)` — pre-existing environment issue. Clippy 44 == ceiling.
+**Workspace status:** Full workspace tests report 1467 passed / 0 failed / 3 ignored; forced Clippy is 17/44; dead surface is 2721 / 1236 / 1395 / 90; SelfTest passes. Task 09 is not full-gate certified.
 
 **Key findings:**
-- Apex clipping at frame 86 (head y=0) remains from baseline; zero headroom at jump apex
-- `FaceStreamState` relocation verified byte-identical checkpoint payloads (`eeee333cf10d...`)
-- Character binding schema validates tree structure, positive lengths, solver params, foot-only contacts, cross-character pivot uniqueness
-- Character commands: 9/9 tests pass (nil-binding-insertion and wrong-inverse bugs fixed)
+- Task 09 acceptance is 9/9, with ten measured heel/toe contact spans, 384 airborne targets and valid phase-linked bakes.
+- The 480-tick trace measures max stance residual `0.000108 px` and min flight clearance `2.281350 px`.
+- Production export verifies 120 frames at 24 fps, exact frame-86 mapping and binding-to-pixel causality.
+- Public `stabilize_contacts` now uses a cumulative pelvis budget and re-solves inferred two-bone chains.
 
-**Next actions:** Proceed to Task 05 (full-body solve).
+**Next action:** Task 10 persists authored combat choreography and attachments.
 
 **Evidence locations:**
-- Baseline: `D:\spare\e3_baseline_ref\BASELINE.md` (frame measurements, hashes, commands)
-- Task 02 checkpoint probe: identical payload SHA `eeee333cf10d...` across move
-- Task 03: `crates/anim_project/tests/character_schema.rs` 10 tests pass
-- Task 04: `crates/anim_commands/tests/character_commands.rs` 6/9 tests pass
-
-**Known issues from Tasks 01–04 (all resolved):**
-1. ✅ `SetCharacterBinding` apply path lost `rig_id` — fixed: `None` now removes instead of inserting a nil binding
-2. ✅ Socket add/remove inverse variants were wrong — fixed: add→remove, remove→add with restored spec
-3. ✅ Workspace GPU golden tests fail on IntegratedGpu — environment issue (RTX 3050 not powered), not a code bug
-
-**Commands to run:**
-```powershell
-$env:CARGO_TARGET_DIR='D:\spare\anim_engine_target'
-$env:TEMP='D:\spare\gate_tmp'; $env:TMP=$env:TEMP; $env:TMPDIR=$env:TEMP
-cargo test --locked --workspace  # all green except 2 GPU goldens (adapter environment)
-cargo test --locked -p anim_commands --test character_commands  # 9/9 pass
-```
+- Task 09: `crates/anim_test_support/tests/character_acceptance.rs` 9/9; `crates/anim_headless/tests/export_pipeline.rs::task09_review_frames_reach_decoded_pixels`; `benchmarks/scenes/level3_walk_jump_landing/manifest.json`.
 
 **Prior phase — 2026-11-21**. E2 and E3 are complete and certified: E3 passed the full unskipped
 release gate on `81415aa` (28m54s, 1394 tests per suite, zero SKIPPED, ninth consecutive in-run

@@ -6,7 +6,7 @@ and hardware evidence for those paths.
 
 | Required scenario | Current evidence | Remaining production evidence |
 | --- | --- | --- |
-| Walk, run, jump and landing | Test A verifies a keyed parent hierarchy and event order. It has no drawable assets. | A drawable full-body rig driven by the action and contact systems, including ground contact through landing. |
+| Walk, run, jump and landing | Clip fixture with 15 articulated bones / 26 art bindings, TwoBone IK, ten heel/toe contact spans, valid phase-linked bakes and 384 airborne targets. The 480-tick trace measures max stance residual `0.000108 px`, min flight clearance `2.281350 px`, and landing recovery at frames 96/104/118. The production export verifies 120 frames at 24 fps, six exact decoded review frames, byte-exact frame-86 mapping and binding-to-pixel causality; lock, target, binding and pelvis-limit plants fail independently. | Task 28 independent approved frames, full production export/repeat/resource evidence and human review. |
 | Weapon attack with grip, trail and impact | Test C verifies a parented prop, ordered events, and trail replay. | Authored grip and body action through contact, an impact response, and the integrated combat path. |
 | Two-character attack and block exchange | Test D verifies two parent hierarchies and replay order. It has no drawable assets. | Two drawable rigs with synchronized contact, blocking, and a reaction driven by the combat path. |
 | Dodge and roll with expression change | Test B exercises hand and face controls and the strict close-up cel. The action library defines dodge mechanics. | A full-body dodge and roll clip with an authored expression change in the same scene. |

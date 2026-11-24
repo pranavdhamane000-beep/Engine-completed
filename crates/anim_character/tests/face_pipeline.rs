@@ -19,9 +19,6 @@ use anim_project::property::Easing;
 use anim_project::schema::expression_library::{
     EmotionFamily, ExpressionLibrary, ExpressionPreset, ExpressionPresetId,
 };
-use anim_project::schema::face_rig::{
-    FaceChannel, FaceChannelId, FaceRig, FaceRigId, FaceZone,
-};
 use anim_project::schema::face_timeline::{ActingLane, ActingLaneId, FaceKeyframe};
 use anim_project::ProjectDocument;
 

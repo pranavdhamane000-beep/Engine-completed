@@ -45,9 +45,9 @@ This is fixture and hardware evidence, not production certification. Results
 are recorded in `D:/spare/level3_fixture_verified/REPORT.md`; the capability
 matrix is in `docs/production/level-3-capability-matrix.md`.
 
-Next production work is integrating full-body IK and ground contact into
-simulation, then building and validating the walk, jump, and landing scene.
-Combat runtime integration and the remaining production scenes are still open.
+WP23 blueprint Tasks 01–13 are implemented in the working tree. Task 09
+contact acceptance is complete as of 2026-11-24; Tasks 09–13 remain uncommitted
+and uncertified. Task 14 and the remaining production scenes are still open.
 
 **2026-11-21 — WP23 E2 wrap-up (documentation).** Slices E2a/E2b/E2c are committed and
 certified with zero waivers — E2b at `33c27c2` (9m07s) and E2c at `28bf245` (5m51s); live
@@ -60,6 +60,8 @@ and each corrupted byte fixed against the commit's own control map. No engine co
 register changed; re-measured after the last edit: UTF-8 valid, zero control bytes.
 
 ### Earlier session notes
+
+**2026-11-24 — Task 11 defect repair (seven defects):** The compiled timeline now stores durations and timing-link offsets as exact rational frame units (`frame_units`/`from_frame_units`/`add_frames`), so `compile` no longer takes a `FrameRate`. Frame-event membership is exact (no `f64`), and contact occurrence ids are derived from fixed UUID bytes plus the authored onset numerator/denominator, so identity is stable across a contact's whole window. Triggers carry sequence, participant, weapon, action kind, marker, reaction kind and authored cue ids. Ordering is `(time, priority, source_id, local_sequence, occurrence_id)`. `step_weapon_state_recorded` + `WeaponStepState` consume Entry/Release triggers, enforce `valid_transition`, and emit the trigger's own id with the bound scene entity as `source_id`; the legacy `step_weapon_state` remains a typed `Unsupported`. Measured: `cargo test -p anim_combat` 67 passed / 0 failed; `cargo test -p anim_sim --test combat_replay` 13 passed / 0 failed; full workspace 1530 passed / 0 failed / 3 ignored. Plants: window-membership triggers failed `three_active_ticks_emit_exactly_one_entry_trigger` (1 entry at frame 1, expected 0); participant-UUID sources failed `frame_event_source_is_the_bound_entity_not_the_participant_uuid` (`NodeId(d000…0001)` vs `NodeId(e000…0042)`). Task 12 reconciled units across the sim and migrated the Task 13 export fixture from second-valued durations to 6 and 2 frames, restoring the frame-3.5 marker's owning action.
 
 **2026-11-20 — partial face-cel rendering groundwork:** FaceData now persists unique node-to-mask-bit bindings. Export applies Replace cels over the target node while removing bound nodes selected by the mask; invalid bits and missing drawables refuse. Focused persistence, culling, pixel export, pinned determinism and targeted Clippy checks passed. This operates on existing scene-node drawables, not solver-driven deformation. Face solver simulation and checkpoint wiring, authoring commands, preview integration, cross-fade and full workspace/release verification remain open. The package staged before this change is stale.
 
@@ -75,9 +77,9 @@ _Source of truth for "where we are". Updated at the END of every work step._
 
 ---
 
-## Snapshot (updated: 2026-11-24, WP23 blueprint Tasks 01–09 committed)
+## Snapshot (updated: 2026-11-24, WP23 blueprint Tasks 01–13 committed; HEAD `de65d5b`)
 
-**WP23 Blueprint Tasks 01–09 are committed.** Tasks 01–08 were already committed; Task 09 contact acceptance is committed here but remains uncertified pending the full release gate and human review.
+**WP23 Blueprint Tasks 01–13 are committed.** Tasks 10–13 landed together in `de65d5b`; no full release gate has certified the combined tree yet.
 
 | Task | Status | Commit | Evidence |
 |------|--------|--------|----------|
@@ -89,17 +91,30 @@ _Source of truth for "where we are". Updated at the END of every work step._
 | 06. Ground contact + stabilization | ✅ | `d8dcb85` | `GroundPlane`, `GroundContact`, cumulative bounded pelvis correction and inferred two-bone re-solve in `stabilize_contacts`; `ground_contact` 12 tests pass |
 | 07. Sim tick solve + checkpoint | ✅ | `252c73f` | `anim_sim` character stage; `anim_sim` 55 tests; determinism pin `56b867728e31809b...` unchanged |
 | 08. Rigid bone attachment to artwork | ✅ | `77db7ec` | `CharacterFrame.world_affines`, `draw_bones.rs` rigid_attachment + apply_character_attachments; decoded-pixel test `rig_pixel.rs` passes; plant proof |
-| 09. Locomotion → contact acceptance scene | ✅ acceptance complete | HEAD | 15 articulated bones / 26 art bindings, ten heel/toe contact spans, 384 airborne target keys; `character_acceptance` 9/9; 480-tick trace max stance residual `0.000108 px`, min flight clearance `2.281350 px`; production export proves 120 frames at 24 fps, exact frame-86 mapping and binding-to-pixel causality; not committed or full-gate certified |
+| 09. Locomotion → contact acceptance scene | ✅ acceptance complete | `3c16ed3` | 15 articulated bones / 26 art bindings, ten heel/toe contact spans, 384 airborne target keys; `character_acceptance` 9/9; 480-tick trace max stance residual `0.000108 px`, min flight clearance `2.281350 px`; production export proves 120 frames at 24 fps, exact frame-86 mapping and binding-to-pixel causality; not full-gate certified |
+| 10. Combat schema | ✅ implemented | `de65d5b` | Complete combat wire/domain operands, candidate-validated commands, all eleven registry routes, and load adapter; `combat_schema` 10/10, `combat_commands` 5/5, `wire_adapter` 2/2; not full-gate certified |
+| 11. Compile action timing | ✅ | `de65d5b` | `CompiledTimeline::compile` (v4): exact rational frame units, rich once-only Entry/Release/Reaction/Contact triggers with derived occurrence ids, canonical ordering and compiler-enforced weapon transitions; `anim_combat` 67 passed / 0 failed (42 lib + 23 `combat_truth` + 2 `wire_adapter`) |
+| 12. Combat simulation | ✅ | `de65d5b` | Thirteen `combat_replay` tests and one render extraction test pass; authored frame-unit durations convert to seconds at the tick rate; attachment and reaction disconnects each failed their expected assertion |
+| 13. Contact audio and effects | ✅ | `de65d5b` | Exact PCM onset at sample 7000, rendered sprite from the posed contact, range parity, missing-asset refusal; `combat_cue` 2/2 and `export_pipeline` 30 passed / 1 ignored |
 
-**Workspace status:** Full workspace tests report 1467 passed / 0 failed / 3 ignored. Forced Clippy is 17 warning lines against the unchanged ceiling of 44. Dead surface measures 2721 / 1236 / 1395 / 90, weak assertions remain within every ceiling, and release-gate SelfTest passes.
+**Task 12 status:** Combat, project, command and simulation suites passed at `de65d5b`. The release gate log below describes earlier snapshots; no gate run has certified Tasks 10–13.
 
 **Key findings:**
-- Task 09 uses 15 articulated bones / 26 artwork bindings, ten measured heel/toe contact spans, 384 airborne targets and valid phase-linked bakes.
-- The 480-tick trace measures max stance residual `0.000108 px`, min flight clearance `2.281350 px`, and landing recovery at frames 96/104/118.
-- Production export verifies 120 frames at 24 fps, exact frame-86 range mapping and binding-to-pixel causality.
-- Public `stabilize_contacts` now enforces a cumulative pelvis budget and re-solves inferred two-bone chains.
+- Current tree verification (code at `de65d5b`): `cargo test --workspace --locked` 1530 passed / 0 failed / 3 ignored across 125 suites; `cargo fmt --all -- --check` clean; forced Clippy 16 warning lines vs ceiling 44; dead surface 2828 declared / 1332 cross-crate / 1405 internal-only / 91 orphans (register regenerated); weak assertions 71 across 12 crates, all at their recorded ceilings. The release gate has not run: `source_dirty` is computed from the whole `git status`.
+- Task 11 defect repair: the compiled timeline now uses exact rational frame units, once-only triggers with authored-onset occurrence ids, an explicit participant→entity map, and a record-aware weapon state machine that enforces `valid_transition`; both required plants failed their target tests before the fixes were restored
+- Task 12 unit reconciliation: authored action/contact durations, Draw/Sheathe durations and timing-link offsets are frame units; reaction recovery, correction windows, knockback duration and event/property times remain seconds; the sim converts with `frames_to_seconds`
+- Task 13 export fixture migrated from second-valued durations (1/4, 1/12) to frame units (6, 2), preserving the same real times at 24 fps and restoring the frame-3.5 marker's owning action
+- Character binding schema validates tree structure, positive lengths, solver params, foot-only contacts, cross-character pivot uniqueness
+- Character commands: 9/9 tests pass after fixing nil-binding-insertion on removal and wrong inverse variants for socket add/remove
+- Full-body solve: scratch solve → blend → terminal orientation → owner-root composition → socket resolve
+- Ground contact: cumulative bounded pelvis translation replaces ancestor-stretching; inferred two-bone chains are re-solved; `Condition` release refused
+- Rigid attachment: `solvedPivot × inverse(authoredPivot) × authoredArt` full affine; identity oracle; non-invertible pivot refused
+- Clip builder: 15 articulated bones / 26 art bindings, child-directed segment lengths, TwoBone IK, ten heel/toe contact spans measured from opaque sole pixels, 384 airborne target keys, valid phase-linked bakes and bounded reach-aware pelvis correction
+- Seed from authored pose: `CharacterState.seed_from_worlds` implements `local = inverse(rest) × inverse(parentWorld) × pivotWorld`; plant proves load-bearing
+- Combat schema: 11 commands (SetCombatData, SetCombatSequence, RemoveCombatSequence, UpsertWeapon, RemoveWeapon, UpsertGrip, RemoveGrip, UpsertWeaponTrack, RemoveWeaponTrack, UpsertCorrectionProposal, RemoveCorrectionProposal) with exact inverses; full validation against scene
+- Action timing: `CompiledTimeline::compile` (v4) uses Kahn's algorithm in exact rational frame units, once-only triggers with canonical occurrence ids, and compiler-enforced transitions; plants prove window-membership triggers and participant-UUID sources fail
 
-**Next:** Task 10 (persist authored combat choreography and attachments).
+**Next:** Task 14 (prop trail) and then Task 28 acceptance, which remains blocked by the frame-86 apex clipping.
 
 ## Snapshot (historical — 2026-11-17, end of WP22 Tier 3 blind-spot closure pass; all numbers re-measured at commit 446913b — ADR-0023. **10 of 11 Tier-3 items CLOSED; T3.goldens is OPEN and re-queued. Single writer from 2026-11-17: the user stopped the concurrent sessions.**)
 

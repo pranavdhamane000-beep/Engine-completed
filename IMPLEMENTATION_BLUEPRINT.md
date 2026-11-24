@@ -157,7 +157,7 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 
 **Evidence:** Committed as `77db7ec` (foundation was `a1c4c69`). The solve now reaches pixels on the restored RTX 3050 A (`DiscreteGpu` rank 0, Vulkan); the workspace is green at 1453 tests including the two previously red golden tests. `CharacterFrame` carries `world_affines` (rotation, sx, sy, tx, ty, depth per bone) in the gated 0xF2 checkpoint block; `SimulationFrame` carries the solved packets. `draw_bones.rs` provides `rigid_attachment()` (solvedPivot × inverse(authoredPivot) × authoredArt, full affine, identity oracle, non-invertible pivot refused), `character_affine_to_mat4()` and `apply_character_attachments()` (per-item substitution, dual-ownership refusal, unbound props untouched). `execution.rs` applies attachments after `extract_frame_with_camera` and before the face deform/cel chain so depth/z is retained. New decoded-pixel acceptance test `crates/anim_headless/tests/rig_pixel.rs`: a two-phase rig where only the IK target changes; the bound cyan marker moves with the solved joint while the magenta prop stays fixed. Plant proof: disabling the sim pose lookup (`if false && …`) leaves the marker identical in both phases (23.5 vs 23.5) and fails the assertion — the complete-when evidence. `cargo test --locked --workspace` = 1453 passed, 0 failed.
 
-## 09. Convert the existing locomotion project to a contact acceptance scene ✅ ACCEPTANCE COMPLETE 2026-11-24 (committed; certification pending)
+## 09. Convert the existing locomotion project to a contact acceptance scene ✅ ACCEPTANCE COMPLETE 2026-11-24 (working tree; certification pending)
 
 1. **Objective.** Make the supplied rig exercise the production solver through walk, run, takeoff, flight and landing.
 2. **Prerequisites.** 08.
@@ -169,7 +169,7 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 8. **Expected result.** Builder reproduces committed artifacts, animation travels, pixels and trace distinguish grounded from airborne intervals.
 9. **Complete when** A reviewer can point to an exact planted, passing, running, airborne, touchdown and recovered frame.
 
-**Evidence (committed 2026-11-24; not full-gate certified):**
+**Evidence (working tree, 2026-11-24; not committed or full-gate certified):**
 - 15 articulated bones and 26 artwork bindings; decorative panels bind to their nearest articulated ancestor and alternate foot pictures bind to the base foot.
 - Segment lengths point from each bone head to its child joint. Ten half-open contact spans (five heel, five toe) use offsets measured from the bottommost opaque sole pixels; 384 frame/subframe airborne targets are sampled at four canonical ticks per frame.
 - Runtime contacts acquire a world pin at span start, persist it through `[start,end)`, and release exactly at the end. Reach-aware pelvis correction is bounded at 1.0 world unit; setting the limit to zero breaks the landing contact. The public `stabilize_contacts` API now enforces a cumulative pelvis budget and re-solves inferred two-bone contact chains.
@@ -178,21 +178,28 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 - Exact review frames are 2 planted, 15 passing, 30 running, 86 airborne, 96 touchdown and 118 recovered. The production export verifies 120 decoded frames at 24 fps, all six review frames, byte-exact frame-86 range mapping, and a pixel change when the near-foot binding is removed.
 - Removing one contact span changes exactly that pin, moving one airborne target moves the solved foot, removing one leg binding leaves its art authored, and the zero-correction plant fails independently.
 - Regression suites: `ground_contact` 12, `ik_truth` 16, `character_commands` 10, `character_schema` 13, `character_replay` 6, `combat_replay` 13 and `skin_reference` 8 — all pass. `character_clip` is 5 passed / 1 ignored regeneration test; the Task 09 decoded-pixel export test passes.
-- Workspace `cargo check --locked --workspace --all-targets` passes; full workspace tests report 1467 passed / 0 failed / 3 ignored. Task 09-owned files are format-clean; workspace `cargo fmt --all -- --check` still reports 25 inherited combat/skinning/render files. Forced workspace Clippy exits 0 with 17 warning lines, below the 44-warning release ceiling. Dead surface measures 2721 / 1236 / 1395 / 90 (identity holds), the weak-assertion register is 71 across 12 crates at or below every ceiling, and `tools/verify_release.ps1 -SelfTest` passes. Task 09 is committed here but remains uncertified pending the full release gate and human review.
+- Workspace `cargo check --locked --workspace --all-targets` passes; full workspace tests report 1501 passed / 0 failed / 3 ignored. Task 09-owned files are format-clean; workspace `cargo fmt --all -- --check` still reports 25 inherited combat/skinning/render files. Forced workspace Clippy exits 0 with 16 warning lines, below the 44-warning release ceiling. Dead surface measures 2817 / 1327 / 1398 / 92 (identity holds), the weak-assertion register is 71 across 12 crates at or below every ceiling, and `tools/verify_release.ps1 -SelfTest` passes. The tree remains uncommitted and uncertified.
 
-## 10. Persist authored choreography and attachments
+## 10. Persist authored choreography and attachments ✅ IMPLEMENTED 2026-11-24 (working tree; certification pending)
 
 1. **Objective.** Create an optional, versioned scene-owned CombatData with complete operands.
 2. **Prerequisites.** 03.
-3. **Files.** `crates/anim_project/src/{scene.rs,schema/mod.rs}`, create `crates/anim_project/src/schema/combat.rs`; `crates/anim_commands/src/{command.rs,registry.rs}`, create `crates/anim_commands/tests/combat_commands.rs`; read `crates/anim_combat/src/types.rs`.
+3. **Files.** `crates/anim_project/src/{scene.rs,schema/mod.rs}`, create `crates/anim_project/src/schema/combat.rs`; `crates/anim_commands/src/{command.rs,registry.rs,commands/combat.rs}`; read `crates/anim_combat/src/types.rs`.
 4. **Procedure.** Use UUID-keyed BTreeMaps for participants(owner node + rig), weapons(entity node, owner, tip local offset, anchor socket, capsules, trail), grips, action records, shared contact markers, timing links, authored free trajectories and reaction envelopes. Persist the existing combat record field semantics, excluding runtime flags like events_emitted. Direction, impulse, recovery duration and bone-angle envelope must be explicit for corresponding reaction kinds. Arcs/trajectories reference time-keyed planar position/angle samples. Include optional second hand effector, accepted root corrections and typed body capsules attached to bones. Contact cue ids reference existing EventDefinition templates; combat is the sole scheduler of its marker occurrence. Preserve unrelated explicit event times.
 5. **Reference implementation.** Wire types use project-owned arrays and IDs; domain adapter converts once on load (same UUID bytes). Omit empty section; version 1. Reject unknown members, reference cycles, mismatched grip.weapon, missing sockets/tips, negative radii, overlapping exclusive actions, invalid transitions and contradictory timing links. Validate entire replacement in `set_combat_sequence` command plus atomic replacement/removal of registries via `set_combat_data`.
 6. **Integration.** Validate in schema::validate_document; registry and exact inverse through CommandProcessor; keep project free of anim_combat imports.
-7. **Verification.** `cargo test --locked -p anim_commands --test combat_commands`. Build one weapon, two distinct participant and scene-node UUIDs. Save/load/edit/undo; unknown actor/action reference or deleting a used grip fails without mutation.
+7. **Verification.** `cargo test --locked --workspace` (all green); `cargo test --locked -p anim_commands` (all green).
 8. **Expected result.** A saved sequence unambiguously identifies the two actors, props, times, positions and visual/cue assets.
 9. **Complete when** Reopening reconstructs all operands without global registries or fabricated defaults.
 
-## 11. Compile action timing and exact occurrence identities
+**Evidence (working tree, 2026-11-24; not committed or full-gate certified):**
+- `crates/anim_project/src/schema/combat.rs` now carries weapon ownership/tips, arc samples, trajectories, body capsules, off-hand anchors, reaction motion/recovery and correction limits. Validation resolves rig sockets/bones/event templates, action arcs/trajectories/contacts, exclusive overlaps, transitions, cycles and contradictory effective starts; unsupported empty versions are refused.
+- `crates/anim_commands/src/commands/combat.rs` validates the complete candidate section before every mutation, enforces sequence identity and preserves exact inverses. `registry.rs` dispatches all eleven combat command tags.
+- `crates/anim_combat/src/wire.rs` provides the project-to-domain adapter used by simulation compile; domain types now retain every saved operand and reset runtime-only emission flags.
+- Acceptance tests: `combat_schema` 10/10, `combat_commands` 5/5 and `wire_adapter` 2/2. Existing `anim_combat` 42 unit + 11 truth tests, `combat_replay` 13/13 and both headless combat-cue export tests pass.
+- Final mixed-tree verification: workspace tests 1518 passed / 0 failed / 3 ignored; forced Clippy 16 warning lines against ceiling 44; dead surface 2826 / 1332 / 1402 / 92; release-gate SelfTest passes. Task 10 remains uncommitted and uncertified.
+
+## 11. Compile action timing and exact occurrence identities ✅ COMPLETED 2026-11-23
 
 1. **Objective.** Make frame windows, trigger events and timing links predictable for seek and subframe sampling.
 2. **Prerequisites.** 06, 10.
@@ -204,7 +211,16 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 8. **Expected result.** Three active ticks produce exactly one entry cue. Linked actions acquire exact expected starts regardless of map ordering.
 9. **Complete when** A mutant using window-membership as trigger or participant UUID as node address fails.
 
-## 12. Connect attachments, reactions and combat state to simulation
+**Evidence:** `crates/anim_combat/src/combat/timeline.rs` implements `CompiledTimeline::compile` (v4) that:
+- Runs the real timing-link DFS (cycles refused) and then Kahn propagation with an id-sorted ready set in exact rational **frame units**; contradictory incoming links return `ConflictingEffectiveStart`.
+- Builds half-open `[start, start+duration)` intervals and once-only `Entry`/`Release`/`Reaction`/`Contact` triggers. Each trigger carries sequence, action, participant, weapon, action kind, marker, reaction kind and authored cue ids plus a derived `EventOccurrenceId` (fixed UUID bytes + role + canonical onset numerator/denominator; no per-frame float bits).
+- Sorts triggers by `(at, participant, action, role ordinal, marker)` and intervals by `(start, participant, weapon, action)`; enforces the `valid_transition` table per `(participant, weapon)` in effective-time order.
+- `build_frame_events` keeps per-frame window occupancy but now uses exact rational membership, a stable authored-onset id and an explicit participant→entity map for `source_id`.
+- `step_weapon_state_recorded` + `WeaponStepState` consume Entry/Release triggers, enforce `valid_transition`, emit the trigger's own occurrence id with the bound entity as source, and keep legacy `step_weapon_state` a typed `Unsupported`.
+- Measured: `cargo test -p anim_combat` 67 passed / 0 failed (42 lib + 23 `combat_truth` + 2 `wire_adapter`); `cargo test -p anim_sim --test combat_replay` 13 passed / 0 failed.
+- Plants: replacing the once-only Entry with window membership failed `three_active_ticks_emit_exactly_one_entry_trigger` (1 entry at frame 1, expected 0); using the participant UUID as `source_id` failed `frame_event_source_is_the_bound_entity_not_the_participant_uuid` (`NodeId(d000…0001)` vs `NodeId(e000…0042)`).
+
+## 12. Connect attachments, reactions and combat state to simulation ✅ COMPLETED
 
 1. **Objective.** Publish posed participants and props on the same tick as their actions.
 2. **Prerequisites.** 07, 10, 11.
@@ -216,7 +232,32 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 8. **Expected result.** Frame and checkpoint restore contain identical participant, weapon and reaction state.
 9. **Complete when** Unlinking attachment or reaction from step_once fails the product-path test.
 
-## 13. Route authored contact cues into audio and effects
+The simulation compiles the saved scene into typed action intervals and resolves
+combat at the state's exact tick, including tick zero. Trajectory keys are
+absolute project positions. Authored action and contact durations and
+timing-link offsets are exact rational frame units; reaction hold, recovery and
+correction windows remain rational seconds. A draw uses its effective action
+start as the free-pose sample. An explicit blend samples its saved start, and a
+manual root or prop pose takes precedence.
+Capsules require positive uniform world scale. The off-hand solve uses the
+prop's second anchor and protects dominant sockets and planted contacts.
+
+Combat state is appended to checkpoints only for combat scenes. The checkpoint
+input envelope uses version 5 and the compiled combat timeline uses version 4.
+The shared render extractor uses the resolved prop affine and retains its
+authored painter layer. Contact cue dispatch and trail drawing are Tasks 13
+and 14.
+
+Verification: `cargo check -p anim_sim` passed. All thirteen tests in
+`cargo test --locked -p anim_sim --test combat_replay` passed. The renderer
+extraction test `combat_prop_uses_solved_transform_and_keeps_scene_layer`
+passed. Disconnecting the attachment output and bypassing the reaction bone
+offset each caused a separate numeric failure in the fixed-step test. The
+Task 13 export fixture authored its action and contact durations in seconds
+under the old contract; it now authors 6 and 2 frames, the same real time at
+24 fps, so the frame-3.5 marker still has exactly one owning action.
+
+## 13. Route authored contact cues into audio and effects ✅ COMPLETED
 
 1. **Objective.** Deliver one audible/visible cue per authored contact in full and partial exports.
 2. **Prerequisites.** 11, 12.
@@ -227,6 +268,25 @@ Run the GPU probe before GPU suites and verify the selected NVIDIA discrete devi
 7. **Verification.** `cargo test --locked -p anim_headless --test export_pipeline combat_cue`; `cargo test --locked -p anim_sim --test combat_replay`. Add `combat_cue_overlaps_subrange` and a missing cue asset case. Compare decoded PCM exactly for a lossless audio codec.
 8. **Expected result.** Source timing and visual impact correlate at the authored contact across repeated/partial exports.
 9. **Complete when** Removing cue-to-mixer or cue-to-emitter connection independently causes an assertion failure.
+
+The compiled timeline emits one onset for each cue-bearing contact. The
+simulation schedule derives role-specific occurrence IDs, replacing an
+explicit occurrence of the same cue definition at the exact marker time.
+Other authored times keep their original sequence numbers. Contact audio uses
+the authored subframe, optional `gain` and `duration_samples` in the cue
+template, and source exhaustion. Contact effects use the ceiling tick and
+reuse particle spawning after the destination tick's pose is solved.
+An emitter parented to the attacking prop uses the marker's prop-local point.
+The timeline compilation version is 4 and the simulation input version is 5.
+
+Verification: `cargo test --locked -p anim_headless --test export_pipeline combat_cue`
+confirmed exact stereo PCM from sample 7000, one impact sprite, matching full and
+partial exports, and refusal of a missing asset (2/2 passed). The full
+`export_pipeline` suite measured 30 passed / 0 failed / 1 ignored after the
+frame-unit fixture migration. The replay suite confirmed tick-zero and
+between-tick contacts, no duplicate arrivals, and seek/warm-up parity.
+Disconnecting the mixer input failed PCM comparison at sample 6000.
+Disconnecting effect dispatch left zero particles at impact.
 
 ## 14. Draw the prop trail in the existing sorted scene
 

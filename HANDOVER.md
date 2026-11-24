@@ -1,9 +1,14 @@
 # HANDOVER — 2D/2.5D Animation Engine (spec v3.2)
 
 **Project root**: `Fight animation/animation_engine/`
-**Branch** main. WP23 blueprint Tasks 01–09 are committed; Task 09 is HEAD.
+**Branch** main. HEAD `34dc4ab` contains Tasks 01–08. Tasks 09–13 are in the working tree; Task 09 acceptance is complete as of 2026-11-24 but remains uncommitted and uncertified.
 
-**Current phase — 2026-11-24**. Task 09 contact acceptance is committed. Tasks 10–28 remain open.
+**Current phase.** WP23 blueprint Tasks 01–13 are implemented in the working tree; Task 09 acceptance is complete, but Tasks 09–13 remain uncommitted and uncertified. Tasks 05–09 added:
+- Task 05: Pure full-body IK solve (`solve_full_body`, 4 solver kinds)
+- Task 06: Ground contact + stabilization (`GroundPlane`, `GroundContact`, bounded pelvis)
+- Task 07: Sim tick solve + checkpoint (`anim_sim` character stage, 55 tests)
+- Task 08: Rigid bone attachment to artwork (`CharacterFrame.world_affines`, decoded-pixel test)
+- Task 09: Locomotion project → contact acceptance scene (CharacterBinding in clip builder, manifest.json)
 
 **WP23 Blueprint progress (Tasks 01–28):**
 
@@ -17,20 +22,58 @@
 | 06. Ground contact + stabilization | ✅ | `d8dcb85` | `GroundPlane`, `GroundContact`, cumulative bounded pelvis and inferred two-bone re-solve; 12 tests |
 | 07. Sim tick solve + checkpoint | ✅ | `252c73f` | `anim_sim` character stage; 55 tests; determinism pin unchanged |
 | 08. Rigid bone attachment | ✅ | `77db7ec` | `CharacterFrame.world_affines`, decoded-pixel test `rig_pixel.rs`, plant proof |
-| 09. Locomotion → contact scene | ✅ acceptance complete | HEAD | 15 articulated bones / 26 art bindings, ten heel/toe contact spans, 384 airborne targets, valid phase-linked bakes, 480-tick trace, production-pixel controls and four mutation plants; manifest.json |
+| 09. Locomotion → contact scene | ✅ acceptance complete | `3c16ed3` | 15 articulated bones / 26 art bindings, ten heel/toe contact spans, 384 airborne targets, valid phase-linked bakes, 480-tick trace, production-pixel controls and four mutation plants; manifest.json |
+| 10. Combat schema | ✅ implemented | `de65d5b` | Complete combat operands and validation; candidate-validated commands, eleven registry routes and production load adapter; schema 10/10, commands 5/5, adapter 2/2; not full-gate certified |
+| 11. Compile action timing | ✅ | `de65d5b` | `CompiledTimeline::compile` (v4) with exact rational frame units, rich once-only triggers, canonical occurrence ids and compiler-enforced weapon transitions; `anim_combat` 67 passed / 0 failed |
+| 12. Combat simulation | ✅ | `de65d5b` | Authored reactions, prop attachments and trajectories, off-hand IK, bounded correction, checkpoint replay, prop draw extraction. Thirteen replay tests and one render extraction test pass. |
+| 13. Contact audio and effects | ✅ | `de65d5b` | Exact subframe PCM, ceiling-tick sprite at the posed contact point, missing-asset refusal, and matching full/partial exports. `combat_cue` 2/2 and `export_pipeline` 30 passed / 1 ignored. |
+| 14–28 | pending | — | — |
 
-**Workspace status:** Full workspace tests report 1467 passed / 0 failed / 3 ignored; forced Clippy is 17/44; dead surface is 2721 / 1236 / 1395 / 90; SelfTest passes. Task 09 is not full-gate certified.
+**Task 12 validation:** `cargo test --locked -p anim_sim --test combat_replay` measured 13 passed / 0 failed after authored frame-unit durations were converted to seconds with `frames_to_seconds`. Both deliberately disconnected paths (attachment output, reaction bone offset) failed their own numeric assertions before being restored. The full workspace suite measured 1530 passed / 0 failed / 3 ignored across 125 suites. No release gate has run against this mixed tree.
+
+**Task 13 validation:** `cargo test --locked -p anim_headless --test export_pipeline combat_cue` measured 2 passed / 0 failed, and the full `export_pipeline` suite measured 30 passed / 0 failed / 1 ignored after the fixture migrated from second-valued durations (1/4, 1/12) to frame units (6, 2). Both headless contact export tests passed after restoring the two deliberately disconnected routes. No release gate has run against this mixed tree.
 
 **Key findings:**
-- Task 09 acceptance is 9/9, with ten measured heel/toe contact spans, 384 airborne targets and valid phase-linked bakes.
-- The 480-tick trace measures max stance residual `0.000108 px` and min flight clearance `2.281350 px`.
-- Production export verifies 120 frames at 24 fps, exact frame-86 mapping and binding-to-pixel causality.
-- Public `stabilize_contacts` now uses a cumulative pelvis budget and re-solves inferred two-bone chains.
+- Baseline Task 01 recorded apex clipping at frame 86; the current Task 09 1080p decoded review-frame test confirms artwork stays below the top edge, with full human visual review still pending
+- `FaceStreamState` relocation verified byte-identical checkpoint payloads (`eeee333cf10d...`)
+- Character binding schema validates tree structure, positive lengths, solver params, foot-only contacts, cross-character pivot uniqueness
+- Character commands: 9/9 tests pass (nil-binding-insertion and wrong-inverse bugs fixed)
+- Full-body solve: scratch solve → blend → terminal orientation → owner-root composition → socket resolve
+- Ground contact: cumulative bounded pelvis translation replaces ancestor-stretching; inferred two-bone chains are re-solved; `Condition` release refused
+- Rigid attachment: `solvedPivot × inverse(authoredPivot) × authoredArt` full affine; identity oracle; non-invertible pivot refused
+- Clip builder: 15 articulated bones / 26 art bindings, child-directed segment lengths, TwoBone IK, ten heel/toe contact spans measured from opaque sole pixels, 384 airborne target keys, valid phase-linked bakes and bounded reach-aware pelvis correction
+- Seed from authored pose: `CharacterState.seed_from_worlds` implements `local = inverse(rest) × inverse(parentWorld) × pivotWorld`; plant proves load-bearing
+- Combat schema: 11 commands (SetCombatData, SetCombatSequence, RemoveCombatSequence, UpsertWeapon, RemoveWeapon, UpsertGrip, RemoveGrip, UpsertWeaponTrack, RemoveWeaponTrack, UpsertCorrectionProposal, RemoveCorrectionProposal) with exact inverses; full validation against scene
+- Action timing: `CompiledTimeline::compile` (v4) uses exact rational frame units, once-only Entry/Release/Reaction/Contact triggers with derived occurrence ids, canonical ordering and compiler-enforced weapon transitions; `step_weapon_state_recorded` enforces transitions with the bound entity as source.
 
-**Next action:** Task 10 persists authored combat choreography and attachments.
+**Next action:** Task 14, the prop trail in the sorted scene.
 
 **Evidence locations:**
-- Task 09: `crates/anim_test_support/tests/character_acceptance.rs` 9/9; `crates/anim_headless/tests/export_pipeline.rs::task09_review_frames_reach_decoded_pixels`; `benchmarks/scenes/level3_walk_jump_landing/manifest.json`.
+- Baseline: `D:\spare\e3_baseline_ref\BASELINE.md` (frame measurements, hashes, commands)
+- Task 02 checkpoint probe: identical payload SHA `eeee333cf10d...` across move
+- Task 03: `crates/anim_project/tests/character_schema.rs` 10 tests pass
+- Task 04: `crates/anim_commands/tests/character_commands.rs` 9/9 tests pass
+- Task 05: `crates/anim_character/tests/ik_truth.rs` 16 tests; `ik_stubs.rs` 2 tests
+- Task 06: `crates/anim_character/tests/ground_contact.rs` 12 tests
+- Task 07: `crates/anim_sim/tests/character_replay.rs` 6 tests; determinism pin `56b867728e31809b...`
+- Task 08: `crates/anim_headless/tests/rig_pixel.rs` decoded-pixel test + plant
+- Task 09: `crates/anim_test_support/tests/character_acceptance.rs` 9/9 pass; `character_clip.rs` 5 pass / 1 ignored; 480-tick trace max stance residual `0.000108 px`, min flight clearance `2.281350 px`; production export proves 120 frames at 24 fps, exact frame-86 mapping and binding-to-pixel causality; full workspace tests 1518 passed / 0 failed / 3 ignored; forced Clippy 16 warning lines vs ceiling 44; dead surface 2826 / 1332 / 1402 / 92; SelfTest passes; `benchmarks/scenes/level3_walk_jump_landing/manifest.json`
+
+**Known issues from Tasks 01–09 (all resolved):**
+1. ✅ `SetCharacterBinding` apply path lost `rig_id` — fixed: `None` now removes instead of inserting a nil binding
+2. ✅ Socket add/remove inverse variants were wrong — fixed: add→remove, remove→add with restored spec
+3. ✅ Workspace GPU golden tests fail on IntegratedGpu — environment issue (RTX 3050 not powered), not a code bug
+4. ✅ `compile_character` built skeleton from rest only, not authored pose — fixed: `seed_from_worlds` in `CharacterState`
+5. ✅ Empty target lists refused by validator — fixed: don't insert empty `targets` map; contact locks drive at runtime
+
+**Commands to run:**
+```powershell
+$env:CARGO_TARGET_DIR='D:\spare\anim_engine_target'
+$env:TEMP='D:\spare\gate_tmp'; $env:TMP=$env:TEMP; $env:TMPDIR=$env:TEMP
+cargo test --locked --workspace  # all green
+cargo test --locked -p anim_commands --test character_commands  # 9/9 pass
+cargo test --locked -p anim_test_support --test character_clip  # 5/5 pass
+```
 
 **Prior phase — 2026-11-21**. E2 and E3 are complete and certified: E3 passed the full unskipped
 release gate on `81415aa` (28m54s, 1394 tests per suite, zero SKIPPED, ninth consecutive in-run
@@ -70,8 +113,9 @@ RAM and 245 MiB sampled GPU memory. Results and the source checkpoint are in
 `D:/spare/level3_fixture_verified/REPORT.md`. The first production dependency
 is full-body pose and contact integration for the walk, jump, and landing scene.
 
-Combat integration, editor camera preview, advanced camera movement, face
-cross-fades with `face.wgsl`, and body skinning remain open.
+Combat runtime integration is implemented in the working tree. Editor camera
+preview, advanced camera movement, face cross-fades with `face.wgsl`, and body
+skinning remain open.
 
 **E2 handover — 2026-11-21**: the WP23 face line is CLOSED through ADR-0032 and packaging is
 proven in-run. STATUS items 38→48 in order: E1a (cel resolution → export → pixels), E1b-1

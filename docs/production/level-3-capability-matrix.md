@@ -7,16 +7,17 @@ and hardware evidence for those paths.
 | Required scenario | Current evidence | Remaining production evidence |
 | --- | --- | --- |
 | Walk, run, jump and landing | Clip fixture with 15 articulated bones / 26 art bindings, TwoBone IK, ten heel/toe contact spans, valid phase-linked bakes and 384 airborne targets. The 480-tick trace measures max stance residual `0.000108 px`, min flight clearance `2.281350 px`, and landing recovery at frames 96/104/118. The production export verifies 120 frames at 24 fps, six exact decoded review frames, byte-exact frame-86 mapping and binding-to-pixel causality; lock, target, binding and pelvis-limit plants fail independently. | Task 28 independent approved frames, full production export/repeat/resource evidence and human review. |
-| Weapon attack with grip, trail and impact | Test C verifies a parented prop, ordered events, and trail replay. | Authored grip and body action through contact, an impact response, and the integrated combat path. |
-| Two-character attack and block exchange | Test D verifies two parent hierarchies and replay order. It has no drawable assets. | Two drawable rigs with synchronized contact, blocking, and a reaction driven by the combat path. |
+| Weapon attack with grip, trail and impact | Test C verifies a parented prop, ordered events, and trail replay. Tasks 12–13 exercise authored grips, trajectories, and contact cues, including decoded audio and impact pixels. | Rendered prop trail and a production export through all paths together. |
+| Two-character attack and block exchange | Test D verifies two parent hierarchies and replay order. Task 12 verifies independent participant IDs and reaction recovery across seeking. | Two drawable rigs with synchronized contact, blocking, and a reaction driven by the combat path. |
 | Dodge and roll with expression change | Test B exercises hand and face controls and the strict close-up cel. The action library defines dodge mechanics. | A full-body dodge and roll clip with an authored expression change in the same scene. |
 | Cinematic reaction | Test E exercises layered camera movement, a spring, sparks, face acting, and dialogue. | A production character and reaction scene with the required rig and action capabilities, reference exports, and review. |
 
-The full-body solver currently returns an unsupported error pending simulation
-integration. The combat library is still on the unlinked-crate register.
-Those are concrete dependencies for the walk and exchange scenarios.
+The full-body solver seeds the authored pose and applies IK chains and contact locks.
+The simulation compiles combat action timing and applies authored reactions, attachment
+poses, secondary grip IK, and bounded separation. Prop transforms reach the shared draw
+extractor, and checkpoint replay preserves the combat pose and bounded trail history.
 [Full-body solver](../../crates/anim_character/src/ik/mod.rs) ·
-[Combat integration status](../../tools/unlinked_crates_allowed.txt)
+[Combat replay tests](../../crates/anim_sim/tests/combat_replay.rs)
 
 ## Fixture evidence
 

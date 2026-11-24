@@ -605,3 +605,21 @@ sections above predate the WP23 face line, so these entries are the delta it lan
 - `crates/anim_test_support/tests/character_acceptance.rs` — Task 09: 480-tick contact/flight/landing trace, exact review frames, independently recomputed bake digests, and lock/target/binding/pelvis-limit mutation plants
 - `crates/anim_headless/tests/export_pipeline.rs` — Task 09: 120-frame 1080p production export, six decoded review frames, exact frame-86 range mapping, and a binding-removal pixel control
 - `benchmarks/scenes/level3_walk_jump_landing/manifest.json` — Task 09: scene counts (nodes=53, tracks=207, events=0), resource_counts (bones=15, contact_spans=10, airborne_target_keys=384), review frames
+
+### Added by WP23 Blueprint Task 10 (2026-11-23)
+
+- `crates/anim_project/src/schema/combat.rs` — Task 10: `CombatData` schema (weapons, grips, sequences, tracks, proposals); full validation; wire types mirror `anim_combat` types
+- `crates/anim_project/src/schema/mod.rs` — Task 10: exports combat types; validator calls `CombatData::validate`
+- `crates/anim_project/src/scene.rs` — Task 10: added `combat: CombatData` field to `SceneData`
+- `crates/anim_commands/src/commands/combat.rs` — Task 10: 11 commands (SetCombatData, SetCombatSequence, RemoveCombatSequence, UpsertWeapon, RemoveWeapon, UpsertGrip, RemoveGrip, UpsertWeaponTrack, RemoveWeaponTrack, UpsertCorrectionProposal, RemoveCorrectionProposal) with exact inverses
+- `crates/anim_commands/src/command.rs` — Task 10: Command variants and dispatch for all 11 combat commands
+- `crates/anim_commands/src/commands/mod.rs` — Task 10: exposes `combat` module
+- `crates/anim_project/tests/combat_schema.rs` — Task 10: operand, reference, action, transition, timing and version refusal tests
+- `crates/anim_commands/tests/combat_commands.rs` — Task 10: registry dispatch, candidate validation, exact inverses and event-time preservation
+- `crates/anim_combat/src/wire.rs` — Task 10: project-to-domain load adapter used by simulation compile
+- `crates/anim_combat/tests/wire_adapter.rs` — Task 10: full operand parity and runtime-flag reset tests
+
+### Added by WP23 Blueprint Task 12
+
+- `crates/anim_sim/src/stages/combat.rs` — Compiles saved choreography and samples character reactions, prop transforms, off-hand IK and separation on the simulation clock.
+- `crates/anim_sim/tests/combat_replay.rs` — Exercises combat through the fixed-step, checkpoint, seek and export warm-up paths.

@@ -1,0 +1,9 @@
+{
+  "approved_by": null,
+  "approved_utc": null,
+  "notes": "Representative two-actor exchange with distinct participant IDs, synchronized contact, block and recovery.",
+  "representative_art": true,
+  "scene_id": "Level3TwoCharacterExchange",
+  "schema_version": 1,
+  "status": "pending_human_review"
+}

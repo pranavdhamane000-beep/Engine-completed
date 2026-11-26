@@ -39,12 +39,8 @@ impl PostChainPlan {
 /// `MAX_ENABLED_EFFECTS` requests are enabled; the rest are reported as
 /// truncated.
 pub fn resolve_post_chain(requests: &[PostEffectRequest], at: FramePos) -> PostChainPlan {
-    let t = at.to_f64();
-    let mut active: Vec<PostEffectRequest> = requests
-        .iter()
-        .filter(|r| t >= r.span.0.to_f64() && t < r.span.1.to_f64())
-        .cloned()
-        .collect();
+    let mut active: Vec<PostEffectRequest> =
+        requests.iter().filter(|r| at >= r.span.0 && at < r.span.1).cloned().collect();
     active.sort_by_key(|r| (r.order, r.id.0));
 
     let mut enabled = Vec::new();
@@ -128,6 +124,21 @@ mod tests {
         }];
         let plan = resolve_post_chain(&requests, FramePos::from_f64(20.0));
         assert!(plan.is_empty());
+    }
+
+    #[test]
+    fn consecutive_large_frame_positions_remain_distinct() {
+        let at = |frame| FramePos::new(frame, anim_core::Rational::zero()).unwrap();
+        let start = at(1_i64 << 53);
+        let end = at((1_i64 << 53) + 1);
+        assert_eq!(start.to_f64(), end.to_f64());
+        let mut effect = request(1, 0, PostEffectKind::Bloom);
+        effect.span = (start, end);
+        assert_eq!(
+            resolve_post_chain(std::slice::from_ref(&effect), start).enabled.len(),
+            1
+        );
+        assert!(resolve_post_chain(&[effect], end).is_empty());
     }
 
     #[test]

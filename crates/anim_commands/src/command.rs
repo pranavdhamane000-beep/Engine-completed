@@ -186,11 +186,16 @@ pub enum Command {
         epoch: u32,
     },
 
-    /// Replace or remove the authored track on an existing camera node.
+    /// Replace or remove a camera's track, movement settings, and saved plan.
     SetCamera {
         scene_id: SceneId,
         node_id: NodeId,
         camera: Option<anim_project::schema::camera::AuthoredCamera>,
+    },
+    /// Replace the scene-wide authored shot board.
+    SetShotBoard {
+        scene_id: SceneId,
+        board: anim_project::schema::camera::ShotBoardV1,
     },
 
     // ------------------------------------------------------- character (WP23)
@@ -662,6 +667,7 @@ impl Command {
             Command::SetFaceParts { .. } => "set_face_parts",
             Command::SetFaceAmplitude { .. } => "set_face_amplitude",
             Command::SetCamera { .. } => "set_camera",
+            Command::SetShotBoard { .. } => "set_shot_board",
             Command::SetBlinkEpoch { .. } => "set_blink_epoch",
             // ------------------------------------------------- character (WP23)
             Command::SetCharacterBinding { .. } => "set_character_binding",
@@ -866,6 +872,12 @@ impl Command {
                     node_id: *node_id,
                     camera: previous,
                 })
+            }
+            Command::SetShotBoard { scene_id, board } => {
+                let scene = scene_mut(txn, *scene_id)?;
+                let previous = scene.shot_board.clone();
+                scene.shot_board = board.clone();
+                Ok(Command::SetShotBoard { scene_id: *scene_id, board: previous })
             }
             Command::SetCharacterBinding { scene_id, owner, binding } => {
                 crate::commands::character::set_character_binding(

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 pub const SKIN_BINDING_VERSION: u32 = 1;
 pub const MAX_SKIN_INFLUENCES: usize = 4;
-const WEIGHT_SUM_TOLERANCE: f64 = 1e-6;
+pub const WEIGHT_SUM_TOLERANCE: f64 = 1e-6;
 const MATRIX_TOLERANCE: f64 = 1e-8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

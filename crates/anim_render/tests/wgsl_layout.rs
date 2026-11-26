@@ -16,7 +16,9 @@
 //! text, so reformatting a shader cannot break these tests and reordering fields
 //! cannot escape them.
 
-use anim_render::device::{CameraBlock, OutputParamsBytes, PostParamsBytes};
+use anim_render::device::{
+    CameraBlock, CameraGeometryBytes, OutputParamsBytes, PostParamsBytes,
+};
 use anim_render::instance::{alpha_kind, InstanceData};
 use std::mem::{offset_of, size_of};
 
@@ -500,4 +502,26 @@ fn line_endings_cannot_change_a_layout_verdict() {
             "reordering `current`/`previous` must move the measured offsets"
         );
     }
+}
+
+#[test]
+fn camera_geometry_uniform_matches_the_rust_layout() {
+    let module = parse("camera geometry", ORDERED_2D, true);
+    let wgsl = struct_of("camera geometry", &module, "CameraGeometry");
+    let members = wgsl
+        .members
+        .iter()
+        .map(|(name, offset)| (name.as_str(), *offset))
+        .collect::<Vec<_>>();
+    assert_layout(
+        "camera geometry",
+        size_of::<CameraGeometryBytes>(),
+        &[
+            ("previous", offset_of!(CameraGeometryBytes, previous)),
+            ("positive_depth", offset_of!(CameraGeometryBytes, positive_depth)),
+            ("history", offset_of!(CameraGeometryBytes, history)),
+        ],
+        &wgsl,
+        &members,
+    );
 }

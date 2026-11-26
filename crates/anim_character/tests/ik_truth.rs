@@ -99,6 +99,82 @@ fn root_rotated_pose() -> Pose {
     pose
 }
 
+#[test]
+fn seeded_depth_cancels_rest_and_reconstructs_authored_layer() {
+    let root = bid(0xD010);
+    let rig = RigDefinition {
+        id: RigDefinitionId::from_u128(0xD011),
+        schema_version: anim_character::schema::RIG_SCHEMA_VERSION,
+        name: "seed_depth_fixture".into(),
+        bones: vec![Bone::new(
+            root,
+            None,
+            LocalTransform::new(0.0, 0.0, 0.0, 1.0, 1.0, 1.0),
+            0.0,
+            JointLimit::Free,
+            true,
+        )],
+        sockets: vec![],
+    };
+    let skeleton = Skeleton::from_rig(&rig).expect("fixture skeleton builds");
+    let mut state = anim_character::CharacterState::new(skeleton);
+    let authored = std::collections::BTreeMap::from([(
+        root,
+        anim_character::pose::WorldTransform {
+            translation: DVec2::ZERO,
+            rotation: 0.0,
+            scale: DVec2::ONE,
+            depth: 3.0,
+        },
+    )]);
+    let owner = anim_character::pose::WorldTransform {
+        translation: DVec2::ZERO,
+        rotation: 0.0,
+        scale: DVec2::ONE,
+        depth: 2.0,
+    };
+    state.seed_from_worlds(&authored, owner).expect("seed");
+    let resolved = solve_full_body(&state, frame()).expect("solve");
+    assert_eq!(resolved.world_pose.get(root).unwrap().depth, 3.0);
+}
+
+#[test]
+fn fk_depth_accumulates_rest_local_and_parent() {
+    let root = bid(0xD001);
+    let child = bid(0xD002);
+    let rig = RigDefinition {
+        id: RigDefinitionId::from_u128(0xD003),
+        schema_version: anim_character::schema::RIG_SCHEMA_VERSION,
+        name: "depth_fixture".into(),
+        bones: vec![
+            Bone::new(
+                root,
+                None,
+                LocalTransform::new(0.0, 0.0, 0.0, 1.0, 1.0, 1.0),
+                0.0,
+                JointLimit::Free,
+                true,
+            ),
+            Bone::new(
+                child,
+                Some(root),
+                LocalTransform::new(0.0, 0.0, 0.0, 1.0, 1.0, 2.0),
+                0.0,
+                JointLimit::Free,
+                true,
+            ),
+        ],
+        sockets: vec![],
+    };
+    let skeleton = Skeleton::from_rig(&rig).expect("fixture skeleton builds");
+    let mut pose = Pose::new();
+    pose.set(root, LocalTransform::new(0.0, 0.0, 0.0, 1.0, 1.0, 3.0));
+    pose.set(child, LocalTransform::new(0.0, 0.0, 0.0, 1.0, 1.0, 4.0));
+    let world = fk_eval_world(&skeleton, &pose).expect("fk");
+    assert_eq!(world.get(root).unwrap().depth, 4.0);
+    assert_eq!(world.get(child).unwrap().depth, 10.0);
+}
+
 /// Item 5: a two-bone solve under a rotated parent must actually place
 /// the effector on the target. The pre-fix solver wrote world-plane
 /// angles into LOCAL rotations (ignoring the parent's 0.6 rad rotation

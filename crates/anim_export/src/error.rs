@@ -113,29 +113,31 @@ pub enum ExportError {
     Io(#[from] std::io::Error),
 }
 
-impl ExportError {
-    /// The ONE place a face-cel draw failure becomes an export failure.
-    ///
-    /// `apply_face_cel` is pure CPU work on the draw list, so mapping its error
-    /// anywhere else risks the `GpuRenderFailed` mislabel this replaced. Kept as a
-    /// named function so the mapping itself has a unit test - the wording of
-    /// `FaceDraw` is guarded separately below, and a label test alone would not
-    /// catch a call site that dropped the variant.
-    pub(crate) fn face_draw(error: anim_render::RenderError) -> Self {
-        Self::FaceDraw(error.to_string())
-    }
+pub type ExportResult<T> = Result<T, ExportError>;
 
-    /// The ONE place a face-DEFORM application failure becomes an export
-    /// failure (ADR-0031). Same naming discipline as `face_draw`: deform
-    /// application is CPU-side draw-list arithmetic, and a GPU label would
-    /// misdirect the reader the exact same way. Kept as a named function so
-    /// the mapping itself is unit-tested, not just the wording.
-    pub(crate) fn face_deform(error: anim_render::RenderError) -> Self {
-        Self::FaceDeform(error.to_string())
+impl From<anim_playback::PlaybackError> for ExportError {
+    /// Map the shared playback vocabulary onto the public export variants. Each
+    /// message is preserved; only the wrapper changes, so a reader sees the
+    /// same reason string whichever crate produced it.
+    fn from(error: anim_playback::PlaybackError) -> Self {
+        use anim_playback::PlaybackError;
+        match error {
+            PlaybackError::Simulation(message) => Self::SimulationFailed(message),
+            PlaybackError::Camera(message) => Self::Camera(message),
+            PlaybackError::FaceSolve(message) => Self::FaceSolve(message),
+            PlaybackError::FaceDraw(message) => Self::FaceDraw(message),
+            PlaybackError::FaceDeform(message) => Self::FaceDeform(message),
+            PlaybackError::Render(message) => Self::GpuRenderFailed(message),
+            PlaybackError::Invalid(message) | PlaybackError::UnknownHistory(message) => {
+                Self::InvalidSettings(message)
+            }
+            PlaybackError::Cancelled => Self::Cancelled,
+            PlaybackError::MissingL0CelKey { record, frame } => {
+                Self::MissingL0CelKey { record, frame }
+            }
+        }
     }
 }
-
-pub type ExportResult<T> = Result<T, ExportError>;
 
 #[cfg(test)]
 mod tests {
@@ -180,7 +182,7 @@ mod tests {
     /// test alone cannot protect this.
     #[test]
     fn a_face_cel_draw_failure_keeps_the_face_draw_variant() {
-        let mapped = ExportError::face_draw(anim_render::RenderError::InvalidSnapshot(
+        let mapped = ExportError::from(anim_playback::PlaybackError::FaceDraw(
             "target node 7 produced no item".to_string(),
         ));
         match mapped {

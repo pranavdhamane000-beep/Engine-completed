@@ -1317,6 +1317,78 @@ pub fn build(repo_root: &std::path::Path) -> Result<ClipBuild, String> {
     Ok((document, objects))
 }
 
+/// Author a separate weighted version of the outer cloak using the clip's
+/// trimmed artwork and neutral pivots. The contact acceptance clip stays rigid.
+pub fn weighted_cloak_binding(
+    repo_root: &std::path::Path,
+    document: &anim_project::ProjectDocument,
+) -> Result<(NodeId, NodeId, CharacterBinding), String> {
+    use anim_project::schema::skin::{
+        SkinBindingV1, SkinBone, SkinInfluence, SkinVertex, WireMatrix3,
+        SKIN_BINDING_VERSION,
+    };
+
+    let table = TrimTable::load(repo_root).map_err(|error| error.to_string())?;
+    let part = "outer_cloak_near";
+    let torso = "upper_torso_collar";
+    let hip = "pelvis";
+    let slot =
+        |name| RIG_STACK.iter().position(|rig| rig.part == name).expect("clip rig part");
+    let art = art_slot(slot(part));
+    let torso_id = node_slot(slot(torso));
+    let hip_id = node_slot(slot(hip));
+    let row = |name| table.row(name).ok_or_else(|| format!("missing trim row for {name}"));
+    let [x, y, width, height] = row(part)?.trim.map(f64::from);
+    let matrix =
+        |sx, sy, tx, ty| WireMatrix3 { m: [[sx, 0.0, tx], [0.0, sy, ty], [0.0, 0.0, 1.0]] };
+    let [cx, cy] = pivot_to_world([x + width / 2.0, y + height / 2.0], ROOT_ORIGIN);
+    let unit = UNITS_PER_PIXEL * CLIP_SCALE / QUAD_EXTENT_WORLD;
+    let [sx, sy] = [width * unit, height * unit];
+    let mut bones = Vec::new();
+    for (name, bone) in [(torso, torso_id), (hip, hip_id)] {
+        // This clip's canonical rest has zero rotation and unit bone scales.
+        // inverse(restBoneWorld) × restArtWorld subtracts the neutral pivot.
+        let [bx, by] = pivot_to_world(row(name)?.pivot.map(f64::from), ROOT_ORIGIN);
+        bones.push(SkinBone { bone, inverse_bind: matrix(sx, sy, cx - bx, cy - by) });
+    }
+    bones.sort_by_key(|entry| entry.bone);
+    let mut vertices = Vec::new();
+    for (y, hip_weight) in [(-1.0, 0.0), (0.0, 0.25), (1.0, 0.5)] {
+        let mut influences =
+            vec![SkinInfluence { bone: torso_id, weight: 1.0 - hip_weight }];
+        if hip_weight > 0.0 {
+            influences.push(SkinInfluence { bone: hip_id, weight: hip_weight });
+        }
+        influences.sort_by_key(|entry| entry.bone);
+        for x in [-1.0, 1.0] {
+            vertices.push(SkinVertex {
+                bind: [x, y],
+                uv: [(x + 1.0) / 2.0, (y + 1.0) / 2.0],
+                influences: influences.clone(),
+            });
+        }
+    }
+    let owner = root_slot();
+    let mut binding = document
+        .scenes
+        .get(&scene_id())
+        .and_then(|scene| scene.characters.get(&owner))
+        .ok_or_else(|| "contact clip character missing".to_owned())?
+        .clone();
+    binding.skins.insert(
+        art,
+        SkinBindingV1 {
+            version: SKIN_BINDING_VERSION,
+            rest_owner: matrix(1.0, 1.0, 0.0, 0.0),
+            rest_art: matrix(sx, sy, cx, cy),
+            bones,
+            vertices,
+            triangles: vec![[0, 1, 2], [2, 1, 3], [2, 3, 4], [4, 3, 5]],
+        },
+    );
+    Ok((owner, art, binding))
+}
+
 fn constant(
     value: f64,
     _x: u32,

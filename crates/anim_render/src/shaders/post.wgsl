@@ -120,6 +120,75 @@ fn fs_motion_blur(in: FsOut) -> FsColor {
     return out;
 }
 
+// Both lens passes sample linear premultiplied HDR. Preserve coverage at
+// the destination and normalize straight color by the contributing alpha.
+fn coverage_weighted(sum: vec4<f32>, center: vec4<f32>) -> vec4<f32> {
+    if (sum.a <= 1e-6) {
+        return center;
+    }
+    return vec4<f32>(sum.rgb * (center.a / sum.a), center.a);
+}
+
+fn within_image(p: vec2<i32>, size: vec2<i32>) -> bool {
+    return all(p >= vec2<i32>(0)) && all(p < size);
+}
+
+@fragment
+fn fs_camera_shutter(in: FsOut) -> FsColor {
+    let px = vec2<i32>(in.clip.xy);
+    let size = vec2<i32>(textureDimensions(input_a));
+    let center = textureLoad(input_a, px, 0);
+    let motion = textureLoad(input_b, px, 0);
+    let steps = i32(params.p0);
+    let delta = motion.xy * vec2<f32>(size) * params.p1;
+    if (motion.z < 0.5 || center.a <= 0.0 || steps < 2 || dot(delta, delta) < 0.25) {
+        return FsColor(center);
+    }
+    var sum = center;
+    for (var i = 1; i < steps; i += 1) {
+        let t = f32(i) / f32(steps - 1);
+        let sample_px = vec2<i32>(round(vec2<f32>(px) - delta * t));
+        if (within_image(sample_px, size)) {
+            sum += textureLoad(input_a, sample_px, 0);
+        }
+    }
+    return FsColor(coverage_weighted(sum, center));
+}
+
+const FOCUS_DIRECTIONS: array<vec2<f32>, 8> = array<vec2<f32>, 8>(
+    vec2<f32>(1.0, 0.0), vec2<f32>(-1.0, 0.0), vec2<f32>(0.0, 1.0), vec2<f32>(0.0, -1.0),
+    vec2<f32>(0.7071, 0.7071), vec2<f32>(-0.7071, -0.7071),
+    vec2<f32>(0.7071, -0.7071), vec2<f32>(-0.7071, 0.7071)
+);
+
+@fragment
+fn fs_camera_focus(in: FsOut) -> FsColor {
+    let px = vec2<i32>(in.clip.xy);
+    let size = vec2<i32>(textureDimensions(input_a));
+    let center = textureLoad(input_a, px, 0);
+    let distance = textureLoad(input_b, px, 0).x;
+    let radius = clamp(params.p0 * abs(distance - params.p1) / max(distance, 1e-5), 0.0, params.p2);
+    if (params.p0 == 0.0 || distance <= 0.0 || center.a <= 0.0 || radius < 0.5) {
+        return FsColor(center);
+    }
+    let depth_tolerance = max(params.p3, distance * 0.02);
+    var sum = center;
+    for (var ring = 1; ring <= 2; ring += 1) {
+        let r = radius * f32(ring) * 0.5;
+        for (var tap = 0; tap < 8; tap += 1) {
+            let offset = vec2<i32>(round(FOCUS_DIRECTIONS[tap] * r));
+            let sample_px = px + offset;
+            if (any(offset != vec2<i32>(0)) && within_image(sample_px, size)) {
+                let sample_depth = textureLoad(input_b, sample_px, 0).x;
+                if (sample_depth > 0.0 && abs(sample_depth - distance) <= depth_tolerance) {
+                    sum += textureLoad(input_a, sample_px, 0);
+                }
+            }
+        }
+    }
+    return FsColor(coverage_weighted(sum, center));
+}
+
 @fragment
 fn fs_bloom_bright(in: FsOut) -> FsColor {
     let size = textureDimensions(input_a);

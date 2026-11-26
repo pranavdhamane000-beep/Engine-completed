@@ -10,14 +10,16 @@
 //! function of saved project data: which records cover a frame, and which one
 //! wins.
 //!
-//! The half that is NOT here is the cel-KEY match (`FaceKey` comes from the solved
-//! channel weights), which waits for the `anim_sim` face-solve stage. Selection
-//! therefore resolves by range and priority only, and a priority tie is REFUSED
-//! rather than broken by storage order — see [`CelOverrideError::Ambiguous`].
+//! Selection filters by exact frame position, and can also filter by the key
+//! supplied by the face solver. A tie at the winning priority is refused
+//! in both cases (see [`CelOverrideError::Ambiguous`]).
 
 use anim_assets::AssetKind;
-use anim_core::{AssetId, FramePos};
-use anim_project::schema::face_override::{CelRef, FaceCelOverride, OverrideId};
+use anim_core::{AssetId, CoreError, FramePos, Rational};
+use anim_project::schema::face_override::{
+    CelRef, FaceCelBlend, FaceCelOverride, OverrideId,
+};
+use num_bigint::BigInt;
 use thiserror::Error;
 
 /// Every way an authored cel override can fail to become a drawable.
@@ -54,6 +56,52 @@ pub enum CelOverrideError {
     /// so anything else would resolve, upload nothing and draw the fallback texel.
     #[error("face cel {cel:?} resolves to asset {asset} of kind {kind:?}, which is not an image")]
     CelNotImage { cel: CelRef, asset: AssetId, kind: AssetKind },
+    #[error("face cel override {record:?}: {reason}")]
+    InvalidTiming { record: OverrideId, reason: &'static str },
+    #[error("face cel override {record:?} fade weight at {at:?}: {source}")]
+    FadeWeight { record: OverrideId, at: FramePos, source: CoreError },
+}
+
+/// The winning cel's weight at its covered sample, independent of playback order.
+pub(crate) fn resolved_weight(
+    record: &FaceCelOverride,
+    at: FramePos,
+) -> Result<Rational, CelOverrideError> {
+    record
+        .validate_timing()
+        .map_err(|reason| CelOverrideError::InvalidTiming { record: record.id, reason })?;
+    debug_assert!(record.covers(at));
+    let one = Rational::new(1, 1).expect("one is representable");
+    let FaceCelBlend::CrossFade { frames } = record.blend else { return Ok(one) };
+    let (start, end) = record.range;
+    let left = frame_distance(at, start);
+    let right = frame_distance(end, at);
+    let (distance, denominator) =
+        if &left.0 * &right.1 <= &right.0 * &left.1 { left } else { right };
+
+    if distance.sign() != num_bigint::Sign::Plus {
+        return Ok(Rational::zero());
+    }
+    let numerator = distance * frames.den();
+    let denominator = denominator * frames.num();
+    if numerator >= denominator {
+        return Ok(one);
+    }
+    Rational::from_bigints(numerator, denominator)
+        .map_err(|source| CelOverrideError::FadeWeight { record: record.id, at, source })
+}
+
+/// The fraction is reduced only after the fade division. Combining a very
+/// large whole-frame distance with a tiny subframe can exceed Rational's
+/// i128 representation even when the final normalized weight fits.
+fn frame_distance(later: FramePos, earlier: FramePos) -> (BigInt, BigInt) {
+    let whole = BigInt::from(i128::from(later.frame()) - i128::from(earlier.frame()));
+    let a = later.subframe();
+    let b = earlier.subframe();
+    let denominator = BigInt::from(a.den()) * b.den();
+    let numerator = whole * &denominator + BigInt::from(a.num()) * b.den()
+        - BigInt::from(b.num()) * a.den();
+    (numerator, denominator)
 }
 
 /// Select the override that applies at `at`.

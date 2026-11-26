@@ -19,7 +19,9 @@ anim_assets = { path = "../anim_assets" }
 anim_audio = { path = "../anim_audio" }
 # #29-a: the headless binary is the driver that legitimately sees BOTH the
 # face solver and the export gate (spec §18.4's prohibition is on anim_export,
-# not on the leaf binary). ADR-0030.
+# not on the leaf binary). ADR-0030. Task 24: the solver and the neutral face
+# contracts meet in anim_playback, which this driver constructs.
+anim_playback = { path = "../anim_playback" }
 anim_character = { path = "../anim_character" }
 anim_camera = { path = "../anim_camera" }
 pollster.workspace = true
@@ -41,6 +43,7 @@ name = "export"
 path = "src/export.rs"
 
 [dev-dependencies]
+anim_commands = { path = "../anim_commands" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 tempfile = { workspace = true }

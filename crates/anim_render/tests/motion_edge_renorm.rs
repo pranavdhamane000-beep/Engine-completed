@@ -114,8 +114,11 @@ fn motion_blur_drops_out_of_frame_taps_and_renormalizes_weights() {
     let white = strip(1, -HALF_WIDTH, boundary, [1.0, 1.0, 1.0, 1.0]);
     let black = strip(2, boundary, HALF_WIDTH, [0.0, 0.0, 0.0, 1.0]);
     let frame = RenderFrame {
+        scene_id: anim_core::SceneId::from_u128(1),
         revision: anim_core::Revision::FIRST,
         tick: anim_sim::SimTick(1),
+        position: anim_core::FramePos::zero(),
+        camera_post: None,
         items: vec![white, black],
         prop_trails: Default::default(),
         meshes: Default::default(),

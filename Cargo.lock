@@ -126,9 +126,11 @@ dependencies = [
 name = "anim_app"
 version = "0.1.0"
 dependencies = [
+ "anim_assets",
  "anim_commands",
  "anim_core",
  "anim_editor",
+ "anim_playback",
  "anim_project",
  "anim_render",
  "pollster",
@@ -297,6 +299,7 @@ dependencies = [
  "anim_assets",
  "anim_audio",
  "anim_core",
+ "anim_playback",
  "anim_project",
  "anim_render",
  "anim_scene",
@@ -325,8 +328,10 @@ dependencies = [
  "anim_audio",
  "anim_camera",
  "anim_character",
+ "anim_commands",
  "anim_core",
  "anim_export",
+ "anim_playback",
  "anim_project",
  "anim_render",
  "anim_scene",
@@ -344,6 +349,25 @@ dependencies = [
  "uuid",
  "wgpu",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "anim_playback"
+version = "0.1.0"
+dependencies = [
+ "anim_camera",
+ "anim_character",
+ "anim_core",
+ "anim_project",
+ "anim_render",
+ "anim_scene",
+ "anim_sim",
+ "anim_test_support",
+ "glam",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -386,6 +410,7 @@ dependencies = [
  "anim_assets",
  "anim_core",
  "anim_project",
+ "num-bigint",
  "serde",
  "tempfile",
  "thiserror 2.0.21",

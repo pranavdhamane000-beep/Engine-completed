@@ -5,7 +5,7 @@
 //! accumulators. The only stream position in the whole face system is the
 //! blink draw count, and it is checkpointed.
 
-use crate::face::blink::{advance_blink, BlinkProfile};
+use crate::face::blink::{advance_blink, BlinkProfile, BlinkState};
 use crate::face::channels::{channel_id, ChannelWeights};
 use crate::face::envelope::{frame_rational, lane_envelope};
 use crate::face::error::{FaceError, FaceResult};
@@ -375,6 +375,29 @@ pub fn eval_face(
     context: &FaceContext,
     state: &mut crate::face::FaceSolverState,
 ) -> FaceResult<crate::face::FaceSolution> {
+    let performance = evaluate_performance(tick, timeline, rig, context, &state.blink)?;
+    Ok(performance.publish(context, state))
+}
+
+/// The solved channels and shared stream before view-specific LOD and cel selection.
+#[derive(Debug)]
+pub(super) struct FacePerformance {
+    tick: FramePos,
+    weights: ChannelWeights,
+    blink: BlinkState,
+    blink_amount: f64,
+    gaze: GazeState,
+    viseme: Option<VisemeId>,
+    diagnostics: crate::face::FaceDiagnostics,
+}
+
+pub(super) fn evaluate_performance(
+    tick: FramePos,
+    timeline: &FaceTimeline,
+    rig: &FaceRig,
+    context: &FaceContext,
+    previous_blink: &BlinkState,
+) -> FaceResult<FacePerformance> {
     validate_rig(rig)?;
 
     let mut weights = ChannelWeights::new(rig.len());
@@ -398,7 +421,7 @@ pub fn eval_face(
         apply_lanes(&timeline.lanes, tick, &mut weights, &context.library, context.rate)?;
 
     // 4. Blink contribution.
-    let mut blink = state.blink.clone();
+    let mut blink = previous_blink.clone();
     advance_blink(&mut blink, context.character_id, &context.blink_profile, tick);
     let blink_amount = blink.active.as_ref().map(|b| b.amount_at(tick)).unwrap_or(0.0);
     let (lid_l, lid_r, blink_l, blink_r) = eyelid_channels();
@@ -464,54 +487,85 @@ pub fn eval_face(
         return Err(FaceError::non_finite("face weights"));
     }
 
-    // 9. Face LOD.
-    let lod = crate::face::select_face_lod(
-        context.screen_height,
-        &crate::face::FaceLodThresholds::default(),
-        &crate::face::FaceLodHysteresis::default(),
-        state.lod,
-    );
-    crate::face::apply_face_lod(&mut weights, lod);
-
-    // 10. Cel override.
-    let key =
-        crate::face::build_cel_key(&weights, viseme, context.camera_side, blink_amount);
-    let selection = crate::face::select_face_cel(&key, &context.cel_library);
-    let (override_key, cel_fallback) = match selection {
-        Ok(sel) => (Some(sel.key), sel.fallback),
-        Err(_) => (None, false),
-    };
-
-    state.blink = blink;
-    state.gaze = gaze_state;
-    state.lod = lod;
-
     let mut diagnostics = crate::face::FaceDiagnostics {
         clamped_channels: clamped,
         lanes_applied: report.lanes_applied,
         reactive_bounded: report.reactive_bounded,
         head_look,
-        cel_fallback,
         ..Default::default()
     };
     if report.reactive_bounded {
         diagnostics.warnings.push("reactive lane amplitude was bounded".into());
     }
-    if cel_fallback {
-        diagnostics.warnings.push("nearest cel fallback was used".into());
-    }
-
-    Ok(crate::face::FaceSolution {
+    Ok(FacePerformance {
         tick,
         weights,
-        blink: state.blink.clone(),
-        gaze: state.gaze.clone(),
+        blink,
+        blink_amount,
+        gaze: gaze_state,
         viseme,
-        lod,
-        override_key,
-        solved_key: key,
         diagnostics,
     })
+}
+
+impl FacePerformance {
+    pub(super) fn publish(
+        &self,
+        context: &FaceContext,
+        state: &mut crate::face::FaceSolverState,
+    ) -> crate::face::FaceSolution {
+        let solution =
+            self.for_view(context, context.screen_height, context.camera_side, state.lod);
+        state.blink.clone_from(&solution.blink);
+        state.gaze.clone_from(&solution.gaze);
+        state.lod = solution.lod;
+        solution
+    }
+
+    pub(super) fn for_view(
+        &self,
+        context: &FaceContext,
+        screen_height: f64,
+        camera_side: u8,
+        previous_lod: crate::face::FaceLod,
+    ) -> crate::face::FaceSolution {
+        let lod = crate::face::select_face_lod(
+            screen_height,
+            &crate::face::FaceLodThresholds::default(),
+            &crate::face::FaceLodHysteresis::default(),
+            previous_lod,
+        );
+        let mut weights = self.weights.clone();
+        crate::face::apply_face_lod(&mut weights, lod);
+
+        let key = crate::face::build_cel_key(
+            &weights,
+            self.viseme,
+            camera_side,
+            self.blink_amount,
+        );
+        let selection = crate::face::select_face_cel(&key, &context.cel_library);
+        let (override_key, cel_fallback) = match selection {
+            Ok(sel) => (Some(sel.key), sel.fallback),
+            Err(_) => (None, false),
+        };
+        let mut diagnostics = self.diagnostics.clone();
+        diagnostics.cel_fallback = cel_fallback;
+        if cel_fallback {
+            diagnostics.warnings.push("nearest cel fallback was used".into());
+        }
+        crate::face::FaceSolution {
+            tick: self.tick,
+            weights,
+            blink: self.blink.clone(),
+            gaze: self.gaze.clone(),
+            viseme: self.viseme,
+            lod,
+            override_key,
+            solved_key: key,
+            diagnostics,
+        }
+    }
 }
 
 /// The viseme of a solution (helper for tooling).

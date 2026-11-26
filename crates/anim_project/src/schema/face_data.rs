@@ -272,6 +272,9 @@ impl FaceData {
         // by one path and drawn from another, which is the split this field exists
         // to close.
         for record in &self.overrides {
+            record
+                .validate_timing()
+                .map_err(|error| format!("face cel override {:?}: {error}", record.id))?;
             match self.cels.get(&record.key) {
                 Some(cel) if *cel == record.cel => {}
                 other => {
@@ -555,6 +558,32 @@ mod tests {
             message.contains("closeup_4"),
             "the refusal does not name the cel: {message}"
         );
+    }
+
+    #[test]
+    fn validate_refuses_invalid_fade_timing_but_accepts_a_single_sample_replace() {
+        use crate::schema::face_override::FaceCelBlend;
+        use anim_core::Rational;
+
+        let mut face = face_with_overrides(&[4]);
+        for frames in [Rational::zero(), Rational::new(-1, 2).unwrap()] {
+            face.overrides[0].blend = FaceCelBlend::CrossFade { frames };
+            let error = face.validate().unwrap_err();
+            assert!(
+                error.contains("OverrideId(4)")
+                    && error.contains("duration must be positive"),
+                "{error}"
+            );
+        }
+        let at = FramePos::new(12, Rational::new(3, 4).unwrap()).unwrap();
+        face.overrides[0].range = (at, at);
+        face.overrides[0].blend =
+            FaceCelBlend::CrossFade { frames: Rational::new(1, 2).unwrap() };
+        assert!(face.validate().unwrap_err().contains("positive-length range"));
+        face.overrides[0].blend = FaceCelBlend::Replace;
+        assert_eq!(face.validate(), Ok(()));
+        face.overrides[0].range.1 = FramePos::zero();
+        assert!(face.validate().unwrap_err().contains("range start exceeds end"));
     }
 
     #[test]

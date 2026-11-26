@@ -76,17 +76,15 @@ impl TrailGeometry {
 pub(crate) struct PackedTrails {
     vertices: Vec<TrailVertex>,
     indices: Vec<u32>,
-    /// Keys are the slots in the current frame's sorted draw list.
-    pub ranges: BTreeMap<usize, Range<u32>>,
+    /// A prop's ribbon keeps its identity across draw lists with different slots.
+    pub ranges: BTreeMap<anim_core::NodeId, Range<u32>>,
 }
 
 impl PackedTrails {
     pub fn build(frame: &RenderFrame, max_buffer_size: u64) -> RenderResult<Self> {
         let mut packed =
             Self { vertices: Vec::new(), indices: Vec::new(), ranges: BTreeMap::new() };
-        for (slot, item) in
-            frame.items.iter().enumerate().filter(|(_, item)| frame.is_prop_trail(item))
-        {
+        for item in frame.items.iter().filter(|item| frame.is_prop_trail(item)) {
             if item.material_pass != crate::graph::MATERIAL_ORDERED_2D
                 || item.alpha_mode != crate::AlphaMode::Premultiplied
                 || item.asset.is_some()
@@ -125,7 +123,11 @@ impl PackedTrails {
                 }
                 packed.indices.push(base + index);
             }
-            packed.ranges.insert(slot, index_start..end);
+            if packed.ranges.insert(item.entity, index_start..end).is_some() {
+                return Err(RenderError::InvalidSnapshot(
+                    "prop trail has multiple ordered draw slots".into(),
+                ));
+            }
         }
         if packed.ranges.len() != frame.prop_trails.len() {
             return Err(RenderError::InvalidSnapshot(

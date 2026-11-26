@@ -425,6 +425,10 @@ pub struct MovementInput {
 pub struct MovementFrame {
     pub pose: CameraPose,
     pub fov: Rational,
+    #[serde(default = "default_ortho_size")]
+    pub ortho_size: Rational,
+    #[serde(default = "default_focal_length")]
+    pub focal_length: f64,
     pub focus_distance: Rational,
     pub aperture: f64,
     pub shutter_angle: Rational,
@@ -432,8 +436,24 @@ pub struct MovementFrame {
     pub dof_aperture: f64,
     pub dof_focal_distance: f64,
     pub history_invalidated: bool,
+    #[serde(default = "default_framing_weight")]
+    pub framing_weight: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub obstruction_diagnostics: Vec<super::ObstructionDiagnostic>,
     pub velocity: DVec3,
     pub angular_velocity: DVec3,
+}
+
+fn default_framing_weight() -> f64 {
+    1.0
+}
+
+fn default_ortho_size() -> Rational {
+    crate::CameraParams::default().ortho_size
+}
+
+fn default_focal_length() -> f64 {
+    35.0
 }
 
 impl Default for MovementFrame {
@@ -441,6 +461,8 @@ impl Default for MovementFrame {
         Self {
             pose: CameraPose::default(),
             fov: Rational::new(45, 1).unwrap(),
+            ortho_size: default_ortho_size(),
+            focal_length: default_focal_length(),
             focus_distance: Rational::new(10, 1).unwrap(),
             aperture: 2.8,
             shutter_angle: Rational::new(180, 1).unwrap(),
@@ -448,6 +470,8 @@ impl Default for MovementFrame {
             dof_aperture: 2.8,
             dof_focal_distance: 10.0,
             history_invalidated: false,
+            framing_weight: default_framing_weight(),
+            obstruction_diagnostics: Vec::new(),
             velocity: DVec3::ZERO,
             angular_velocity: DVec3::ZERO,
         }

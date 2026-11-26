@@ -7,7 +7,13 @@ use crate::{CameraId, FramePos};
 use anim_core::{NodeId, Rational};
 use glam::{DQuat, DVec2, DVec3};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+mod planner;
+pub use planner::{
+    CameraPlanProposal, PlanCue, PlanCueKind, PlanDiagnostic, PlanInput, PlanSample,
+    PlanSubject,
+};
 
 macro_rules! typed_id {
     ($(#[$doc:meta])* $name:ident) => {
@@ -87,7 +93,7 @@ pub enum SelectionReason {
 }
 
 /// Override field categories (spec §31 Data structures).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum OverrideField {
     Position,
     Orientation,
@@ -110,6 +116,9 @@ pub enum OverrideValue {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RuleSource {
     Override,
+    AuthoredCut,
+    Contact,
+    Action,
     Eyeline,
     ScreenDirection,
     Beat,
@@ -174,6 +183,8 @@ pub struct ConflictRecord {
     pub frame_range: (FramePos, FramePos),
     pub winning_rule: RuleSource,
     pub suppressed: Vec<RuleSource>,
+    pub winning_boundary: Option<u128>,
+    pub suppressed_boundaries: Vec<u128>,
 }
 
 /// Re-plan token for incremental re-planning (spec §31 Data structures).
@@ -185,13 +196,8 @@ pub struct ReplanToken {
     pub reason: String,
 }
 
-/// Dry-run result showing proposed commands without applying (spec §31 Data structures).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DryRunResult {
-    pub commands: Vec<String>, // Placeholder - will be CommandEnvelope
-    pub conflicts: Vec<ConflictRecord>,
-    pub segments: Vec<ShotSegment>,
-}
+/// The editable, typed result of a read-only planning pass.
+pub type DryRunResult = CameraPlanProposal;
 
 /// Choreography configuration (spec §31 Data structures).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -224,6 +230,10 @@ pub struct ActionAwareCameraPlanner {
     pub segments: Vec<ShotSegment>,
     pub overrides: BTreeMap<OverrideKeyframeId, OverrideKeyframe>,
     pub conflict_log: Vec<ConflictRecord>,
+    #[serde(skip)]
+    removed: BTreeSet<(ShotId, OverrideField)>,
+    #[serde(skip)]
+    cache: Vec<planner::CachedSegment>,
 }
 
 impl ActionAwareCameraPlanner {
@@ -235,42 +245,23 @@ impl ActionAwareCameraPlanner {
             segments: Vec::new(),
             overrides: BTreeMap::new(),
             conflict_log: Vec::new(),
+            removed: BTreeSet::new(),
+            cache: Vec::new(),
         }
     }
 
-    /// Dry-run: propose command batch without mutating project state (spec §31 Interfaces).
-    ///
-    /// NOT IMPLEMENTED (ADR-0022) — returns `Err(Unsupported)` instead of
-    /// the previous `todo!()`, which aborted the caller's process. The
-    /// signature is now fallible so callers must handle the absence.
-    pub fn dry_run(
-        &self,
-        _now: FramePos,
-        _snapshot: &crate::SceneSnapshot,
-        _sim: &crate::SimState,
-        _events: &[crate::SceneEvent],
-    ) -> crate::error::CameraResult<DryRunResult> {
-        Err(crate::error::CameraError::Unsupported(
-            "dry_run requires scene queries and the planner implementation (see ADR-0022)"
-                .into(),
-        ))
+    /// Plan an immutable interval without changing the document or planner.
+    pub fn dry_run(&self, input: &PlanInput) -> crate::CameraResult<DryRunResult> {
+        self.build(input, None)
     }
 
-    /// Run: validate and apply command batch through CommandProcessor (spec §31 Interfaces).
-    ///
-    /// NOT IMPLEMENTED (ADR-0022): typed `Err(Unsupported)`, never `todo!()`.
+    /// Plan and apply the typed proposal in one transaction.
     pub fn run(
         &mut self,
-        _now: FramePos,
-        _snapshot: &crate::SceneSnapshot,
-        _sim: &crate::SimState,
-        _events: &[crate::SceneEvent],
-        _processor: &mut crate::CommandProcessor,
-    ) -> crate::error::CameraResult<()> {
-        Err(crate::error::CameraError::Unsupported(
-            "run requires the planner implementation and CommandProcessor wiring (see ADR-0022)"
-                .into(),
-        ))
+        input: &PlanInput,
+        processor: &mut crate::CommandProcessor,
+    ) -> crate::CameraResult<()> {
+        self.apply_proposal(self.dry_run(input)?, processor)
     }
 
     /// Set manual override protecting a camera channel (spec §31 Interfaces).
@@ -278,6 +269,7 @@ impl ActionAwareCameraPlanner {
         &mut self,
         keyframe: OverrideKeyframe,
     ) -> crate::error::CameraResult<()> {
+        planner::validate_edit(&keyframe)?;
         self.overrides.insert(keyframe.id, keyframe);
         Ok(())
     }
@@ -285,38 +277,26 @@ impl ActionAwareCameraPlanner {
     /// Clear manual override for a shot and field (spec §31 Interfaces).
     pub fn clear_override(&mut self, shot_id: ShotId, field: OverrideField) {
         self.overrides.retain(|_, k| !(k.shot_id == shot_id && k.field == field));
+        self.removed.insert((shot_id, field));
     }
 
-    /// Full re-plan: regenerate all segments from scratch (spec §31 Interfaces).
-    ///
-    /// NOT IMPLEMENTED (ADR-0022): typed `Err(Unsupported)`, never `todo!()`.
+    /// Full replan is the reference for any incremental rebuild.
     pub fn replan_all(
         &mut self,
-        _snapshot: &crate::SceneSnapshot,
-        _sim: &crate::SimState,
-        _events: &[crate::SceneEvent],
-        _processor: &mut crate::CommandProcessor,
-    ) -> crate::error::CameraResult<()> {
-        Err(crate::error::CameraError::Unsupported(
-            "replan_all requires the full planner implementation (see ADR-0022)".into(),
-        ))
+        input: &PlanInput,
+        processor: &mut crate::CommandProcessor,
+    ) -> crate::CameraResult<()> {
+        self.run(input, processor)
     }
 
-    /// Incremental re-plan from a token (spec §31 Interfaces).
-    ///
-    /// NOT IMPLEMENTED (ADR-0022): typed `Err(Unsupported)`, never `todo!()`.
+    /// Reuse matching cached segments beyond the affected interval.
     pub fn replan_from(
         &mut self,
-        _token: ReplanToken,
-        _snapshot: &crate::SceneSnapshot,
-        _sim: &crate::SimState,
-        _events: &[crate::SceneEvent],
-        _processor: &mut crate::CommandProcessor,
-    ) -> crate::error::CameraResult<()> {
-        Err(crate::error::CameraError::Unsupported(
-            "replan_from requires the incremental planner implementation (see ADR-0022)"
-                .into(),
-        ))
+        token: ReplanToken,
+        input: &PlanInput,
+        processor: &mut crate::CommandProcessor,
+    ) -> crate::CameraResult<()> {
+        self.apply_proposal(self.build(input, Some(&token))?, processor)
     }
 
     /// Query current plan segments (spec §31 Interfaces).

@@ -1,0 +1,28 @@
+{
+  "audio_mode": "none",
+  "duration_frames": 72,
+  "event_count": 0,
+  "fps_den": 1,
+  "fps_num": 24,
+  "height": 1080,
+  "image_tolerance": 2,
+  "node_count": 7,
+  "pcm_tolerance": 0,
+  "resource_counts": {
+    "bones": 2,
+    "lights": 0,
+    "meshes": 0,
+    "particles": 0
+  },
+  "review_frames": {
+    "approach": 8,
+    "block_react": 22,
+    "contact": 18,
+    "recovery": 42
+  },
+  "scene_id": "Level3TwoCharacterExchange",
+  "ticks_per_frame": 2,
+  "title": "Level 3 — Two-Character Exchange",
+  "track_count": 3,
+  "width": 1920
+}

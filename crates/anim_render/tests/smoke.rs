@@ -71,8 +71,11 @@ fn smoke_frame(aspect: f64) -> anim_render::RenderFrame {
         },
     ];
     RenderFrame {
+        scene_id: anim_core::SceneId::from_u128(1),
         revision: anim_core::Revision::FIRST,
         tick: anim_sim::SimTick(0),
+        position: anim_core::FramePos::zero(),
+        camera_post: None,
         items,
         prop_trails: Default::default(),
         meshes: Default::default(),

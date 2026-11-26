@@ -799,3 +799,620 @@ fn lens_defaults_come_from_the_authored_config() {
         "authored base focus must be reported"
     );
 }
+
+mod evaluated {
+    use super::*;
+    use anim_camera::authored::{
+        movement_from_wire, AuthoredMovement, AuthoredMovementTick,
+    };
+    use anim_camera::movement::{EvaluatedMovementInput, MovementImpact, SubjectGeometry};
+    use anim_project::schema::camera::{
+        CameraChannelOverrideV1, CameraDistanceKeyV1, CameraMovementV1,
+        CameraOverrideKeyV1, CameraOverrideValueV1, FollowSpecV1,
+    };
+    use glam::{DVec2, DVec3, Quat, Vec3};
+
+    fn exact(value: i128) -> Rational {
+        Rational::new(value, 1).unwrap()
+    }
+
+    fn adapter(layers: LayerMask) -> (AuthoredMovement, NodeId) {
+        let subject = NodeId::from_u128(500);
+        let mut wire = CameraMovementV1::default();
+        wire.config.active_layers = layers.bits();
+        wire.subjects.primary = Some(subject);
+        wire.follow = Some(FollowSpecV1 {
+            subject,
+            lead_seconds: exact(1),
+            offset: [0.0; 3],
+            enabled: true,
+        });
+        wire.focal_target = Some(subject);
+        wire.distance_keys = vec![
+            CameraDistanceKeyV1 { at: fp(48), distance: exact(10) },
+            CameraDistanceKeyV1 { at: fp(72), distance: exact(5) },
+        ];
+        (movement_from_wire(NodeId::from_u128(1), &wire).unwrap(), subject)
+    }
+
+    fn sample<'a>(
+        adapter: &AuthoredMovement,
+        base: &'a MovementInput,
+        params: &'a CameraParams,
+        subjects: &'a [SubjectGeometry<'a>],
+        impacts: &'a [MovementImpact],
+    ) -> EvaluatedMovementInput<'a> {
+        adapter
+            .evaluate_input(AuthoredMovementTick {
+                base,
+                params,
+                frame_rate: FrameRate::new(24, 1).unwrap(),
+                tick_seconds: Rational::new(1, 24).unwrap(),
+                subjects,
+                impacts,
+            })
+            .unwrap()
+    }
+
+    fn at(doc: &ProjectDocument, scene: anim_core::SceneId, frame: i64) -> MovementInput {
+        let mut base = input_at(doc, scene, frame);
+        base.segment.start = fp(48);
+        base.segment.end = fp(96);
+        base
+    }
+
+    fn subject(id: NodeId, origin: DVec3) -> SubjectGeometry<'static> {
+        SubjectGeometry {
+            id,
+            origin,
+            velocity: DVec3::ZERO,
+            rigid_corners: &[],
+            mesh_vertices: &[],
+        }
+    }
+
+    #[test]
+    fn orbit_uses_solved_non_origin_subject_and_fades_when_missing() {
+        let (doc, scene) = fixture_doc("evaluated", 845);
+        let (mut adapter, id) = adapter(LayerMask::ORBITAL);
+        adapter.config.orbital.angular_velocity_rad_per_sec = 0.0;
+        adapter.config.orbital.fallback_duration = exact(2);
+        let params = CameraParams::default();
+        let mut controller =
+            MovementController::new(CameraId::from_u64(1), adapter.config.clone()).unwrap();
+        let subjects = [subject(id, DVec3::new(8.0, 2.0, 4.0))];
+        for (i, expected) in
+            [Vec3::new(18.0, 2.0, 4.0), Vec3::new(9.0, 1.0, 2.0), Vec3::ZERO]
+                .into_iter()
+                .enumerate()
+        {
+            let base = at(&doc, scene, 48 + i as i64);
+            let input =
+                sample(&adapter, &base, &params, if i == 0 { &subjects } else { &[] }, &[]);
+            let frame = controller.step_evaluated(SimTick(i as i64), &input).unwrap();
+            assert!(frame.pose.position.abs_diff_eq(expected, 1e-6));
+            assert_eq!(frame.history_invalidated, i == 0);
+            if i == 0 {
+                assert!((frame.pose.rotation * Vec3::Z).abs_diff_eq(-Vec3::X, 1e-6));
+            }
+        }
+    }
+
+    #[test]
+    fn adaptive_fit_includes_mesh_extremes_and_lead_uses_world_velocity() {
+        let (doc, scene) = fixture_doc("evaluated", 846);
+        let (mut movement, id) = adapter(LayerMask::ADAPTIVE_FRAME);
+        movement.config.adaptive_framing.margin = 0.25;
+        let base = at(&doc, scene, 48);
+        let params = CameraParams {
+            projection: ProjectionMode::Orthographic,
+            aspect: exact(2),
+            ..Default::default()
+        };
+        let rigid = [DVec3::new(-2.0, -1.0, 10.0), DVec3::new(2.0, 1.0, 10.0)];
+        let mesh = [DVec3::new(6.0, 0.0, 10.0)];
+        let shapes = [SubjectGeometry {
+            velocity: DVec3::new(2.0, 0.0, 0.0),
+            rigid_corners: &rigid,
+            mesh_vertices: &mesh,
+            ..subject(id, DVec3::Z * 10.0)
+        }];
+        let input = sample(&movement, &base, &params, &shapes, &[]);
+        let frame = MovementController::new(CameraId::from_u64(1), movement.config.clone())
+            .unwrap()
+            .step_evaluated(SimTick(0), &input)
+            .unwrap();
+        assert_eq!(frame.ortho_size, exact(5));
+        assert_eq!(frame.pose.position, Vec3::new(2.0, 0.0, 0.0));
+        let perspective = CameraParams {
+            projection: ProjectionMode::Perspective,
+            fov_vertical: exact(90),
+            ..params
+        };
+        let input = sample(&movement, &base, &perspective, &shapes, &[]);
+        let frame = MovementController::new(CameraId::from_u64(1), movement.config)
+            .unwrap()
+            .step_evaluated(SimTick(0), &input)
+            .unwrap();
+        assert!(frame.pose.position.abs_diff_eq(Vec3::new(2.0, 0.0, 7.5), 1e-6));
+
+        let (mut movement, _) = adapter(LayerMask::LEAD_FOLLOW);
+        movement.config.lead_follow.lead_weight = 1.0;
+        let input = sample(&movement, &base, &params, &shapes, &[]);
+        let mut controller =
+            MovementController::new(CameraId::from_u64(1), movement.config).unwrap();
+        let enabled = controller.dry_run_evaluated(SimTick(0), &input).unwrap();
+        controller.set_layer_mask(LayerMask::empty()).unwrap();
+        let disabled = controller.step_evaluated(SimTick(0), &input).unwrap();
+        assert_eq!(enabled.pose.position, 2.0 * Vec3::X);
+        assert_eq!(disabled.pose.position, Vec3::ZERO);
+        assert_eq!(disabled.ortho_size, params.ortho_size);
+    }
+
+    #[test]
+    fn dolly_rack_and_arc_start_at_frame_48_and_consume_saved_values() {
+        let (doc, scene) = fixture_doc("evaluated", 847);
+        let (mut movement, id) =
+            adapter(LayerMask::DOLLY_ZOOM | LayerMask::RACK_FOCUS | LayerMask::ARC_PAN);
+        movement.config.arc_pan.duration = exact(24);
+        movement.config.arc_pan.easing = Easing::Linear;
+        movement.config.rack_focus.interpolation_duration = exact(24);
+        movement.config.rack_focus.easing = Easing::Linear;
+        let params = CameraParams {
+            focus_distance: exact(2),
+            fov_vertical: exact(60),
+            ..Default::default()
+        };
+        let mut controller =
+            MovementController::new(CameraId::from_u64(1), movement.config.clone())
+                .unwrap();
+        let shapes = [subject(id, DVec3::Z * 10.0)];
+        for i in 0_i64..=24 {
+            let base = at(&doc, scene, 48 + i);
+            let input = sample(&movement, &base, &params, &shapes, &[]);
+            let frame = controller.step_evaluated(SimTick(i), &input).unwrap();
+            if i == 0 {
+                assert_eq!(frame.pose.rotation, Quat::IDENTITY);
+                assert_eq!(frame.focus_distance, exact(2));
+                assert_eq!(frame.fov, exact(60));
+            } else if i == 24 {
+                assert!((frame.pose.position.z - 5.0).abs() < 1e-6);
+                let expected =
+                    (2.0 * (30_f64.to_radians().tan() * 2.0).atan()).to_degrees();
+                assert!((frame.fov.to_f64() - expected).abs() < 1e-8);
+                assert!((frame.focus_distance.to_f64() - 5.0).abs() < 1e-8);
+                assert!((frame.pose.rotation * Vec3::X).abs_diff_eq(Vec3::Y, 1e-6));
+            }
+        }
+    }
+
+    #[test]
+    fn canonical_impact_replays_and_shortest_arc_is_sign_invariant() {
+        let (doc, scene) = fixture_doc("evaluated", 848);
+        let (mut movement, id) =
+            adapter(LayerMask::TRAUMA | LayerMask::ARC_PAN | LayerMask::SPEED_RAMP);
+        movement.config.arc_pan.duration = exact(2);
+        movement.config.arc_pan.easing = Easing::Linear;
+        movement.config.speed_ramp.min_scale = 2.0;
+        movement.config.speed_ramp.max_scale = 2.0;
+        movement.config.trauma.intensity_scale = 1.0;
+        let params = CameraParams::default();
+        let mut controller =
+            MovementController::new(CameraId::from_u64(1), movement.config.clone())
+                .unwrap();
+        let first = at(&doc, scene, 48);
+        let second = at(&doc, scene, 49);
+        let third = at(&doc, scene, 50);
+        let impact = [MovementImpact {
+            occurrence: anim_core::EventOccurrenceId::from_u128(1),
+            origin: DVec2::ZERO,
+            intensity: 1.0,
+        }];
+        let shape = [subject(id, DVec3::Z * 10.0)];
+        let a = controller
+            .step_evaluated(SimTick(0), &sample(&movement, &first, &params, &shape, &[]))
+            .unwrap();
+        let saved = controller.capture_evaluated();
+        let b = controller
+            .step_evaluated(SimTick(1), &sample(&movement, &second, &params, &shape, &[]))
+            .unwrap();
+        let c = controller
+            .step_evaluated(
+                SimTick(2),
+                &sample(&movement, &third, &params, &shape, &impact),
+            )
+            .unwrap();
+        assert_eq!(a.pose.position, Vec3::ZERO);
+        assert_eq!(b.pose.position, Vec3::ZERO);
+        assert_ne!(c.pose.position, Vec3::ZERO);
+
+        let mut normal = movement.clone();
+        normal.config.active_layers.remove(LayerMask::SPEED_RAMP);
+        let mut non_ramped =
+            MovementController::new(CameraId::from_u64(1), normal.config.clone()).unwrap();
+        let positions: Vec<Vec3> = [&first, &second, &third]
+            .into_iter()
+            .enumerate()
+            .map(|(i, base)| {
+                let impacts = if i == 2 { &impact[..] } else { &[] };
+                non_ramped
+                    .step_evaluated(
+                        SimTick(i as i64),
+                        &sample(&normal, base, &params, &shape, impacts),
+                    )
+                    .unwrap()
+                    .pose
+                    .position
+            })
+            .collect();
+        assert_eq!(positions, vec![a.pose.position, b.pose.position, c.pose.position]);
+        assert!((b.pose.rotation * Vec3::X).abs_diff_eq(Vec3::Y, 1e-6));
+        assert!(!b.history_invalidated);
+        controller.restore_evaluated(&saved);
+        assert_eq!(
+            b,
+            controller
+                .step_evaluated(
+                    SimTick(1),
+                    &sample(&movement, &second, &params, &shape, &[])
+                )
+                .unwrap()
+        );
+        assert_eq!(
+            c,
+            controller
+                .step_evaluated(
+                    SimTick(2),
+                    &sample(&movement, &third, &params, &shape, &impact)
+                )
+                .unwrap()
+        );
+        assert!(c.velocity.abs_diff_eq(c.pose.position.as_dvec3() * 24.0, 1e-6));
+
+        let (movement, _) = adapter(LayerMask::empty());
+        let mut first = first;
+        let mut second = second;
+        first.base_pose.rotation = Quat::from_rotation_z(179_f32.to_radians());
+        second.base_pose.rotation = Quat::from_rotation_z(-179_f32.to_radians());
+        let mut controller =
+            MovementController::new(CameraId::from_u64(1), movement.config.clone())
+                .unwrap();
+        controller
+            .step_evaluated(SimTick(0), &sample(&movement, &first, &params, &[], &[]))
+            .unwrap();
+        let v = controller
+            .dry_run_evaluated(SimTick(1), &sample(&movement, &second, &params, &[], &[]))
+            .unwrap()
+            .angular_velocity;
+        second.base_pose.rotation = -second.base_pose.rotation;
+        let other = controller
+            .step_evaluated(SimTick(1), &sample(&movement, &second, &params, &[], &[]))
+            .unwrap()
+            .angular_velocity;
+        assert!(v.abs_diff_eq(DVec3::Z * 2_f64.to_radians() * 24.0, 1e-5));
+        assert_eq!(v, other);
+    }
+
+    #[test]
+    fn protection_applies_after_motion_and_preserves_state_on_nonfinite_input() {
+        let (doc, scene) = fixture_doc("evaluated", 849);
+        let mut wire = CameraMovementV1::default();
+        wire.config.active_layers = (LayerMask::LENS | LayerMask::POST_PARAMS).bits();
+        wire.config.lens.transition_duration = exact(1);
+        wire.config.lens.presets[0].focal_length = 75.0;
+        wire.config.post_params.dof_focal_distance = 7.0;
+        wire.channel_overrides.insert(
+            "position".into(),
+            CameraChannelOverrideV1 {
+                keys: vec![
+                    CameraOverrideKeyV1 {
+                        at: fp(48),
+                        value: CameraOverrideValueV1::Position([0.0, 1.0, 0.0]),
+                    },
+                    CameraOverrideKeyV1 {
+                        at: fp(50),
+                        value: CameraOverrideValueV1::Position([4.0, 1.0, 0.0]),
+                    },
+                ],
+            },
+        );
+        for (channel, value) in [
+            ("orientation", CameraOverrideValueV1::Orientation([0.0, 0.0, 1.0, 0.0])),
+            ("fov", CameraOverrideValueV1::Fov(exact(58))),
+            ("ortho", CameraOverrideValueV1::OrthoSize(exact(13))),
+        ] {
+            wire.channel_overrides.insert(
+                channel.into(),
+                CameraChannelOverrideV1 {
+                    keys: vec![CameraOverrideKeyV1 { at: fp(48), value }],
+                },
+            );
+        }
+        let movement = movement_from_wire(NodeId::from_u128(99), &wire).unwrap();
+        let mut controller =
+            MovementController::new(CameraId::from_u64(1), movement.config.clone())
+                .unwrap();
+        let first = at(&doc, scene, 48);
+        let next = at(&doc, scene, 49);
+        let params = CameraParams::default();
+        let first_frame = controller
+            .step_evaluated(SimTick(0), &sample(&movement, &first, &params, &[], &[]))
+            .unwrap();
+        assert_eq!(first_frame.pose.position, Vec3::Y);
+        let mut bad = sample(&movement, &next, &params, &[], &[]);
+        bad.protected.position = Some(DVec3::NAN);
+        assert!(controller.step_evaluated(SimTick(1), &bad).is_err());
+        let frame = controller
+            .step_evaluated(SimTick(1), &sample(&movement, &next, &params, &[], &[]))
+            .unwrap();
+        assert_eq!(frame.pose.position, Vec3::new(2.0, 1.0, 0.0));
+        assert_eq!(frame.pose.rotation * Vec3::X, -Vec3::X);
+        assert_eq!(frame.fov, exact(58));
+        assert_eq!(frame.ortho_size, exact(13));
+        assert_eq!(frame.focal_length, 75.0);
+        assert_eq!(frame.dof_focal_distance, 7.0);
+        let published =
+            frame.camera_optics(LayerMask::LENS | LayerMask::POST_PARAMS).unwrap();
+        assert_eq!(published.focus.unwrap().distance, 7.0);
+        assert!(published.focus.unwrap().aperture_gain > 0.0);
+        assert_eq!(published.shutter_degrees, Some(frame.motion_blur_shutter_deg));
+        assert!(published.motion_history_valid);
+        assert!(frame.camera_optics(LayerMask::empty()).is_none());
+        let sample = anim_camera::authored::sample_movement_camera(
+            &frame,
+            &params,
+            LayerMask::LENS | LayerMask::POST_PARAMS,
+        )
+        .unwrap();
+        assert_eq!(sample.optics, Some(published));
+        assert_eq!(sample.params.fov_vertical, frame.fov);
+        assert_eq!(sample.params.ortho_size, frame.ortho_size);
+        assert_eq!(sample.pose, frame.pose);
+        assert_eq!(sample.view.inverse().w_axis.truncate(), frame.pose.position);
+
+        assert_eq!(frame.velocity, DVec3::X * 48.0);
+    }
+    #[test]
+    fn timed_pose_layers_start_at_the_cut_and_use_shot_elapsed() {
+        let (doc, scene) = fixture_doc("evaluated", 850);
+        let params = CameraParams::default();
+        for layer in [
+            LayerMask::WHIP_PAN,
+            LayerMask::CRANE,
+            LayerMask::HANDHELD,
+            LayerMask::CONTINUITY,
+        ] {
+            let (mut movement, id) = adapter(layer);
+            let secondary = NodeId::from_u128(501);
+            movement.subjects.secondary = Some(secondary);
+            movement.config.whip_pan.duration = exact(2);
+            movement.config.crane.duration = exact(2);
+            movement.config.handheld.intensity = 1.0;
+            movement.config.handheld.frequency = 1.0;
+            movement.config.handheld.breathing = 1.0;
+            let shapes = [subject(id, DVec3::ZERO), subject(secondary, DVec3::Y)];
+            let mut first = at(&doc, scene, 48);
+            first.segment.cut_at_start = true;
+            let next = at(&doc, scene, 49);
+            let a = sample(&movement, &first, &params, &shapes, &[]);
+            let b = sample(&movement, &next, &params, &shapes, &[]);
+            let mut camera =
+                MovementController::new(CameraId::from_u64(1), movement.config.clone())
+                    .unwrap();
+            let at_cut = camera.step_evaluated(SimTick(0), &a).unwrap();
+            let enabled = camera.step_evaluated(SimTick(1), &b).unwrap();
+            camera.reset(SimTick(0)).unwrap();
+            camera.set_layer_mask(LayerMask::empty()).unwrap();
+            let disabled = camera.step_evaluated(SimTick(1), &b).unwrap();
+            assert_ne!(enabled.pose, disabled.pose, "{layer:?}");
+            assert!(at_cut.history_invalidated);
+            assert_eq!(at_cut.angular_velocity, DVec3::ZERO);
+            assert!(!enabled.history_invalidated);
+            if layer == LayerMask::WHIP_PAN {
+                assert!(enabled.shutter_angle > params.shutter_angle);
+            }
+        }
+    }
+    #[test]
+    fn supported_layers_have_independent_effects_and_disabled_controls() {
+        let (doc, scene) = fixture_doc("layer controls", 851);
+        let params = CameraParams::default();
+        let base_layers = [
+            LayerMask::ORBITAL,
+            LayerMask::ARC_PAN,
+            LayerMask::WHIP_PAN,
+            LayerMask::DOLLY_ZOOM,
+            LayerMask::CRANE,
+            LayerMask::HANDHELD,
+            LayerMask::TRAUMA,
+            LayerMask::RACK_FOCUS,
+            LayerMask::ADAPTIVE_FRAME,
+            LayerMask::LEAD_FOLLOW,
+            LayerMask::CONTINUITY,
+            LayerMask::SPEED_RAMP,
+            LayerMask::LENS,
+            LayerMask::POST_PARAMS,
+        ];
+        for layer in base_layers {
+            // A ramp needs a movement curve to drive. Both traces get the same arc.
+            let carrier = if layer == LayerMask::SPEED_RAMP {
+                LayerMask::ARC_PAN
+            } else {
+                LayerMask::empty()
+            };
+            let (mut authored, id) = adapter(layer | carrier);
+            let other = NodeId::from_u128(501);
+            authored.subjects.secondary = Some(other);
+            authored.config.arc_pan.duration = exact(6);
+            authored.config.arc_pan.easing = Easing::Linear;
+            authored.config.whip_pan.duration = exact(6);
+            authored.config.crane.duration = exact(6);
+            authored.config.handheld.intensity = 1.0;
+            authored.config.handheld.frequency = 1.0;
+            authored.config.handheld.breathing = 1.0;
+            authored.config.rack_focus.interpolation_duration = exact(2);
+            authored.config.speed_ramp.min_scale = 2.0;
+            authored.config.speed_ramp.max_scale = 2.0;
+            authored.config.lens.transition_duration = exact(2);
+            authored.config.lens.presets[0].focal_length = 75.0;
+            authored.config.post_params.dof_focal_distance = 7.0;
+            let corners = [DVec3::new(-3.0, -1.0, 10.0), DVec3::new(3.0, 1.0, 10.0)];
+            let shapes = [
+                SubjectGeometry {
+                    velocity: DVec3::X * 2.0,
+                    rigid_corners: &corners,
+                    ..subject(id, DVec3::Z * 10.0)
+                },
+                subject(other, DVec3::new(0.0, 5.0, 10.0)),
+            ];
+            let params = CameraParams { focus_distance: exact(2), ..params.clone() };
+            let impact = [MovementImpact {
+                occurrence: anim_core::EventOccurrenceId::from_u128(2),
+                origin: DVec2::ZERO,
+                intensity: 1.0,
+            }];
+            let evaluate = |mask: LayerMask| {
+                let mut authored = authored.clone();
+                authored.config.active_layers = mask;
+                let mut camera =
+                    MovementController::new(CameraId::from_u64(1), authored.config.clone())
+                        .unwrap();
+                (0_i64..=2)
+                    .map(|i| {
+                        let base = at(&doc, scene, 48 + i);
+                        let events = if i == 2 { &impact[..] } else { &[] };
+                        camera
+                            .step_evaluated(
+                                SimTick(i),
+                                &sample(&authored, &base, &params, &shapes, events),
+                            )
+                            .unwrap()
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let enabled = evaluate(layer | carrier);
+            let disabled = evaluate(carrier);
+            let a = &enabled[2];
+            let b = &disabled[2];
+            let changed = match layer {
+                LayerMask::ORBITAL
+                | LayerMask::CRANE
+                | LayerMask::HANDHELD
+                | LayerMask::TRAUMA
+                | LayerMask::ADAPTIVE_FRAME
+                | LayerMask::LEAD_FOLLOW => a.pose.position != b.pose.position,
+                LayerMask::ARC_PAN
+                | LayerMask::WHIP_PAN
+                | LayerMask::CONTINUITY
+                | LayerMask::SPEED_RAMP => a.pose.rotation != b.pose.rotation,
+                LayerMask::DOLLY_ZOOM => {
+                    a.pose.position != b.pose.position && a.fov != b.fov
+                }
+                LayerMask::RACK_FOCUS => a.focus_distance != b.focus_distance,
+                LayerMask::LENS => a.focal_length != b.focal_length,
+                LayerMask::POST_PARAMS => a.dof_focal_distance != b.dof_focal_distance,
+                _ => unreachable!(),
+            };
+            assert!(changed, "{layer:?} had no effect on its output");
+            assert!(!a.history_invalidated, "{layer:?} introduced a cut");
+            if carrier.is_empty() {
+                assert_eq!(b.pose, CameraPose::default());
+                assert_eq!(b.fov, params.fov_vertical);
+                assert_eq!(b.focus_distance, params.focus_distance);
+                assert_eq!(b.shutter_angle, params.shutter_angle);
+            }
+            if layer == LayerMask::TRAUMA {
+                assert_eq!(enabled[1].pose.position, Vec3::ZERO);
+            }
+        }
+    }
+
+    #[test]
+    fn rack_focus_uses_the_selected_authored_target() {
+        let (doc, scene) = fixture_doc("focus selection", 852);
+        let (mut authored, near) = adapter(LayerMask::RACK_FOCUS);
+        let far = NodeId::from_u128(501);
+        authored.config.rack_focus.easing = Easing::Linear;
+        authored.config.rack_focus.interpolation_duration = exact(2);
+        let shapes = [subject(near, DVec3::Z * 4.0), subject(far, DVec3::Z * 12.0)];
+        let params = CameraParams { focus_distance: exact(2), ..Default::default() };
+        for (id, midpoint, end) in [(near, 3, 4), (far, 7, 12)] {
+            authored.focal_target = Some(id);
+            let mut camera =
+                MovementController::new(CameraId::from_u64(1), authored.config.clone())
+                    .unwrap();
+            for (i, expected) in [2, midpoint, end].into_iter().enumerate() {
+                let base = at(&doc, scene, 48 + i as i64);
+                let frame = camera
+                    .step_evaluated(
+                        SimTick(i as i64),
+                        &sample(&authored, &base, &params, &shapes, &[]),
+                    )
+                    .unwrap();
+                assert_eq!(frame.focus_distance, exact(expected));
+            }
+        }
+    }
+
+    #[test]
+    fn actual_lens_values_survive_both_transition_endpoints() {
+        let (doc, scene) = fixture_doc("lens endpoints", 853);
+        let (mut authored, _) = adapter(LayerMask::LENS);
+        authored.config.lens.transition_duration = exact(1);
+        let params = CameraParams {
+            fov_vertical: Rational::new(451, 7).unwrap(),
+            shutter_angle: Rational::new(450, 7).unwrap(),
+            ..Default::default()
+        };
+        let preset = &mut authored.config.lens.presets[0];
+        preset.fov = Rational::new(401, 7).unwrap();
+        preset.shutter_angle = Rational::new(480, 7).unwrap();
+        let expected = [
+            (params.fov_vertical, params.shutter_angle),
+            (preset.fov, preset.shutter_angle),
+        ];
+        let mut camera =
+            MovementController::new(CameraId::from_u64(1), authored.config.clone())
+                .unwrap();
+        for (i, (fov, shutter)) in expected.into_iter().enumerate() {
+            let base = at(&doc, scene, 48 + i as i64);
+            let frame = camera
+                .step_evaluated(
+                    SimTick(i as i64),
+                    &sample(&authored, &base, &params, &[], &[]),
+                )
+                .unwrap();
+            assert_eq!((frame.fov, frame.shutter_angle), (fov, shutter));
+        }
+    }
+
+    #[test]
+    fn a_same_camera_cut_clears_linear_and_angular_velocity_after_motion() {
+        let (doc, scene) = fixture_doc("same camera cut", 854);
+        let (authored, _) = adapter(LayerMask::empty());
+        let params = CameraParams::default();
+        let mut camera =
+            MovementController::new(CameraId::from_u64(1), authored.config.clone())
+                .unwrap();
+        for i in 0_i64..=2 {
+            let mut base = at(&doc, scene, 48 + i);
+            base.base_pose.position.x = i as f32;
+            base.base_pose.roll = i as f64 * 0.125;
+            if i == 2 {
+                base.segment.start = fp(50);
+                base.segment.cut_at_start = true;
+            }
+            let frame = camera
+                .step_evaluated(SimTick(i), &sample(&authored, &base, &params, &[], &[]))
+                .unwrap();
+            assert_eq!(frame.history_invalidated, i != 1);
+            if i == 1 {
+                assert_eq!(frame.velocity, DVec3::X * 24.0);
+                assert!(frame.angular_velocity.abs_diff_eq(DVec3::Z * 3.0, 1e-8));
+            } else {
+                assert_eq!(frame.velocity, DVec3::ZERO);
+                assert_eq!(frame.angular_velocity, DVec3::ZERO);
+            }
+        }
+    }
+}

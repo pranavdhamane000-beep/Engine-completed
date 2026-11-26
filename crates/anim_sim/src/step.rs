@@ -105,6 +105,19 @@ pub fn step_once(
     })
 }
 
+/// A caller-owned observer run once per fixed tick, with the state AT that
+/// tick (before the next step).
+///
+/// Task 24's shared playback uses this to advance camera movement controllers
+/// and the face performance on the same canonical tick stream the simulation
+/// uses, instead of re-deriving "which ticks did the warm-up skip" outside the
+/// step loop. The observer may stamp derived data (the solved face stream) onto
+/// the state; warm-up mode captures no checkpoints, so that never enters the
+/// cache.
+pub trait TickObserver {
+    fn on_tick(&mut self, tick: SimTick, state: &mut SimState) -> SimResult<()>;
+}
+
 /// Advance `ticks` steps (or stop at `target_tick` if given). Checkpoint
 /// capture follows the mode; capture-at-frame-boundary is exact for Export.
 /// Returns the final tick reached.
@@ -116,7 +129,24 @@ pub fn advance(
     target_tick: Option<SimTick>,
     mode: SimulationMode,
 ) -> SimResult<SimTick> {
+    advance_observed(state, schedule, context, ticks, target_tick, mode, None)
+}
+
+/// `advance` with a per-tick observer. `observer` sees tick 0 and every tick
+/// reached by a successful step, in ascending order, with no duplicates.
+pub fn advance_observed(
+    state: &mut SimState,
+    schedule: &TickSchedule,
+    context: &mut SimulationContext,
+    ticks: u64,
+    target_tick: Option<SimTick>,
+    mode: SimulationMode,
+    mut observer: Option<&mut dyn TickObserver>,
+) -> SimResult<SimTick> {
     let ticks_per_frame = state.clock.ticks_per_frame as i64;
+    if let Some(observer) = observer.as_deref_mut() {
+        observer.on_tick(state.tick, state)?;
+    }
     for _ in 0..ticks {
         if let Some(target) = target_tick {
             if state.tick.0 >= target.0 {
@@ -130,6 +160,10 @@ pub fn advance(
         // immutable borrow of `context` alongside its mutable pass.
         let schedule = schedule.clone();
         step_once(state, &schedule, context)?;
+
+        if let Some(observer) = observer.as_deref_mut() {
+            observer.on_tick(state.tick, state)?;
+        }
 
         if mode.captures_checkpoints() {
             let should_capture = if mode.forces_frame_capture() {
@@ -154,18 +188,38 @@ pub fn prepare_export(
     context: &mut SimulationContext,
     target_tick: Option<SimTick>,
 ) -> SimResult<SimState> {
+    prepare_export_observed(initial_state, schedule, context, target_tick, None)
+}
+
+/// `prepare_export` with the Task 24 per-tick observer. This remains THE
+/// warm-up entry point: a range export reaches its first frame through this
+/// function, so an observer sees every skipped tick including frame 0.
+pub fn prepare_export_observed(
+    initial_state: &SimState,
+    schedule: &TickSchedule,
+    context: &mut SimulationContext,
+    target_tick: Option<SimTick>,
+    observer: Option<&mut dyn TickObserver>,
+) -> SimResult<SimState> {
     let mut state = initial_state.clone();
     if let Some(target) = target_tick {
         if target.0 > 0 {
-            advance(
+            advance_observed(
                 &mut state,
                 schedule,
                 context,
                 target.0 as u64,
                 Some(target),
                 SimulationMode::WarmUp,
+                observer,
             )?;
+        } else if let Some(observer) = observer {
+            // Frame 0 is a real state the observer must see; no step runs, so
+            // the loop above would never visit it.
+            observer.on_tick(state.tick, &mut state)?;
         }
+    } else if let Some(observer) = observer {
+        observer.on_tick(state.tick, &mut state)?;
     }
     Ok(state)
 }

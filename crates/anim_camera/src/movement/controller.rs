@@ -23,6 +23,7 @@ pub struct MovementController {
     pub config: MovementConfig,
     state: MovementState,
     history: history::MovementHistory,
+    pub(super) evaluated: super::EvaluatedMovementState,
 }
 
 impl MovementController {
@@ -39,6 +40,7 @@ impl MovementController {
             config,
             state: MovementState::default(),
             history: history::MovementHistory::fresh(),
+            evaluated: super::EvaluatedMovementState::default(),
         })
     }
 
@@ -149,6 +151,7 @@ impl MovementController {
             history_invalidated,
             velocity,
             angular_velocity: DVec3::ZERO,
+            ..MovementFrame::default()
         })
     }
 
@@ -170,6 +173,7 @@ impl MovementController {
         self.state = MovementState::default();
         self.state.tick = tick;
         self.history = history::MovementHistory::fresh();
+        self.evaluated = super::EvaluatedMovementState::default();
         self.history.invalidate(history::HistoryResetReason::Reset);
         Ok(())
     }

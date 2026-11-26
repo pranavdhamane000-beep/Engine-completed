@@ -257,21 +257,14 @@ fn run_export(
     // A strict run over an EMPTY face keeps face_strict true with nothing to
     // solve; that combination is a documented no-op, byte-proven by the test of
     // the same name.
+    //
+    // Task 24: the production driver type now lives in `anim_playback`, which
+    // sits above the solver. `anim_export::FaceOracle` is a re-export of the
+    // same trait, so the job field type is unchanged.
     let face_strict = strict && !document.face.is_empty();
-    let face_oracle: Option<Box<dyn anim_export::FaceOracle>> = if document.face.is_empty()
-    {
-        None
-    } else {
-        let stage =
-            anim_character::face::stage::FaceSolveStage::from_face_data(&document.face)
-                .ok_or(
-                    "the project carries face data but declares no face rig, and #29-R4 \
-             evaluates the face on EVERY export - spec §41 aborts a face evaluation \
-             without a rig, so this is not a strict-mode complaint; author the rig \
-             or remove the face data",
-                )?;
-        Some(Box::new(StageOracle { parts: document.face.parts.clone(), stage }))
-    };
+    let face_oracle: Option<Box<dyn anim_export::FaceOracle>> =
+        anim_playback::SolverFaceOracle::from_face_data(&document.face)?
+            .map(|oracle| Box::new(oracle) as Box<dyn anim_export::FaceOracle>);
     let job = anim_export::ExportJob {
         manifest,
         resolved,
@@ -309,48 +302,9 @@ fn run_export(
 }
 
 /// The one place in the workspace where the face solver and the export gate
-/// meet: this binary depends on both, which is permitted precisely because
-/// the §18.4 prohibition names `anim_export`, not the driver. Mapping the
-/// solution to a verdict happens HERE so the refusal predicate lives in a
-/// single function with a unit test, rather than being re-derived at each
-/// consumption site.
-struct StageOracle {
-    stage: anim_character::face::stage::FaceSolveStage,
-    parts: Vec<anim_project::schema::face_data::FacePartBinding>,
-}
-
-impl anim_export::FaceOracle for StageOracle {
-    fn solve_at(
-        &mut self,
-        at: anim_core::FramePos,
-        framing: Option<anim_export::FaceFraming>,
-    ) -> Result<anim_export::FaceSolveOutput, anim_export::ExportError> {
-        let solution = match framing {
-            Some(framing) => self.stage.solve_with_framing(
-                at,
-                framing.screen_height,
-                framing.close_up,
-                framing.side,
-            ),
-            None => self.stage.solve_at(at),
-        }
-        .map_err(|e| anim_export::ExportError::FaceSolve(e.to_string()))?;
-        let deform = anim_character::face::deform::face_deform_plan(
-            &solution,
-            self.stage.rig(),
-            &self.parts,
-        );
-        Ok(anim_export::FaceSolveOutput {
-            cel_key: solution.override_key,
-            verdict: anim_export::FaceVerdict {
-                lod: solution.lod as u8,
-                cel_key_resolved: solution.override_key.is_some(),
-            },
-            deform,
-            stream: self.stage.snapshot(),
-        })
-    }
-}
+/// meet is now `anim_playback::SolverFaceOracle`: that crate sits above the
+/// solver, so the mapping (and its single refusal predicate) has one home. This
+/// driver constructs it; it no longer carries a private copy.
 
 fn parse_frame_range(
     s: &str,

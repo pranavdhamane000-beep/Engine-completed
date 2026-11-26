@@ -288,6 +288,11 @@ fn encode_combat(buf: &mut Vec<u8>, frame: &crate::stages::combat::CombatFrame) 
             buf.push(u8::from(spec.enabled));
             floats(buf, &[spec.width, spec.fade]);
             count(buf, spec.max_points);
+            buf.push(u8::from(spec.clear_on_detach));
+            buf.push(u8::from(spec.break_distance.is_some()));
+            if let Some(distance) = spec.break_distance {
+                floats(buf, &[distance]);
+            }
         }
         count(buf, prop.trail.len());
         for (tick, point) in &prop.trail {

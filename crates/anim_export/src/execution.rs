@@ -1,187 +1,15 @@
 //! Production export orchestration. All intermediate files belong to this job.
-use crate::pipeline::CameraSampler;
 use crate::settings::{AudioMode, CodecId, FFmpegTools};
-use crate::FaceFraming;
 use crate::{ExportError, ExportJob, ExportReport, ExportResult, PipelineStage};
-use anim_core::{FramePos, FrameRate, Rational, SceneId};
-use anim_project::{ProjectDocument, SceneData};
-use anim_render::camera::CameraView;
-use anim_scene::{SceneEvaluator, SceneSnapshot};
-use anim_sim::state::{SimState, SimulationContext};
+use anim_core::Rational;
+use anim_scene::SceneEvaluator;
 use std::path::Path;
 use tokio::io::AsyncWriteExt;
-
-/// The production warm-up entry point for a range: simulation through
-/// `prepare_export`, then the face oracle across every skipped frame.
-///
-/// Kept as one function so the two facts spec line 724 binds are tested where
-/// production calls them, not only in isolated helpers. `oracle` is `None` for
-/// a face-less document, which is every certified fixture — in that case the
-/// face half is a documented no-op and the simulation half must still run.
-fn prepare_export_range(
-    initial: &anim_sim::state::SimState,
-    schedule: &anim_sim::events::TickSchedule,
-    context: &mut anim_sim::state::SimulationContext,
-    sampling: &FrameSampling<'_>,
-    oracle: Option<&mut (dyn crate::face_gate::FaceOracle + '_)>,
-    first_frame: i64,
-) -> ExportResult<anim_sim::state::SimState> {
-    let mut state = initial.clone();
-    if let Some(oracle) = oracle {
-        for frame_index in 0..first_frame {
-            let position = sampling.position(frame_index)?;
-            let framing = if sampling.scene.authored_cameras.is_empty() {
-                None
-            } else {
-                advance_to_frame(
-                    &mut state,
-                    schedule,
-                    context,
-                    frame_index,
-                    sampling.cancel,
-                )?;
-                let snapshot = sampling.snapshot(position)?;
-                let camera = sampling.camera(&snapshot)?;
-                face_framing(camera, &sampling.project.face, &snapshot, &state)?
-            };
-            state.face = Some(oracle.solve_at(position, framing)?.stream);
-        }
-    }
-    prepare_export_state(&state, schedule, context, first_frame)
-}
 
 fn stage(job: &mut ExportJob, stage: PipelineStage) -> ExportResult<()> {
     job.cancellation_token.check()?;
     job.stage = stage;
     job.progress_sink.on_stage(stage, job.current_frame, job.total_frames);
-    Ok(())
-}
-
-/// Warm the simulation to the first rendered frame through the spec's named
-/// entry point.
-///
-/// Spec line 724 says "Export calls `prepare_export` before producing its
-/// first frame." Before this function existed the export loop re-derived the
-/// same warm-up by stepping `step_once` in a `while` at the top of the loop.
-/// That happened to reach the same state (ADR-0033 measured it), but it made
-/// the mandated function dead code and left no way to tell "warmed through
-/// `prepare_export`" from "silently started at whatever tick the initial state
-/// carried". The loop below now REQUIRES the state to already be at the
-/// frame's tick; this is the only production place that moves it there.
-fn prepare_export_state(
-    initial: &anim_sim::state::SimState,
-    schedule: &anim_sim::events::TickSchedule,
-    context: &mut anim_sim::state::SimulationContext,
-    first_frame: i64,
-) -> ExportResult<anim_sim::state::SimState> {
-    let target = initial
-        .clock
-        .frame_to_tick(first_frame)
-        .map_err(|e| ExportError::SimulationFailed(e.to_string()))?;
-    // `prepare_export` uses `SimulationMode::WarmUp`: every tick runs the same
-    // `step_once`, but no checkpoint is captured. Export never reads the cache,
-    // so capturing one here would be pure memory (spec §14.10).
-    anim_sim::step::prepare_export(initial, schedule, context, Some(target))
-        .map_err(|e| ExportError::SimulationFailed(e.to_string()))
-}
-
-/// The same time conversion and camera sampling are used during warm-up and
-/// on rendered frames. Only the latter certify strict cels.
-struct FrameSampling<'a> {
-    project: &'a ProjectDocument,
-    scene: &'a SceneData,
-    scene_id: SceneId,
-    fps: FrameRate,
-    aspect: Rational,
-    sampler: Option<CameraSampler>,
-    cancel: &'a crate::CancellationToken,
-}
-
-impl FrameSampling<'_> {
-    fn snapshot(&self, position: FramePos) -> ExportResult<std::sync::Arc<SceneSnapshot>> {
-        SceneEvaluator::evaluate(self.project, self.scene_id, position)
-            .map_err(|e| ExportError::SimulationFailed(e.to_string()))
-    }
-
-    fn position(&self, frame: i64) -> ExportResult<FramePos> {
-        self.cancel.check()?;
-        let output = FramePos::new(frame, Rational::zero())
-            .map_err(|e| ExportError::InvalidSettings(e.to_string()))?;
-        let time = self
-            .fps
-            .time_of(output)
-            .map_err(|e| ExportError::InvalidSettings(e.to_string()))?;
-        self.project
-            .frame_rate
-            .frame_containing(time)
-            .map_err(|e| ExportError::SimulationFailed(e.to_string()))
-    }
-
-    fn camera(&self, snapshot: &SceneSnapshot) -> ExportResult<Option<CameraView>> {
-        let Some(camera) = snapshot
-            .cameras
-            .iter()
-            .find(|camera| camera.active)
-            .and_then(|camera| self.scene.authored_cameras.get(&camera.id))
-        else {
-            return Ok(None);
-        };
-        let sample = self.sampler.ok_or_else(|| {
-            ExportError::Camera(
-                "an authored camera requires a driver camera sampler".into(),
-            )
-        })?;
-        sample(camera, snapshot.position, self.aspect).map(Some)
-    }
-}
-
-fn face_framing(
-    camera: Option<CameraView>,
-    face: &anim_project::schema::FaceData,
-    snapshot: &SceneSnapshot,
-    state: &SimState,
-) -> ExportResult<Option<FaceFraming>> {
-    let Some(camera) = camera else { return Ok(None) };
-    let node = face
-        .target_node
-        .and_then(|id| snapshot.nodes.iter().find(|node| node.id == id))
-        .ok_or_else(|| {
-            ExportError::Camera(
-                "camera-driven face LOD requires a face target in the scene".into(),
-            )
-        })?;
-    let world = match state.bodies.binary_search_by_key(&node.id, |body| body.id) {
-        Ok(index) => glam::Mat4::from_translation(glam::Vec3::from_array(
-            state.bodies[index].position,
-        )),
-        Err(_) => anim_render::draw_list::scene_node_transform(node, Some(&camera)),
-    };
-    if !world.is_finite() {
-        return Err(ExportError::Camera("nonfinite face target transform".into()));
-    }
-    Ok(Some(FaceFraming {
-        screen_height: if node.visible { camera.screen_height(world) } else { 0.0 },
-        close_up: camera.close_up,
-        side: camera.face_side(world),
-    }))
-}
-
-fn advance_to_frame(
-    state: &mut SimState,
-    schedule: &anim_sim::events::TickSchedule,
-    context: &mut SimulationContext,
-    frame: i64,
-    cancel: &crate::CancellationToken,
-) -> ExportResult<()> {
-    let tick = state
-        .clock
-        .frame_to_tick(frame)
-        .map_err(|e| ExportError::SimulationFailed(e.to_string()))?;
-    while state.tick < tick {
-        cancel.check()?;
-        anim_sim::step::step_once(state, schedule, context)
-            .map_err(|e| ExportError::SimulationFailed(e.to_string()))?;
-    }
     Ok(())
 }
 
@@ -214,8 +42,6 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
     resolver
         .verify_all(&job.project.assets.records.keys().copied().collect::<Vec<_>>())
         .map_err(|e| ExportError::MissingAsset(e.to_string()))?;
-    let cel_index =
-        anim_scene::face_state::CelAssetIndex::from_manifest(&job.project.assets);
     // THE #22 REFUSAL WAS REMOVED HERE on 2026-11-19. This used to return
     // "audio clips require mixer repair #22 before export" whenever a cue carried
     // a resolvable asset, which was the honest thing to do while `mix_range`
@@ -240,40 +66,36 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
     job.manifest.write(&working.join("manifest.json"))?;
 
     stage(job, PipelineStage::PreparingSimulation)?;
-    let mut context =
-        anim_sim::state::SimulationContext::build(job.project.clone(), scene_id, 120, 8)
-            .map_err(|e| ExportError::SimulationFailed(e.to_string()))?;
-    let schedule = context.schedule.clone();
-    let initial =
-        context.initial().map_err(|e| ExportError::SimulationFailed(e.to_string()))?;
-    // Spec line 724, before anything is rendered or encoded. The loop's guard
-    // makes this call load-bearing: without it the first frame is refused,
-    // because the loop no longer catches the state up from tick zero.
-    //
-    // The face solver is stateful per frame position (§41:2429), and the export
-    // loop consults it for every RENDERED frame. A range export must enter its
-    // first frame with the stream a full export would have, so the same call
-    // solves the frames it skips too. (Blink replays deterministically from a
-    // position, so this is exactness/refusal parity, not a pixel fix —
-    // ADR-0033 records the measurement.)
+    // Task 24: the SAME session type export and desktop consume. Constructing it
+    // rebuilds simulation, camera movement and face state from tick zero, which
+    // is what makes a range's first output frame equal a full play's frame.
     let aspect = Rational::new(i128::from(settings.width), i128::from(settings.height))
         .map_err(|e| ExportError::InvalidSettings(e.to_string()))?;
-    let mut state = prepare_export_range(
-        &initial,
-        &schedule,
-        &mut context,
-        &FrameSampling {
-            project: &job.project,
-            scene: &job.project.scenes[&scene_id],
-            scene_id,
-            fps: settings.fps,
-            aspect,
-            sampler: job.camera_sampler,
-            cancel: &job.cancellation_token,
+    let face_strict = job.face_strict;
+    let sampler = match job.camera_sampler {
+        Some(sample) => anim_playback::CameraSampler::Legacy(sample),
+        None => anim_playback::CameraSampler::Shared,
+    };
+    let mut playback = anim_playback::PlaybackSession::new(
+        job.project.clone(),
+        scene_id,
+        settings.fps,
+        aspect,
+        sampler,
+        job.face_oracle.take(),
+        anim_playback::PlaybackConfig {
+            history: anim_playback::HistoryPolicy::Default,
+            quality: anim_render::RenderQuality::Export,
+            face_strict,
         },
-        job.face_oracle.as_deref_mut(),
-        settings.frames.start,
     )?;
+    let schedule = playback.schedule().clone();
+    // Spec line 724, before anything is rendered or encoded: warm through
+    // `prepare_export` (via the session) to the first frame that must be
+    // RENDERED, not merely the first frame that must be ENCODED.
+    let first_render = playback.first_render_frame(settings.frames.start)?;
+    job.cancellation_token.check()?;
+    playback.warm_to(first_render)?;
     stage(job, PipelineStage::RenderingAudio)?;
     let mut audio_spec =
         anim_audio::time::OfflineAudioSpec::new(settings.frames, settings.fps);
@@ -344,72 +166,44 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
     };
     let mut renderer = anim_render::create_renderer(&device, &queue, &config)
         .map_err(|e| ExportError::GpuRenderFailed(e.to_string()))?;
-
-    // WP23 Slice E0: artwork reaches pixels.
-    //
-    // Before this block, an exported frame was a flat tint whatever the project
-    // contained: `decode_png_rgba8` had no caller outside `anim_assets`, the
-    // scene shaders had no sampler, and `node.asset` only decided whether a quad
-    // was drawn. Now every Image asset the document declares is decoded through
-    // the pinned PNG decoder, packed into one padded atlas (a function of asset
-    // identities, not of map iteration order - see anim_render::texture), and
-    // uploaded; draw items carry their asset id, and the renderer resolves it to
-    // a rectangle per instance.
-    //
-    // A project with no images keeps the 1x1 fallback atlas and draws EXACTLY
-    // the pixels it drew before this block existed, which is what kept the G5
-    // goldens byte-identical through this change.
+    let has_face_fade = job.project.face.overrides.iter().any(|record| {
+        matches!(
+            record.blend,
+            anim_project::schema::face_override::FaceCelBlend::CrossFade { .. }
+        )
+    });
+    if has_face_fade
+        || !job.project.scenes[&scene_id].shot_board.is_empty()
+        || job.project.scenes[&scene_id]
+            .characters
+            .values()
+            .any(|binding| !binding.skins.is_empty())
     {
-        let mut images: Vec<(anim_core::id::AssetId, anim_render::RgbaImage)> = Vec::new();
-        // Built here rather than reused from the validation above: the outer
-        // `resolver` borrows `job` immutably, and holding it across the stage
-        // transitions below would make the whole function single-borrow.
-        let resolver =
-            anim_assets::AssetResolver::new(&job.asset_store, &job.project.assets);
-        for (id, entry) in job.project.assets.records.iter() {
-            if entry.kind != anim_assets::AssetKind::Image {
-                continue;
-            }
-            let resolved = resolver
-                .resolve_verified(*id)
-                .map_err(|e| ExportError::MissingAsset(e.to_string()))?;
-            let bytes = std::fs::read(&resolved.canonical_path).map_err(|e| {
-                ExportError::MissingAsset(format!(
-                    "{}: {e}",
-                    resolved.canonical_path.display()
-                ))
+        // Mesh growth and face composite targets need the selected adapter's
+        // budget even for exports that don't request a telemetry report.
+        use anim_render::memory::dxgi::{hints_from_adapter, DxgiTelemetry};
+        if let Some(telemetry) = DxgiTelemetry::resolve(&hints_from_adapter(adapter))
+            .map_err(|error| ExportError::GpuTelemetry(error.to_string()))?
+        {
+            renderer.memory_mut().set_identity(telemetry.identity_state());
+            renderer.memory_mut().set_telemetry(Box::new(telemetry));
+        }
+    }
+
+    let atlas =
+        anim_render::texture::load_project_atlas(&job.asset_store, &job.project.assets)
+            .map_err(|error| match error {
+                anim_render::texture::ProjectAtlasError::Asset(message) => {
+                    ExportError::MissingAsset(message)
+                }
+                anim_render::texture::ProjectAtlasError::Pack(error) => {
+                    ExportError::InvalidSettings(format!("atlas: {error}"))
+                }
             })?;
-            let decoded =
-                anim_assets::decode::dispatch(entry.kind, entry.importer_version, &bytes)
-                    .map_err(|e| ExportError::MissingAsset(format!("decode {id}: {e}")))?;
-            match decoded {
-                anim_assets::decode::DecodedAsset::Image(image) => {
-                    images.push((
-                        *id,
-                        anim_render::RgbaImage {
-                            width: image.width,
-                            height: image.height,
-                            pixels: image.rgba,
-                        },
-                    ));
-                }
-                // A manifest entry declared Image but the pinned decoder handed
-                // back PCM: the kind and the bytes disagree, and drawing either
-                // interpretation silently would be a guess.
-                anim_assets::decode::DecodedAsset::Audio(_) => {
-                    return Err(ExportError::MissingAsset(format!(
-                        "asset {id} is declared Image but decoded as audio"
-                    )));
-                }
-            }
-        }
-        if !images.is_empty() {
-            let atlas = anim_render::pack_atlas(&images)
-                .map_err(|e| ExportError::InvalidSettings(format!("atlas: {e}")))?;
-            renderer
-                .set_atlas(&device, &queue, atlas)
-                .map_err(|e| ExportError::GpuRenderFailed(e.to_string()))?;
-        }
+    if let Some(atlas) = atlas {
+        renderer
+            .set_atlas(&device, &queue, atlas)
+            .map_err(|error| ExportError::GpuRenderFailed(error.to_string()))?;
     }
     renderer.set_post_requests(&post_requests);
     // The slot count is a LIVE input (task #20). It used to be the literal 3
@@ -428,6 +222,22 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
     if let Some(sampler) = &mut gpu_memory {
         sampler.sample()?;
     }
+    // Task 24: a non-zero range start renders its post-history offscreen (no
+    // encoding) so the first encoded frame's velocity, trail and camera history
+    // match a full play. Frame 0 needs no previous render.
+    for frame_index in first_render..settings.frames.start {
+        job.cancellation_token.check()?;
+        let recipe = playback.assemble(frame_index)?;
+        let render_recipe = recipe.render_recipe()?;
+        renderer
+            .render_recipe(&device, &queue, &render_recipe)
+            .map_err(|e| ExportError::GpuRenderFailed(e.to_string()))?;
+        playback.commit(&recipe);
+        if let Some(sampler) = &mut gpu_memory {
+            sampler.sample()?;
+        }
+        playback.advance_to(frame_index + 1)?;
+    }
     stage(job, PipelineStage::StartingEncoder)?;
     let mut video_settings = settings.clone();
     video_settings.destination = video.clone();
@@ -442,238 +252,20 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
     );
     let mut encoder = crate::ffmpeg::FfmpegProcess::spawn(&tools, args, true, true)?;
     let result = async {
-        let mut last_position = None;
         stage(job, PipelineStage::RenderingFrames)?;
         for frame_index in settings.frames.start..settings.frames.end {
             job.cancellation_token.check()?;
-            // Frames to ticks has ONE home: `SimulationClock::frame_to_tick`
-            // (spec §14.6). The route this replaced re-derived the same number by
-            // asking the tick-rate FrameRate `frame_containing(time)` - correct
-            // when the sample point lands exactly on a frame boundary, and a
-            // second implementation of a rule that already had one. The export
-            // test's reference render used to do it a THIRD way (`tick < i`),
-            // which agreed with production only because this fixture happens to
-            // carry `ticks_per_frame: 1`; at 2 it would have quietly compared
-            // against half the simulation.
-            let target_tick = state
-                .clock
-                .frame_to_tick(frame_index)
-                .map_err(|e| ExportError::SimulationFailed(e.to_string()))?
-                .0;
-            // The range's first frame was reached by `prepare_export` before
-            // the loop started; every later frame is reached by the tail
-            // advance at the bottom of the previous iteration. A mismatch means
-            // the warm-up did not run (or ran to the wrong tick), and silently
-            // stepping the state up here would re-create the very deviation
-            // spec line 724 exists to forbid - so refuse instead.
-            if state.tick.0 != target_tick {
-                return Err(ExportError::SimulationFailed(format!(
-                    "export frame {frame_index} needs tick {target_tick} but the \
-                     simulation is at tick {}: `prepare_export` must land the \
-                     range's first frame before rendering starts (spec line 724)",
-                    state.tick.0
-                )));
-            }
-            let scene = &job.project.scenes[&scene_id];
-            let sampling = FrameSampling {
-                project: &job.project,
-                scene,
-                scene_id,
-                fps: settings.fps,
-                aspect,
-                sampler: job.camera_sampler,
-                cancel: &job.cancellation_token,
-            };
-            let position = sampling.position(frame_index)?;
-            let snapshot = sampling.snapshot(position)?;
-            let camera = sampling.camera(&snapshot)?;
-            let framing = if job.face_oracle.is_some() {
-                face_framing(camera, &job.project.face, &snapshot, &state)?
-            } else {
-                None
-            };
-            // #29-a strict gate + #29-R4 deform feed (spec §41 lines 2461/2468).
-            // The oracle is consulted for EVERY frame of the range, covered or
-            // not, strict or not: the blink stream is position-stateful and
-            // must advance exactly once per rendered frame, and the deform
-            // packet it carries is a default-mode product feature. The
-            // REFUSAL remains strict-only and binds only frames an authored
-            // record covers, which is the only situation where a close-up cel
-            // was expected to draw.
-            let face_out = match job.face_oracle.as_deref_mut() {
-                Some(oracle) => Some(oracle.solve_at(position, framing)?),
-                None if job.face_strict => {
-                    return Err(ExportError::InvalidSettings(
-                        "strict export requires a face solve oracle; the driver \
-                         supplied strict mode without one"
-                            .into(),
-                    ))
-                }
-                None => None,
-            };
-            // #29-R2: the solved stream position rides the sim state, so any
-            // checkpoint taken from this state (and, for face-bearing scenes,
-            // any canonical-hash fold of it) covers the blink stream. The
-            // stamp costs one small clone per frame and changes NOTHING for
-            // face-less drives - they never enter this branch.
-            if let Some(out) = &face_out {
-                state.face = Some(out.stream.clone());
-            }
-            let face = &job.project.face;
-            let cel = if let (Some(_), Some(out)) = (framing, &face_out) {
-                let picked = match (out.verdict.lod, out.cel_key) {
-                    (crate::FaceVerdict::L0, Some(key)) => {
-                        anim_scene::face_state::publish_keyed_face_cel(
-                            face, &cel_index, position, key,
-                        )?
-                    }
-                    _ => None,
-                };
-                if job.face_strict
-                    && out.verdict.lod == crate::FaceVerdict::L0
-                    && picked.is_none()
-                {
-                    if let Some(record) =
-                        face.overrides.iter().find(|record| record.covers(position))
-                    {
-                        return Err(ExportError::MissingL0CelKey {
-                            record: record.id.0,
-                            frame: frame_index,
-                        });
-                    }
-                }
-                picked
-            } else {
-                let picked =
-                    anim_scene::face_state::publish_face_cel(face, &cel_index, position)?;
-                if job.face_strict {
-                    if let (Some(cel), Some(out)) = (&picked, &face_out) {
-                        crate::face_gate::check_strict(
-                            &out.verdict,
-                            cel.record.0,
-                            frame_index,
-                        )?;
-                    }
-                }
-                picked
-            };
-            let sim_frame = anim_sim::state::extract_frame(&state)
-                .map_err(|e| ExportError::SimulationFailed(e.to_string()))?;
-            let timeline_cut = !scene.authored_cameras.is_empty()
-                && last_position.is_some_and(|last| {
-                    scene.markers.iter().any(|marker| {
-                        marker.kind == anim_project::MarkerKind::Cut
-                            && last < marker.at
-                            && marker.at <= position
-                    })
-                });
-            let mut frame = anim_render::draw_list::extract_frame_with_camera(
-                &snapshot,
-                &sim_frame,
-                renderer.previous_frame_state(),
-                anim_render::RenderQuality::Export,
-                camera.as_ref(),
-                timeline_cut,
-            )
-            .map_err(|e| ExportError::GpuRenderFailed(e.to_string()))?;
-            // Task 08: publish solved rig transforms onto bound artwork.
-            // Build bone -> solved-world from the sim character packets, and
-            // art -> bone from the saved bindings, then substitute full
-            // affine transforms before depth/sort (depth/z retained by the
-            // draw list). A hidden/absent art node has no draw item and is
-            // skipped; dual ownership is refused.
-            if !sim_frame.characters.is_empty() && !scene.characters.is_empty() {
-                let mut solved_mat4: std::collections::BTreeMap<
-                    anim_core::NodeId,
-                    glam::Mat4,
-                > = std::collections::BTreeMap::new();
-                let mut solved_affines: std::collections::BTreeMap<
-                    anim_core::NodeId,
-                    [f64; 6],
-                > = std::collections::BTreeMap::new();
-                let mut bindings: std::collections::BTreeMap<
-                    anim_core::NodeId,
-                    anim_core::NodeId,
-                > = std::collections::BTreeMap::new();
-                let mut skins = std::collections::BTreeMap::new();
-                for binding in scene.characters.values() {
-                    for (art, ab) in &binding.bindings {
-                        if !binding.skins.contains_key(art) {
-                            bindings.insert(*art, ab.bone);
-                        }
-                    }
-                    for (art, skin) in &binding.skins {
-                        skins.insert(*art, skin);
-                    }
-                }
-                for cf in &sim_frame.characters {
-                    for (id, affine) in &cf.world_affines {
-                        solved_affines.insert(anim_core::NodeId::from_u128(*id), *affine);
-                        solved_mat4.insert(
-                            anim_core::NodeId::from_u128(*id),
-                            anim_render::draw_bones::character_affine_to_mat4(*affine),
-                        );
-                    }
-                }
-                let authored: std::collections::BTreeMap<
-                    anim_core::NodeId,
-                    anim_scene::snapshot::EvaluatedNode,
-                > = snapshot.nodes.iter().map(|n| (n.id, n.clone())).collect();
-                anim_render::draw_bones::apply_character_attachments(
-                    &mut frame,
-                    &solved_mat4,
-                    &authored,
-                    &bindings,
-                )
-                .map_err(|e| ExportError::GpuRenderFailed(e.to_string()))?;
-                for (art, skin) in skins {
-                    let Some(item) = frame.items.iter().find(|item| item.entity == art)
-                    else {
-                        continue;
-                    };
-                    let key = anim_render::skinning::MeshKey {
-                        entity: art,
-                        draw_index: item.draw_index,
-                    };
-                    let topology = anim_render::skinning::topology_version(skin);
-                    let previous = renderer.previous_frame_state().previous_mesh(
-                        key,
-                        topology,
-                        skin.vertices.len(),
-                    );
-                    let z = if camera.as_ref().is_some_and(|camera| camera.perspective) {
-                        -(authored[&art].z as f32)
-                    } else {
-                        0.0
-                    };
-                    let geometry = anim_render::skinning::mesh_geometry(
-                        skin,
-                        &solved_affines,
-                        previous,
-                        z,
-                    )
-                    .map_err(|e| ExportError::GpuRenderFailed(e.to_string()))?;
-                    frame.meshes.insert(key, geometry);
-                }
-            }
-            // R4: deform the bound parts BEFORE the cel path runs, so a
-            // cull_mask omits DEFORMED parts - spec 2461's chain in order.
-            if let Some(out) = &face_out {
-                anim_render::draw_bones::apply_face_deform(&mut frame, &out.deform)
-                    .map_err(ExportError::face_deform)?;
-            }
-            if let Some(cel) = &cel {
-                anim_render::face_draw::apply_face_cel(
-                    &mut frame,
-                    cel,
-                    &job.project.face.parts,
-                )
-                .map_err(ExportError::face_draw)?;
-            }
+            // One session call produces the whole display recipe. It refuses a
+            // frame the session was not advanced to, so the warm-up above is
+            // load-bearing: skipping it cannot silently start mid-tick.
+            let recipe = playback.assemble(frame_index)?;
+            let render_recipe = recipe.render_recipe()?;
             let rendered = renderer
-                .render_scene(&device, &queue, &frame)
+                .render_recipe(&device, &queue, &render_recipe)
                 .map_err(|e| ExportError::GpuRenderFailed(e.to_string()))?;
-            last_position = Some(position);
+            // History is committed only after a successful submission, so a
+            // failed render cannot poison the next frame's velocity.
+            playback.commit(&recipe);
             let mut bytes =
                 readback.read_texture(&device, &queue, &rendered.texture, frame_index)?;
             if let Some(sampler) = &mut gpu_memory {
@@ -692,18 +284,10 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
             .map_err(|e| ExportError::EncoderWriteFailed(e.to_string()))?;
             job.current_frame += 1;
             job.progress_sink.on_progress(job.current_frame, job.total_frames);
-            // Leave the state at the NEXT rendered frame's tick. The range's
-            // first frame is `prepare_export`'s job (above); this tail advance
-            // only covers frames the loop actually renders, so it cannot
-            // substitute for the mandated warm-up at a non-zero start.
+            // The next rendered frame is exactly one display frame later; the
+            // session walks the canonical ticks between them.
             if frame_index + 1 < settings.frames.end {
-                advance_to_frame(
-                    &mut state,
-                    &schedule,
-                    &mut context,
-                    frame_index + 1,
-                    &job.cancellation_token,
-                )?;
+                playback.advance_to(frame_index + 1)?;
             }
         }
         Ok::<_, ExportError>(())
@@ -865,22 +449,21 @@ fn encode(value: f64) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    //! The two warm-up seams, tested without a GPU or an encoder: the
-    //! simulation must be WARMED through `prepare_export` (not merely stepped
-    //! somewhere near the target), and the face oracle must have seen every
-    //! skipped frame before the first rendered one.
+    //! The shared-warm-up seams, tested without a GPU or an encoder. Task 24
+    //! moved the range warm-up into `anim_playback::PlaybackSession`; these
+    //! tests call that production entry point, not a private helper, so a
+    //! regression in the session turns them red.
 
-    use super::{prepare_export_range, prepare_export_state, FrameSampling};
     use anim_core::{
-        EmitterSettings, FramePos, FrameRate, NodeId, SpringEdge, SpringEdgeId,
+        EmitterSettings, FramePos, FrameRate, NodeId, Rational, SpringEdge, SpringEdgeId,
+    };
+    use anim_playback::{
+        CameraSampler, FaceSolveOutput, HistoryPolicy, PlaybackConfig, PlaybackSession,
     };
     use anim_project::{NodeData, ProjectDocument, SceneData};
     use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
 
-    /// A scene with two emitters and a spring, so the state at any non-zero
-    /// tick carries particles and moved bodies. Without that, "warmed to tick
-    /// N" and "still at tick 0" would be the same value and every assertion
-    /// below would be vacuous.
     fn sim_fixture() -> (ProjectDocument, anim_core::SceneId) {
         let mut doc = ProjectDocument::new(FrameRate::new(24, 1).expect("rate"));
         doc.simulation = anim_core::SimulationSettings {
@@ -920,106 +503,161 @@ mod tests {
         (doc, scene_id)
     }
 
+    fn session(
+        doc: &ProjectDocument,
+        scene_id: anim_core::SceneId,
+        oracle: Option<Box<dyn anim_playback::FaceOracle>>,
+        history: HistoryPolicy,
+    ) -> PlaybackSession {
+        PlaybackSession::new(
+            doc.clone(),
+            scene_id,
+            doc.frame_rate,
+            Rational::new(1, 1).expect("aspect"),
+            CameraSampler::Shared,
+            oracle,
+            PlaybackConfig {
+                history,
+                quality: anim_render::RenderQuality::Export,
+                face_strict: false,
+            },
+        )
+        .expect("playback session")
+    }
+
     #[test]
-    fn prepare_export_state_lands_on_the_first_frame_and_matches_manual_stepping() {
+    fn warm_up_lands_on_the_first_frame_and_matches_manual_stepping() {
         let (doc, scene_id) = sim_fixture();
-        let mut context = anim_sim::state::SimulationContext::build(doc, scene_id, 0, 1)
-            .expect("context");
-        let initial = context.initial().expect("initial state");
-        let schedule = context.schedule.clone();
+        let mut manual =
+            anim_sim::state::SimulationContext::build(doc.clone(), scene_id, 0, 1)
+                .expect("context");
+        let initial = manual.initial().expect("initial state");
+        let schedule = manual.schedule.clone();
         let first_frame = 5;
-        let prepared = prepare_export_state(&initial, &schedule, &mut context, first_frame)
-            .expect("prepare export");
         let target = initial.clock.frame_to_tick(first_frame).expect("tick").0;
 
+        let mut playback = session(&doc, scene_id, None, HistoryPolicy::Default);
+        playback.warm_to(first_frame).expect("warm");
+
         assert_eq!(
-            prepared.tick.0, target,
-            "prepare_export landed at tick {} instead of the first frame's tick \
-             {target} - a non-zero range would render the wrong simulation state",
-            prepared.tick.0
+            playback.state().tick.0,
+            target,
+            "the shared warm-up landed at tick {} instead of the first frame's \
+             tick {target} - a non-zero range would render the wrong simulation",
+            playback.state().tick.0
         );
         assert!(
-            !prepared.particles.is_empty(),
+            !playback.state().particles.is_empty(),
             "the fixture emitted no particles by tick {target}, so 'prepared' \
-             and 'initial' are indistinguishable here and the assertions below \
-             would prove nothing"
+             and 'initial' are indistinguishable here and the hash assertion \
+             below would prove nothing"
         );
 
         // The warm-up is only correct if it is exactly what a forward run does;
         // compare the canonical state hash, not just the tick counter.
-        let mut manual = initial.clone();
-        while manual.tick.0 < target {
-            anim_sim::step::step_once(&mut manual, &schedule, &mut context)
+        let mut manual_state = initial.clone();
+        while manual_state.tick.0 < target {
+            anim_sim::step::step_once(&mut manual_state, &schedule, &mut manual)
                 .expect("manual step");
         }
         assert_eq!(
-            prepared.canonical_hash().expect("prepared hash"),
-            manual.canonical_hash().expect("manual hash"),
-            "prepare_export's state at tick {target} diverged from stepping the \
+            playback.state().canonical_hash().expect("prepared hash"),
+            manual_state.canonical_hash().expect("manual hash"),
+            "the session's warm-up at tick {target} diverged from stepping the \
              same ticks one at a time - the range's first frame would differ from \
              the full export's frame"
         );
     }
 
     /// The production seam, exercised in one call: a range start warms the
-    /// simulation AND walks the face oracle over the skipped frames. Removing
-    /// either half inside `prepare_export_range` turns one of these assertions
-    /// red, which is why the plant for this slice targets this function rather
-    /// than only its two helpers.
+    /// simulation AND walks the face oracle over the skipped frames, solving
+    /// each frame position exactly once (the rendered frame reuses the stored
+    /// output instead of solving again).
     #[test]
-    fn prepare_export_range_warms_both_the_simulation_and_the_face() {
+    fn warm_up_solves_every_skipped_frame_once_in_order() {
         let (doc, scene_id) = sim_fixture();
-        let mut context =
-            anim_sim::state::SimulationContext::build(doc.clone(), scene_id, 0, 1)
-                .expect("context");
-        let initial = context.initial().expect("initial state");
-        let schedule = context.schedule.clone();
-        let mut oracle = RecordingOracle { seen: Vec::new() };
-        let prepared = prepare_export_range(
-            &initial,
-            &schedule,
-            &mut context,
-            &FrameSampling {
-                project: &doc,
-                scene: &doc.scenes[&scene_id],
-                scene_id,
-                fps: doc.frame_rate,
-                aspect: anim_core::Rational::new(1, 1).unwrap(),
-                sampler: None,
-                cancel: &crate::CancellationToken::default(),
-            },
-            Some(&mut oracle),
-            3,
-        )
-        .expect("prepare range");
-
-        assert_eq!(
-            prepared.tick.0,
-            initial.clock.frame_to_tick(3).expect("tick").0,
-            "the simulation half of the range warm-up did not land on frame 3"
-        );
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let oracle = RecordingOracle { seen: seen.clone() };
+        let mut playback =
+            session(&doc, scene_id, Some(Box::new(oracle)), HistoryPolicy::Default);
+        playback.warm_to(3).expect("warm");
+        let seen = seen.lock().expect("oracle log").clone();
         let expected: Vec<FramePos> =
-            (0..3).map(|f| FramePos::from_f64(f as f64)).collect();
+            (0..=3).map(|f| FramePos::from_f64(f as f64)).collect();
         assert_eq!(
-            oracle.seen, expected,
-            "the production call did not warm the face oracle over frames 0..3"
+            seen, expected,
+            "a 3-frame range start must solve frames 0..=3 (ascending, exactly \
+             once each) before the first rendered frame - a range export that \
+             skips them is not the same frames cut from a full export"
+        );
+        assert_eq!(
+            playback.state().tick.0,
+            playback.state().clock.frame_to_tick(3).expect("tick").0,
+            "the face solve advanced but the simulation did not land on frame 3"
         );
     }
 
-    struct RecordingOracle {
-        seen: Vec<FramePos>,
+    #[test]
+    fn history_is_declared_before_a_nonzero_range_and_unknown_is_refused() {
+        let (doc, scene_id) = sim_fixture();
+        let playback = session(&doc, scene_id, None, HistoryPolicy::Default);
+        assert_eq!(
+            playback.history_frames(5).expect("history"),
+            1,
+            "velocity is current-minus-previous, so one prior render is the default"
+        );
+        assert_eq!(playback.first_render_frame(5).expect("first"), 4);
+        assert_eq!(
+            playback.first_render_frame(0).expect("first"),
+            0,
+            "frame 0 needs no previous render"
+        );
+
+        let unknown = session(&doc, scene_id, None, HistoryPolicy::Unknown);
+        let error = unknown
+            .first_render_frame(5)
+            .expect_err("unknown history must refuse a nonzero range");
+        assert!(
+            error.to_string().contains("unknown"),
+            "the refusal must say why, got: {error}"
+        );
+        assert_eq!(
+            unknown.first_render_frame(0).expect("frame 0"),
+            0,
+            "frame 0 asks for no history, so it stays allowed"
+        );
     }
 
-    impl crate::face_gate::FaceOracle for RecordingOracle {
+    /// The plant's target: `assemble` is only valid after the warm-up. Removing
+    /// the `warm_to` call cannot silently produce a frame from an un-advanced
+    /// session.
+    #[test]
+    fn frame_assembly_without_warm_up_is_refused() {
+        let (doc, scene_id) = sim_fixture();
+        let mut playback = session(&doc, scene_id, None, HistoryPolicy::Default);
+        let error =
+            playback.assemble(0).expect_err("assembly before the warm-up must refuse");
+        assert!(
+            error.to_string().contains("warm-up"),
+            "the refusal must name the missing warm-up, got: {error}"
+        );
+    }
+
+    #[derive(Default)]
+    struct RecordingOracle {
+        seen: Arc<Mutex<Vec<FramePos>>>,
+    }
+
+    impl anim_playback::FaceOracle for RecordingOracle {
         fn solve_at(
             &mut self,
             at: FramePos,
-            _: Option<crate::FaceFraming>,
-        ) -> crate::ExportResult<crate::FaceSolveOutput> {
-            self.seen.push(at);
-            Ok(crate::FaceSolveOutput {
+            _: Option<anim_playback::FaceFraming>,
+        ) -> anim_playback::PlaybackResult<FaceSolveOutput> {
+            self.seen.lock().expect("oracle log").push(at);
+            Ok(FaceSolveOutput {
                 cel_key: None,
-                verdict: crate::FaceVerdict { lod: 0, cel_key_resolved: true },
+                verdict: anim_playback::FaceVerdict { lod: 0, cel_key_resolved: true },
                 deform: anim_scene::face_deform::FaceDeformPacket::default(),
                 stream: anim_sim::state::FaceStreamState {
                     version: anim_sim::state::FaceStreamState::VERSION,
@@ -1035,41 +673,5 @@ mod tests {
                 },
             })
         }
-    }
-
-    #[test]
-    fn warm_face_oracle_solves_every_skipped_frame_in_order() {
-        let (doc, scene_id) = sim_fixture();
-        let mut context =
-            anim_sim::state::SimulationContext::build(doc.clone(), scene_id, 0, 1)
-                .expect("context");
-        let initial = context.initial().expect("initial state");
-        let schedule = context.schedule.clone();
-        let mut oracle = RecordingOracle { seen: Vec::new() };
-        prepare_export_range(
-            &initial,
-            &schedule,
-            &mut context,
-            &FrameSampling {
-                project: &doc,
-                scene: &doc.scenes[&scene_id],
-                scene_id,
-                fps: doc.frame_rate,
-                aspect: anim_core::Rational::new(1, 1).unwrap(),
-                sampler: None,
-                cancel: &crate::CancellationToken::default(),
-            },
-            Some(&mut oracle),
-            4,
-        )
-        .expect("warm");
-        let expected: Vec<FramePos> =
-            (0..4).map(|f| FramePos::from_f64(f as f64)).collect();
-        assert_eq!(
-            oracle.seen, expected,
-            "a 4-frame range start must solve frames 0..4 (ascending, exactly \
-             once each) before the first rendered frame - a range export that \
-             skips them is not the same frames cut from a full export"
-        );
     }
 }

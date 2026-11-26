@@ -29,7 +29,14 @@ pub(crate) struct PostTextures<'a> {
 /// they live until the frame's submission, same function scope). The
 /// WGSL declares `input_a` at group 1 and `input_b` at group 2 -- each
 /// group holds ONE single-texture bind group (tex_layout).
+pub(crate) struct OpticalBinds<'a> {
+    pub focus: Option<(&'a wgpu::BindGroup, &'a wgpu::BindGroup)>,
+    pub shutter: Option<(&'a wgpu::BindGroup, &'a wgpu::BindGroup)>,
+    pub use_pinned_motion: bool,
+}
+
 pub(crate) struct PostBinds<'a> {
+    pub optics: OpticalBinds<'a>,
     // group 0 = params uniform per pass
     pub params_motion: &'a wgpu::BindGroup,
     pub params_bloom_bright: &'a wgpu::BindGroup,
@@ -102,8 +109,41 @@ pub(crate) struct PostRun<'a> {
 pub(crate) fn run(run: &mut PostRun, encoder: &mut CommandEncoder) -> RenderResult<()> {
     let post = &run.pipelines.post;
 
-    // Motion blur FIRST (the depth-aware slot stays empty until WP07+).
-    if run.settings.motion_blur_enabled {
+    // Both authored effects run in linear HDR. The copy returns the
+    // result to the common bloom/tone-map path without a read/write alias.
+    for (binds, pipeline, label, log) in [
+        (
+            run.binds.optics.focus,
+            &post.camera_focus,
+            "anim_render.pass.post.camera_focus",
+            "post.camera_focus",
+        ),
+        (
+            run.binds.optics.shutter,
+            &post.camera_shutter,
+            "anim_render.pass.post.camera_shutter",
+            "post.camera_shutter",
+        ),
+    ] {
+        let Some((params, geometry)) = binds else { continue };
+        fs_pass(
+            encoder,
+            label,
+            pipeline,
+            params,
+            run.binds.tone_g1_scene,
+            Some(geometry),
+            &run.views.post[0],
+        );
+        encoder.copy_texture_to_texture(
+            run.textures.post[0].as_image_copy(),
+            run.textures.scene_hdr.as_image_copy(),
+            run.extent,
+        );
+        run.post_log.push(log);
+    }
+
+    if run.binds.optics.use_pinned_motion {
         fs_pass(
             encoder,
             "anim_render.pass.post.motion_blur",

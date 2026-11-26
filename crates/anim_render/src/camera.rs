@@ -54,9 +54,45 @@ pub struct CameraView {
     pub view: Mat4,
     pub close_up: bool,
     pub perspective: bool,
+    pub optics: Option<anim_core::camera_optics::CameraOptics>,
+}
+
+/// The direction of the optical axis in the supplied view matrix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CameraForward {
+    PositiveZ,
+    NegativeZ,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CameraPostSample {
+    pub optics: anim_core::camera_optics::CameraOptics,
+    pub(crate) positive_depth_row: glam::Vec4,
+}
+
+impl CameraPostSample {
+    pub fn from_view(
+        view: Mat4,
+        forward: CameraForward,
+        optics: anim_core::camera_optics::CameraOptics,
+    ) -> Self {
+        let row = view.transpose().z_axis;
+        let positive_depth_row = match forward {
+            CameraForward::PositiveZ => row,
+            CameraForward::NegativeZ => -row,
+        };
+        Self { optics, positive_depth_row }
+    }
 }
 
 impl CameraView {
+    /// Authored CameraView uses +Z before the explicit projection sign flip.
+    pub fn camera_post(&self) -> Option<CameraPostSample> {
+        self.optics.map(|optics| {
+            CameraPostSample::from_view(self.view, CameraForward::PositiveZ, optics)
+        })
+    }
+
     /// Fraction of screen height occupied by the visible portion of a unit
     /// artwork quad. Clip before division, including at the near plane.
     pub fn screen_height(self, world: Mat4) -> f64 {

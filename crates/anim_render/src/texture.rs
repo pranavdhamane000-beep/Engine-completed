@@ -168,6 +168,54 @@ impl std::fmt::Display for AtlasError {
 
 impl std::error::Error for AtlasError {}
 
+/// Load the project's verified image assets through the same pinned decoders
+/// for offline export and desktop preview.
+pub fn load_project_atlas(
+    store: &anim_assets::AssetStore,
+    manifest: &anim_assets::AssetManifest,
+) -> Result<Option<Atlas>, ProjectAtlasError> {
+    let resolver = anim_assets::AssetResolver::new(store, manifest);
+    let mut images = Vec::new();
+    for (&id, entry) in &manifest.records {
+        if entry.kind != anim_assets::AssetKind::Image {
+            continue;
+        }
+        let path = resolver
+            .resolve_verified(id)
+            .map_err(|error| ProjectAtlasError::Asset(error.to_string()))?
+            .canonical_path;
+        let bytes = std::fs::read(&path).map_err(|error| {
+            ProjectAtlasError::Asset(format!("{}: {error}", path.display()))
+        })?;
+        match anim_assets::decode::dispatch(entry.kind, entry.importer_version, &bytes)
+            .map_err(|error| ProjectAtlasError::Asset(format!("decode {id}: {error}")))?
+        {
+            anim_assets::decode::DecodedAsset::Image(image) => images.push((
+                id,
+                RgbaImage { width: image.width, height: image.height, pixels: image.rgba },
+            )),
+            anim_assets::decode::DecodedAsset::Audio(_) => {
+                return Err(ProjectAtlasError::Asset(format!(
+                    "asset {id} is declared Image but decoded as audio"
+                )));
+            }
+        }
+    }
+    if images.is_empty() {
+        Ok(None)
+    } else {
+        pack_atlas(&images).map(Some).map_err(ProjectAtlasError::Pack)
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ProjectAtlasError {
+    #[error("{0}")]
+    Asset(String),
+    #[error("atlas: {0}")]
+    Pack(AtlasError),
+}
+
 /// Pack images into a shelf (row) atlas.
 ///
 /// **The layout is a function of the asset identities, not of the argument

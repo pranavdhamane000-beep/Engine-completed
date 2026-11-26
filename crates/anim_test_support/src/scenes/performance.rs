@@ -165,11 +165,13 @@ impl Shot<'_> {
         self.scene.authored_cameras.insert(
             id(index),
             AuthoredCamera {
+                plan: None,
                 projection,
                 ortho_height: Rational::new(5, 1).unwrap(),
                 near: 0.1,
                 far: 100.0,
                 close_up: false,
+                movement: None,
                 keys: keys
                     .iter()
                     .map(|&(at, position)| CameraKey {

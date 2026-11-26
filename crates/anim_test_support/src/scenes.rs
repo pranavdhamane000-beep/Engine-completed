@@ -8,6 +8,7 @@
 
 pub mod clip;
 pub mod performance;
+pub mod production;
 
 use anim_assets::hash::ContentHash;
 use anim_project::ProjectDocument;

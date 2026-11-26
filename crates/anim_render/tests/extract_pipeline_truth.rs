@@ -112,6 +112,7 @@ fn face_cull_mask_removes_only_bound_parts() {
         asset: AssetId::from_u128(42),
         layer: FaceCelLayer::Mouth,
         blend: FaceCelBlend::Replace,
+        weight: Rational::new(1, 1).unwrap(),
         cull_mask: DeformMask(1),
     };
     let parts = [
@@ -134,6 +135,13 @@ fn face_cull_mask_removes_only_bound_parts() {
         .expect_err("unbound cull bit must be refused");
     assert!(error.to_string().contains("unbound bits"));
     assert_eq!(invalid, before, "a refusal must leave the frame unchanged");
+    let mut transparent = override_cel.clone();
+    transparent.blend = FaceCelBlend::CrossFade { frames: Rational::new(2, 1).unwrap() };
+    transparent.weight = Rational::zero();
+    let base = frame.clone();
+    anim_render::face_draw::apply_face_cel(&mut frame, &transparent, &parts)
+        .expect("the fade endpoint keeps the deformed base");
+    assert_eq!(frame, base, "no face part should be culled at zero weight");
     anim_render::face_draw::apply_face_cel(&mut frame, &override_cel, &parts)
         .expect("partial override");
     assert!(!frame.items.iter().any(|item| item.entity == NodeId::from_u128(8)));
@@ -206,6 +214,8 @@ fn decode_f16_rgba(padded: &[u8]) -> Vec<[f32; 4]> {
 
 #[path = "support/gpu_device.rs"]
 mod gpu_device;
+#[path = "support/weighted_mesh.rs"]
+mod weighted_mesh;
 
 /// Fact 2, GPU side (the pipeline-driven golden the defect asked
 /// for): an extracted frame with a genuinely moving, CPU-flagged

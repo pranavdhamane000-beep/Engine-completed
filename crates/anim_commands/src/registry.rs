@@ -82,6 +82,16 @@ pub fn command_from_value(value: &Value) -> CommandResult<Command> {
                 camera: p.camera,
             })
         }
+        "set_shot_board" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Payload {
+                scene_id: anim_core::SceneId,
+                board: anim_project::schema::camera::ShotBoardV1,
+            }
+            serde_json::from_value::<Payload>(payload)
+                .map(|p| Command::SetShotBoard { scene_id: p.scene_id, board: p.board })
+        }
         "set_character_binding" => {
             #[derive(serde::Deserialize)]
             #[serde(deny_unknown_fields)]

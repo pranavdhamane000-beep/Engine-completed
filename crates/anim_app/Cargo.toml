@@ -8,6 +8,8 @@ publish.workspace = true
 [dependencies]
 wgpu.workspace = true
 pollster.workspace = true
+anim_assets = { path = "../anim_assets" }
+anim_playback = { path = "../anim_playback" }
 anim_render = { path = "../anim_render" }
 anim_core = { path = "../anim_core" }
 anim_project = { path = "../anim_project" }

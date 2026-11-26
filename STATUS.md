@@ -1,5 +1,14 @@
 ﻿# Program Status — 2D/2.5D Animation Engine
 
+**Current status (2026-11-25).** Tasks 01–13 are committed. Tasks 14–28
+are implemented in the working tree (`engineering_valid_pending_human_review`).
+Five-scene production gate (`tools/verify_level3_production.ps1`) and `tools/verify_release.ps1 -SelfTest` passed; full unskipped `verify_release.ps1` run and human visual review remain open.
+
+The current working tree has not run the full release gate. Task 28 runs
+the strict release gate and the separate five-scene production acceptance
+gate after Task 27. The E3 certification below applies to commit `81415aa`.
+See the [handover](HANDOVER.md) for the latest test results.
+
 **2026-11-21 — WP23 E3 implementation, CERTIFIED.** Authored camera tracks now reach headless export.
 The same camera provides render history and face LOD inputs — on exports where an oracle is attached
 and the document authors at least one camera: framing is computed only `if job.face_oracle.is_some()`
@@ -45,10 +54,28 @@ This is fixture and hardware evidence, not production certification. Results
 are recorded in `D:/spare/level3_fixture_verified/REPORT.md`; the capability
 matrix is in `docs/production/level-3-capability-matrix.md`.
 
-WP23 blueprint Tasks 01–13 are committed (`de65d5b` code, `49eaeed` docs).
-Task 09 contact acceptance is complete as of 2026-11-24; Tasks 09–13 are
-committed but not release-gate certified. Task 14 and the remaining production
-scenes are still open.
+WP23 blueprint Tasks 01–13 are committed (`de65d5b` code, `9528bb0` docs).
+Task 14's initial prop-trail path and Task 15's initial skinning path are also
+in `de65d5b`; their checkpoint-policy and weight/depth/history repairs are
+implemented and tested in the working tree but not committed. Task 09 contact
+acceptance is complete as of 2026-11-24. Task 16 weighted-mesh export passed
+decoded-pixel checks on the RTX 3050 A and is uncommitted. Task 17 passed mesh
+history, recovery and allocation checks on the same GPU. Task 18 passed exact
+face fade sampling and endpoint export checks. Task 19 now composites full
+and masked fades on the GPU. Task 20 now shares the exact authored-camera sampler
+and persists validated advanced movement/shot-board inputs. Task 21 evaluates
+movement at fixed ticks with solved subjects and replayable camera history. Task 22
+resolves camera obstructions from declared geometry. Task 23 publishes typed focus
+and shutter to rendered pixels. Task 24 shares canonical playback between desktop
+and export and composites camera transitions after each view’s optics. Task 25
+plans camera shots from solved timeline samples, retains protected edits, and
+commits through one undoable transaction. Task 26 drives the offscreen preview from
+the live editor document and transport with revision-safe caching, `--scene` selection,
+play/pause toggle and undo/redo. Task 27 presents the viewport via `wgpu::Surface` and
+`present.wgsl` with letterboxing, resize/suspension handling, and paused-no-spin redraws.
+Task 28 adds the four remaining §44 production scenes, `tools/verify_level3_production.ps1`
+(5/5 scenes + 4/4 negative controls passed on RTX 3050 A), and `verify_release.ps1` integration;
+`verify_release.ps1 -SelfTest` passed. Full unskipped `verify_release.ps1` and human review remain open.
 
 **2026-11-21 — WP23 E2 wrap-up (documentation).** Slices E2a/E2b/E2c are committed and
 certified with zero waivers — E2b at `33c27c2` (9m07s) and E2c at `28bf245` (5m51s); live
@@ -78,30 +105,42 @@ _Source of truth for "where we are". Updated at the END of every work step._
 
 ---
 
-## Snapshot (updated: 2026-11-24, WP23 blueprint Tasks 01–13 committed; HEAD `49eaeed`, code at `de65d5b`)
+## Snapshot (updated: 2026-11-25, WP23 blueprint Tasks 01–13 committed and Tasks 14–25 complete in the working tree; HEAD `9528bb0`, code at `de65d5b`)
 
-**WP23 Blueprint Tasks 01–13 are committed.** Tasks 10–13 landed together in `de65d5b`; no full release gate has certified the combined tree yet.
+**WP23 Blueprint Tasks 01–13 are committed.** Task 14's initial prop-trail path and Task 15's initial skinning path landed in `de65d5b`; their checkpoint-policy and weight/depth/history repairs are uncommitted. No full release gate has certified the combined tree.
 
 | Task | Status | Commit | Evidence |
 |------|--------|--------|----------|
 | 01. Record baseline | ✅ | `6330603` (reframe) + baseline file | `D:\spare\e3_baseline_ref\BASELINE.md`: 120-frame ProRes export, frame measurements, apex clipping (y=0 at frame 86) |
 | 02. Break dependency cycle | ✅ | `62f51eb` | `FaceStreamState` moved to `anim_project::schema::face_blink`; `anim_character`/`anim_combat` no longer depend on `anim_sim`; 426 tests pass; checkpoint bytes identical |
-| 03. Character binding schema | ✅ | `9e45bce` | `CharacterBinding` in `anim_project::schema::character`; 10 acceptance tests pass; pre-feature docs round-trip byte-identically |
-| 04. Character commands | ✅ | `1138bdd` | 9 JSON-dispatchable commands with exact inverses; `cargo test --locked -p anim_commands --test character_commands` = 9/9 pass |
-| 05. Pure full-body solve | ✅ | `940b448` | `solve_full_body` implemented; `ik_truth` 16 + `ik_stubs` 2 tests; all 4 solver kinds (TwoBone, FABRIK, CCD, JacobianDLS) |
+| 03. Character binding schema | ✅ | `9e45bce` | `CharacterBinding` in `anim_project::schema::character`; 13 tests pass, including weighted-skin validation; pre-feature docs round-trip byte-identically |
+| 04. Character commands | ✅ | `1138bdd` | 9 JSON-dispatchable commands with exact inverses; `cargo test --locked -p anim_commands --test character_commands` = 10/10 pass |
+| 05. Pure full-body solve | ✅ | `940b448` | `solve_full_body` implemented; `ik_truth` 18 + `ik_stubs` 2 tests; all 4 solver kinds (TwoBone, FABRIK, CCD, JacobianDLS) |
 | 06. Ground contact + stabilization | ✅ | `d8dcb85` | `GroundPlane`, `GroundContact`, cumulative bounded pelvis correction and inferred two-bone re-solve in `stabilize_contacts`; `ground_contact` 12 tests pass |
 | 07. Sim tick solve + checkpoint | ✅ | `252c73f` | `anim_sim` character stage; `anim_sim` 55 tests; determinism pin `56b867728e31809b...` unchanged |
 | 08. Rigid bone attachment to artwork | ✅ | `77db7ec` | `CharacterFrame.world_affines`, `draw_bones.rs` rigid_attachment + apply_character_attachments; decoded-pixel test `rig_pixel.rs` passes; plant proof |
 | 09. Locomotion → contact acceptance scene | ✅ acceptance complete | `3c16ed3` | 15 articulated bones / 26 art bindings, ten heel/toe contact spans, 384 airborne target keys; `character_acceptance` 9/9; 480-tick trace max stance residual `0.000108 px`, min flight clearance `2.281350 px`; production export proves 120 frames at 24 fps, exact frame-86 mapping and binding-to-pixel causality; not full-gate certified |
-| 10. Combat schema | ✅ implemented | `de65d5b` | Complete combat wire/domain operands, candidate-validated commands, all eleven registry routes, and load adapter; `combat_schema` 10/10, `combat_commands` 5/5, `wire_adapter` 2/2; not full-gate certified |
+| 10. Combat schema | ✅ completed | `de65d5b` | Complete combat wire/domain operands, candidate-validated commands, all eleven registry routes, and load adapter; `combat_schema` 10/10, `combat_commands` 5/5, `wire_adapter` 2/2; not full-gate certified |
 | 11. Compile action timing | ✅ | `de65d5b` | `CompiledTimeline::compile` (v4): exact rational frame units, rich once-only Entry/Release/Reaction/Contact triggers with derived occurrence ids, canonical ordering and compiler-enforced weapon transitions; `anim_combat` 67 passed / 0 failed (42 lib + 23 `combat_truth` + 2 `wire_adapter`) |
-| 12. Combat simulation | ✅ | `de65d5b` | Thirteen `combat_replay` tests and one render extraction test pass; authored frame-unit durations convert to seconds at the tick rate; attachment and reaction disconnects each failed their expected assertion |
+| 12. Combat simulation | ✅ | `de65d5b` | Fourteen `combat_replay` tests and one render extraction test pass; authored frame-unit durations convert to seconds at the tick rate; attachment and reaction disconnects each failed their expected assertion |
 | 13. Contact audio and effects | ✅ | `de65d5b` | Exact PCM onset at sample 7000, rendered sprite from the posed contact, range parity, missing-asset refusal; `combat_cue` 2/2 and `export_pipeline` 30 passed / 1 ignored |
+| 14. Prop trail in sorted scene | ✅ completed; repair uncommitted | `de65d5b` initial path + working tree | Real ordered-pass ribbon buffers, painter-layer occlusion, grip-shift and warm-up parity pass; checkpoint hash now covers `clear_on_detach` and `break_distance`, with algorithm version 2; `combat_replay` 14/14 and GPU trail export 1/1; not full-gate certified |
+| 15. Mesh binding + CPU skinning reference | ✅ completed; repairs uncommitted | `de65d5b` initial path + working tree | Schema/commands/oracle present; repairs enforce weight-sum tolerance, preserve FK/seed depth, align mesh/rigid perspective depth, and invalidate history on all geometry changes; `skin_reference` 11/11, `ik_truth` 18/18, `character_replay` 7/7; not full-gate certified |
+| 16. Weighted mesh rasterization | ✅ completed; uncommitted | working tree | Shared frame extraction and budget-aware indexed rendering. Two RTX 3050 A exports prove UV placement, alpha edges, painter order, and cloak weight edits; the edit changed 287 decoded pixels. |
+| 17. GPU mesh memory and history | ✅ completed; uncommitted | working tree | On RTX 3050 A Vulkan, 120 frames reused one 320-byte pair. The refused replacement kept the previous displayed image and pose. Seek, resize, layer reversal and topology edits passed GPU readback comparisons. |
+| 18. Exact face fade sampling | ✅ completed; uncommitted | working tree | Absolute rational weights and inclusive selection. Endpoint export matches full/range on RTX 3050 A. Zero-weight samples retain strict key, asset and ambiguity refusals. Intermediate compositing is Task 19. |
+| 19. Face fade compositing | ✅ completed; uncommitted | working tree | Full and masked faces blend in linear premultiplied HDR. The RTX 3050 A matches midpoint and foreground references, preserves exact dominance for depth and motion, and exports matching full/range samples. |
+| 20. Shared authored-camera sampler + advanced inputs | ✅ completed; uncommitted | working tree | Exact E3 matrix parity; versioned typed movement/shot DTOs; full-UUID scene collision guards; `SetShotBoard` exact inverse, save/reopen and revision tests; full workspace 1566 passed / 0 failed / 3 ignored. |
+| 21. Fixed-tick camera movement | ✅ completed; uncommitted | working tree | Solved subject bounds and velocities, shot-relative motion, lens and post channels, protected overrides, canonical impacts, and checkpoint replay. Camera suite 241/241, with independent enabled/disabled layer controls. |
+| 22. Camera collision and occlusion | ✅ completed; uncommitted | working tree | 27 movement, 183 camera unit tests. Swept world clearance, ordered sight checks and fallback diagnostics. Both required mutation controls failed their numeric assertions. |
+| 23. Camera lens and post pixels | ✅ completed; uncommitted | working tree | 323 renderer and VFX tests passed, including four RTX 3050 A Vulkan pixel tests and all eight render goldens. Headless and editor checked across all targets. Both shader controls failed the intended pixel assertions. |
+| 24. Share frame assembly, camera replay and two-shot compositing | ✅ completed; uncommitted | working tree | Desktop offscreen pixels match the export recipe. Shot histories, match cuts and per-view optics are exercised. Playback passed 8 tests, the GPU optics suite passed 5, and the headless export pipeline passed 36 with 1 ignored. |
+| 25. Action-aware planning and protected edits | ✅ completed; uncommitted | working tree | Exact cut spacing, solved subject framing, saved overrides, atomic undo/redo, real playback integration and incremental parity passed. |
 
-**Task 12 status:** Combat, project, command and simulation suites passed at `de65d5b`. The release gate log below describes earlier snapshots; no gate run has certified Tasks 10–13.
+**Task 12 status:** Combat, project, command and simulation suites passed at `de65d5b`. The release gate log below describes earlier snapshots; no gate run has certified Tasks 10–25.
 
 **Key findings:**
-- Current tree verification (code at `de65d5b`): `cargo test --workspace --locked` 1530 passed / 0 failed / 3 ignored across 125 suites; `cargo fmt --all -- --check` clean; forced Clippy 16 warning lines vs ceiling 44; dead surface 2828 declared / 1332 cross-crate / 1405 internal-only / 91 orphans (register regenerated); weak assertions 71 across 12 crates, all at their recorded ceilings. The release gate has not run: `source_dirty` is computed from the whole `git status`.
+- Last full workspace verification (through Task 20): `cargo test --workspace --locked` 1566 passed / 0 failed / 3 ignored across 126 suites; `cargo fmt --all -- --check` and `git diff --check` clean; focused Clippy passed with only pre-existing warnings. The last committed-tree forced Clippy measurement at `de65d5b` was 16 warning lines vs ceiling 44; dead surface 2828 declared / 1332 cross-crate / 1405 internal-only / 91 orphans; weak assertions 71 across 12 crates. The release gate has not run: `source_dirty` is computed from the whole `git status`.
 - Task 11 defect repair: the compiled timeline now uses exact rational frame units, once-only triggers with authored-onset occurrence ids, an explicit participant→entity map, and a record-aware weapon state machine that enforces `valid_transition`; both required plants failed their target tests before the fixes were restored
 - Task 12 unit reconciliation: authored action/contact durations, Draw/Sheathe durations and timing-link offsets are frame units; reaction recovery, correction windows, knockback duration and event/property times remain seconds; the sim converts with `frames_to_seconds`
 - Task 13 export fixture migrated from second-valued durations (1/4, 1/12) to frame units (6, 2), preserving the same real times at 24 fps and restoring the frame-3.5 marker's owning action
@@ -114,8 +153,12 @@ _Source of truth for "where we are". Updated at the END of every work step._
 - Seed from authored pose: `CharacterState.seed_from_worlds` implements `local = inverse(rest) × inverse(parentWorld) × pivotWorld`; plant proves load-bearing
 - Combat schema: 11 commands (SetCombatData, SetCombatSequence, RemoveCombatSequence, UpsertWeapon, RemoveWeapon, UpsertGrip, RemoveGrip, UpsertWeaponTrack, RemoveWeaponTrack, UpsertCorrectionProposal, RemoveCorrectionProposal) with exact inverses; full validation against scene
 - Action timing: `CompiledTimeline::compile` (v4) uses Kahn's algorithm in exact rational frame units, once-only triggers with canonical occurrence ids, and compiler-enforced transitions; plants prove window-membership triggers and participant-UUID sources fail
+- Prop trail: rate-aware bounded tip history feeds beveled ribbon geometry through real ordered-pass GPU buffers; the export test proves occlusion, disabled-trail absence, grip-offset motion and mid-window parity. Checkpoint hashing now includes both trail discontinuity policy fields, with a failing-first regression test and algorithm version 2
+- Skin reference: the CPU oracle enforces the schema weight-sum tolerance; FK and authored seeding preserve depth; mesh and rigid art share the perspective depth-delta convention; topology history now includes all geometry-defining data. Failing-first tests cover each repair
+- Task 20 camera inputs: the shared sampler preserves E3 matrices exactly; movement/shot DTOs are versioned and typed; full-UUID stream IDs are collision-checked per scene; disabled-layer nonfinite values are refused before save; inclusive shot overlap is limited to two with a declared transition
+- Task 23 camera optics use sorted positive eye distance and signed screen velocity in linear HDR. Pixel checks cover focus at 3 and 9 world units, a behind-eye control, 0° and 180° shutter, cut and seek resets, and one exact project frame at four simulation ticks per frame. The eight pinned render goldens passed. **Task 24 completed: shared playback session unifies export and desktop callers.**
 
-**Next:** Task 14 (prop trail) and then Task 28 acceptance, which remains blocked by the frame-86 apex clipping.
+**Next:** Task 26 (drive a preview session from the live document and transport), then Tasks 27–28 in blueprint order.
 
 ## Snapshot (historical — 2026-11-17, end of WP22 Tier 3 blind-spot closure pass; all numbers re-measured at commit 446913b — ADR-0023. **10 of 11 Tier-3 items CLOSED; T3.goldens is OPEN and re-queued. Single writer from 2026-11-17: the user stopped the concurrent sessions.**)
 
@@ -133,6 +176,9 @@ _Source of truth for "where we are". Updated at the END of every work step._
 | Toolchain | 1.99.1 pinned; `Cargo.lock` frozen (spec §9.5 step 10 satisfied) |
 
 ## Next actions (in order)
+
+_This ledger records earlier work packages. The current WP23 status and next task are tracked in the snapshot above._
+
 1. ~~WP00 workspace scaffold~~ ✅ (2026-11-04)
 2. ~~WP00 GPU probe~~ ✅ (2026-11-04, PASS — ADR-0002)
 3. ~~WP00 adapter probe (LUID correlation + budget)~~ ✅ (2026-11-04, PASS — ADR-0003)

@@ -8,6 +8,7 @@
 //! never silently round a decimal NTSC rate, never panic on arithmetic,
 //! never wrap a revision.
 
+pub mod camera_optics;
 pub mod error;
 pub mod hash;
 pub mod id;

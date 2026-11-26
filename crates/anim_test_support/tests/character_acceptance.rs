@@ -661,7 +661,7 @@ fn removing_one_leg_binding_leaves_its_artwork_authored() {
         snapshot.nodes.iter().map(|node| (node.id, node.clone())).collect();
     let authored_art =
         render.items.iter().find(|item| item.entity == art).expect("art").current_transform;
-    apply_character_attachments(&mut render, &solved, &authored, &bindings)
+    apply_character_attachments(&mut render, &solved, &authored, &bindings, 0.0)
         .expect("attachments");
     assert_ne!(
         render.items.iter().find(|item| item.entity == art).expect("art").current_transform,
@@ -675,7 +675,7 @@ fn removing_one_leg_binding_leaves_its_artwork_authored() {
         RenderQuality::Preview,
     )
     .expect("draw");
-    apply_character_attachments(&mut render, &solved, &authored, &bindings)
+    apply_character_attachments(&mut render, &solved, &authored, &bindings, 0.0)
         .expect("without binding");
     assert_eq!(
         render.items.iter().find(|item| item.entity == art).expect("art").current_transform,

@@ -61,6 +61,10 @@ pub enum MainPass {
     OpaqueMrt,
     Ordered2D,
     Transparent,
+    /// Optional HDR composite between scene drawing and the common post chain.
+    SceneBlend,
+    /// Sorted, optional coverage and camera geometry for authored optics.
+    CameraGeometry,
     PostChain,
     OutputTransfer,
 }
@@ -150,6 +154,11 @@ pub const PINNED_POST_PROFILE: PinnedPostProfile = PinnedPostProfile {
     bloom_radius: 1.0,
     bloom_strength: 1.0,
 };
+
+/// Bounded HDR optics profile. The legacy profile above is independently pinned.
+pub(crate) const CAMERA_DOF_RADIUS_CAP: f32 = 8.0;
+pub(crate) const CAMERA_DOF_MIN_DEPTH_TOLERANCE: f32 = 0.06;
+pub(crate) const CAMERA_SHUTTER_STEPS: f32 = 8.0;
 
 /// Enable-filtered post chain in the pinned versioned order. A disabled
 /// pass declares no reads/writes and returns its input target — which

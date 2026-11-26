@@ -60,6 +60,49 @@ impl Default for FramingSolution {
 /// pre-fix code compared f64 with `==`).
 pub const FRAMING_FEASIBILITY_TOLERANCE: f64 = 1e-9;
 
+pub(crate) struct PlannedFit {
+    pub depth: f64,
+    pub ortho_height: f64,
+}
+
+/// Fit all eight world bounds corners in eye space. Depth is the distance
+/// along world Z, so the planner can apply its authored Z clamp directly.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fit_planned_bounds(
+    min: glam::DVec3,
+    max: glam::DVec3,
+    center: glam::DVec3,
+    orientation: glam::DQuat,
+    ray: glam::DVec3,
+    aspect: f64,
+    vertical_fov: f64,
+    padding: f64,
+    near: f64,
+    projection: anim_project::schema::camera::ProjectionMode,
+) -> PlannedFit {
+    let mut distance: f64 = 0.0;
+    let mut half_height: f64 = 0.0;
+    let tangent = (vertical_fov.to_radians() * 0.5).tan();
+    for x in [min.x, max.x] {
+        for y in [min.y, max.y] {
+            for z in [min.z, max.z] {
+                let eye = orientation.conjugate() * (glam::DVec3::new(x, y, z) - center);
+                let half_extent = eye.y.abs().max(eye.x.abs() / aspect) * padding;
+                half_height = half_height.max(half_extent);
+                let required = if projection
+                    == anim_project::schema::camera::ProjectionMode::Perspective
+                {
+                    (half_extent / tangent).max(near + 1e-4)
+                } else {
+                    near + 1e-4
+                };
+                distance = distance.max(required - eye.z);
+            }
+        }
+    }
+    PlannedFit { depth: distance * ray.z, ortho_height: 2.0 * half_height }
+}
+
 /// Solve framing for a subject bounding box against an AUTHORED
 /// camera configuration.
 ///

@@ -1,14 +1,33 @@
 # HANDOVER — 2D/2.5D Animation Engine (spec v3.2)
 
 **Project root**: `Fight animation/animation_engine/`
-**Branch** main. HEAD `49eaeed` (docs) sits on code commit `de65d5b`, which carries Tasks 01–13. Task 09 acceptance is complete as of 2026-11-24. No release gate has run against this tree, so Tasks 09–13 are committed but not gate-certified.
+**Branch** main. HEAD `9528bb0` (docs) sits on code commit `de65d5b`, which carries Tasks 01–13 plus the initial Task 14 prop-trail and Task 15 skinning paths. Task 14's checkpoint-policy repair, Task 15's weight/depth/history repairs, and Tasks 16–25 are tested and uncommitted. Task 09 acceptance is complete as of 2026-11-24. No release gate has run against this tree, so Tasks 09–25 are not gate-certified.
 
-**Current phase.** WP23 blueprint Tasks 01–13 are committed (`de65d5b` code, `49eaeed` docs); Task 09 acceptance is complete, but no release gate has certified the tree. Tasks 05–09 added:
+**Current phase.** WP23 blueprint Tasks 01–13 are committed (`de65d5b` code, `9528bb0` docs). Tasks 14–25 are complete in the working tree. Tasks 05–25 added:
 - Task 05: Pure full-body IK solve (`solve_full_body`, 4 solver kinds)
 - Task 06: Ground contact + stabilization (`GroundPlane`, `GroundContact`, bounded pelvis)
 - Task 07: Sim tick solve + checkpoint (`anim_sim` character stage, 55 tests)
 - Task 08: Rigid bone attachment to artwork (`CharacterFrame.world_affines`, decoded-pixel test)
 - Task 09: Locomotion project → contact acceptance scene (CharacterBinding in clip builder, manifest.json)
+- Task 10: Versioned combat schema, commands and domain load adapter
+- Task 11: Exact action timeline, once-only triggers and weapon transitions
+- Task 12: Combat simulation, reactions, attachments and checkpoint replay
+- Task 13: Subframe contact audio and posed impact effects
+- Task 14: Rate-aware prop trail through sorted GPU ribbon buffers; checkpoint-policy hash repair uncommitted
+- Task 15: Weighted mesh schema/commands and CPU skinning reference; weight/depth/history repairs uncommitted
+- Task 16: Indexed weighted-mesh export with stable atlas UVs and painter order
+- Task 17: Scoped submitted mesh history, bounded GPU buffer growth and stable output after failures, seeks and resizes
+- Task 18: Exact face fade weights and endpoint drawing with strict selection preserved
+- Task 19: Full and masked face fades composite premultiplied HDR color before tone mapping
+- Task 20: Shared exact authored-camera sampler, versioned movement/shot DTOs and reversible `SetShotBoard` commands
+- Task 21: Fixed-tick camera evaluation with solved subject geometry, authored lens and motion inputs, and replayable history
+- Task 22: Swept planar camera clearance against declared scene colliders, ordered sight-line candidates, and explicit fallback diagnostics
+- Task 23: Typed camera focus and shutter reach linear HDR through sorted positive-depth and velocity attachments
+- Task 24: Canonical playback for desktop and export, per-shot replay, and linear HDR transition compositing with independent camera optics
+- Task 25: Action-aware camera proposals with protected edits, exact cut ordering and revision-checked undoable publication
+- Task 26: Live editor document and transport driving the offscreen preview with revision-safe caching, `--scene` selection, Space play/pause toggle and Ctrl+Z/Y undo/redo
+- Task 27: Live `wgpu::Surface` viewport presentation via `present.wgsl`, letterboxing, resize/zero-size suspension, surface loss recovery, paused-no-spin redraws and offscreen-vs-export parity
+- Task 28: Generated all 4 remaining §44 production scenes + `review.json` records, added `tools/verify_level3_production.ps1` with 4 negative controls, wired into `tools/verify_release.ps1`, and passed `verify_level3_production.ps1` + `verify_release.ps1 -SelfTest` (`engineering_valid_pending_human_review`)
 
 **WP23 Blueprint progress (Tasks 01–28):**
 
@@ -16,22 +35,50 @@
 |------|--------|--------|-------|
 | 01. Record baseline | ✅ | `6330603` + `D:\spare\e3_baseline_ref\BASELINE.md` | 120-frame ProRes export, apex clipping (head y=0 at frame 86) |
 | 02. Break dependency cycle | ✅ | `62f51eb` | `FaceStreamState` → `anim_project`; `anim_character`/`anim_combat` no longer depend on `anim_sim` |
-| 03. Character binding schema | ✅ | `9e45bce` | `CharacterBinding` in `anim_project`; 10 acceptance tests pass |
-| 04. Character commands | ✅ | `1138bdd` | 9 commands; 9/9 tests pass; exact inverses |
-| 05. Pure full-body solve | ✅ | `940b448` | `solve_full_body`; `ik_truth` 16 + `ik_stubs` 2; all 4 solver kinds |
+| 03. Character binding schema | ✅ | `9e45bce` | `CharacterBinding` in `anim_project`; 13 tests pass, including weighted-skin validation |
+| 04. Character commands | ✅ | `1138bdd` | 9 commands; 10/10 tests pass; exact inverses |
+| 05. Pure full-body solve | ✅ | `940b448` | `solve_full_body`; `ik_truth` 18 + `ik_stubs` 2; all 4 solver kinds |
 | 06. Ground contact + stabilization | ✅ | `d8dcb85` | `GroundPlane`, `GroundContact`, cumulative bounded pelvis and inferred two-bone re-solve; 12 tests |
 | 07. Sim tick solve + checkpoint | ✅ | `252c73f` | `anim_sim` character stage; 55 tests; determinism pin unchanged |
 | 08. Rigid bone attachment | ✅ | `77db7ec` | `CharacterFrame.world_affines`, decoded-pixel test `rig_pixel.rs`, plant proof |
 | 09. Locomotion → contact scene | ✅ acceptance complete | `3c16ed3` | 15 articulated bones / 26 art bindings, ten heel/toe contact spans, 384 airborne targets, valid phase-linked bakes, 480-tick trace, production-pixel controls and four mutation plants; manifest.json |
-| 10. Combat schema | ✅ implemented | `de65d5b` | Complete combat operands and validation; candidate-validated commands, eleven registry routes and production load adapter; schema 10/10, commands 5/5, adapter 2/2; not full-gate certified |
+| 10. Combat schema | ✅ completed | `de65d5b` | Complete combat operands and validation; candidate-validated commands, eleven registry routes and production load adapter; schema 10/10, commands 5/5, adapter 2/2; not full-gate certified |
 | 11. Compile action timing | ✅ | `de65d5b` | `CompiledTimeline::compile` (v4) with exact rational frame units, rich once-only triggers, canonical occurrence ids and compiler-enforced weapon transitions; `anim_combat` 67 passed / 0 failed |
-| 12. Combat simulation | ✅ | `de65d5b` | Authored reactions, prop attachments and trajectories, off-hand IK, bounded correction, checkpoint replay, prop draw extraction. Thirteen replay tests and one render extraction test pass. |
+| 12. Combat simulation | ✅ | `de65d5b` | Authored reactions, prop attachments and trajectories, off-hand IK, bounded correction, checkpoint replay, prop draw extraction. Fourteen replay tests and one render extraction test pass. |
 | 13. Contact audio and effects | ✅ | `de65d5b` | Exact subframe PCM, ceiling-tick sprite at the posed contact point, missing-asset refusal, and matching full/partial exports. `combat_cue` 2/2 and `export_pipeline` 30 passed / 1 ignored. |
-| 14–28 | pending | — | — |
+| 14. Prop trail in sorted scene | ✅ completed; repair uncommitted | `de65d5b` initial path + working tree | Real ordered-pass ribbon buffers, painter-layer occlusion, grip-shift and warm-up parity; checkpoint hash covers `clear_on_detach` and `break_distance`, algorithm version 2; `combat_replay` 14/14 and GPU trail export 1/1; not full-gate certified. |
+| 15. Mesh binding + CPU skinning reference | ✅ completed; repairs uncommitted | `de65d5b` initial path + working tree | Weight-sum tolerance, FK/seed depth, mesh/rigid perspective depth and full-geometry topology history repaired; `skin_reference` 11/11, `ik_truth` 18/18, `character_replay` 7/7; not full-gate certified. |
+| 16. Weighted mesh rasterization | ✅ complete in working tree | working tree | Shared frame extraction, real GPU budget at export, two decoded-pixel tests on the RTX 3050 A, including the trimmed cloak. |
+| 17. GPU mesh memory and history | ✅ complete in working tree | working tree | RTX 3050 A Vulkan: 120 frames on one 320-byte buffer pair, tested budget refusal and recovery, seek/resize pixel parity, and same-capacity index updates. |
+| 18. Exact face fade sampling | ✅ complete in working tree | working tree | Shared rational publication, inclusive ranges, strict and asset checks at zero weight, and decoded endpoint parity on the RTX 3050 A. |
+| 19. Face fade compositing | ✅ complete in working tree | working tree | RTX 3050 A: linear RGB and alpha, masked foreground and weighted eye, budgeted HDR targets, exact midpoint ownership, and matching full/range exports. |
+| 20. Shared camera sampler + advanced inputs | ✅ complete in working tree | working tree | Exact E3 parity, typed versioned movement/shot data, full-UUID collision guards, save/reopen, revision and exact undo; workspace 1566 passed / 0 failed / 3 ignored. |
+| 21. Evaluate movement at fixed ticks | ✅ complete in working tree | working tree | `anim_camera` 241/241. Covered world geometry, lens and protected channels, canonical impacts, shot timing, replay and cut history. |
+| 22. Camera collision and occlusion | ✅ complete in working tree | working tree | 27 movement and 183 camera unit tests pass. Both required negative controls fail their numeric assertions when planted. |
+| 23. Camera lens and post pixels | ✅ complete in working tree | working tree | 323 renderer and VFX tests, including four RTX 3050 A pixel tests and eight render goldens. Both required shader negative controls failed their pixel assertions. |
+| 24. Share frame assembly, camera replay and two-shot compositing | ✅ complete in working tree | working tree | Desktop and export use the same playback recipe. Tests cover per-shot camera history, solved motion inputs, shared face blink, linear HDR per-view optics, decoded range parity and desktop readback parity. |
+| 25. Action-aware planning and protected edits | ✅ complete in working tree | working tree | Frozen playback samples, exact cut arbitration, perspective and orthographic framing, saved protected edits, atomic publication, and incremental/full parity. |
+| 26. Live preview session | ✅ complete in working tree | working tree | `EditorSession` exposes `document()`, `revision()`, `playback_generation()`. `Preview` caches by revision/generation/manifest digest/scene/frame/size/quality, reloads on edits/undo/redo, and supports `--project PATH [--scene SCENE_ID]`. `anim_app` 12/12, `frame_parity` 11/11, `anim_editor` all suites pass. |
+| 27. Viewport presentation | ✅ complete in working tree (manual window visual check pending) | working tree | `wgpu::Surface<'static>` on `Arc<Window>`, `present.wgsl` blit with sRGB-safe transfer and aspect letterboxing, resize/zero-size suspension, `Lost`/`Outdated`/`Timeout`/`OutOfMemory` handling, paused-no-spin `WindowRouter`, scene cycling (`PageUp`/`PageDown`), `Home` seek; `anim_app` 15/15 pass. |
+| 28. Release and production acceptance | ✅ engineering complete in working tree (human review & full unskipped release gate run pending) | working tree | Added `level3_{basic_weapon_attack,two_character_exchange,dodge_roll_expression,cinematic_reaction}`, `review.json` on all 5 scenes, `tools/verify_level3_production.ps1` (5/5 1080p ProRes repeat+subrange parity on RTX 3050 A, peak VRAM ~245 MiB / budget ~3,308 MiB, 4/4 negative controls), wired into `tools/verify_release.ps1`; `verify_release.ps1 -SelfTest` passed. |
 
 **Task 12 validation:** `cargo test --locked -p anim_sim --test combat_replay` measured 13 passed / 0 failed after authored frame-unit durations were converted to seconds with `frames_to_seconds`. Both deliberately disconnected paths (attachment output, reaction bone offset) failed their own numeric assertions before being restored. The full workspace suite measured 1530 passed / 0 failed / 3 ignored across 125 suites. No release gate has run against this tree.
 
 **Task 13 validation:** `cargo test --locked -p anim_headless --test export_pipeline combat_cue` measured 2 passed / 0 failed, and the full `export_pipeline` suite measured 30 passed / 0 failed / 1 ignored after the fixture migrated from second-valued durations (1/4, 1/12) to frame units (6, 2). Both headless contact export tests passed after restoring the two deliberately disconnected routes. No release gate has run against this tree.
+
+**Task 14 validation:** `anim_combat` 42/42, `combat_replay` 14/14, checkpoint-version 6/6, and the GPU `combat_trail` export test 1/1 passed. The new checkpoint-policy test failed before the encoder change and passes after `clear_on_detach` and `break_distance` were added to the canonical hash; `SIM_ALGORITHM_VERSION` is now 2. The repair and documentation are uncommitted; no release gate has run.
+
+**Task 15 validation:** `ik_truth` 18/18, `character_replay` 7/7, `skin_reference` 11/11, rigid-attachment unit tests 11/11, schema 13/13 and commands 10/10 passed. The full workspace measured 1538 passed / 0 failed / 3 ignored across 125 suites; format is clean and normal workspace Clippy passed with existing warnings. Failing-first tests proved the weight-sum, FK-depth, seed-depth, camera-sign depth and topology-history defects. Repairs and documentation are uncommitted; no release gate has run.
+
+**Task 16 validation:** Both weighted-mesh export tests passed on the NVIDIA RTX 3050 A. The full export suite passed 32 tests with 1 ignored, and the skin reference and rigid-rig export tests passed 11/11 and 1/1. The saved cloak weight edit changed 287 decoded pixels. The full release gate remains pending.
+
+**Task 17 validation:** `anim_render` passed 235 tests, including all eight existing GPU goldens. `character_clip` passed six tests with the fixture generator ignored. Both Task 16 weighted-mesh export tests passed again on the RTX 3050 A. Two translucent meshes held one 320-byte GPU buffer pair for 120 frames. Budget refusal preserved the last submitted image and pose, while seek, resize and renderer recreation matched fresh pixel readbacks.
+
+**Task 18 validation:** `anim_project` and `anim_scene` passed 168 tests. The renderer mask test verifies that zero weight keeps all base parts. The headless export suite passed 35 tests with one fixture generator ignored, including the three new face fade cases. The RTX 3050 A endpoint readbacks match between full and range exports. Intermediate weights still require Task 19 compositing.
+
+**Task 19 validation:** The renderer suite passed 238 tests, including all eight existing GPU goldens. The export suite passed 35 tests with one fixture generator ignored. On the RTX 3050 A, the raw HDR tests verified the full and masked midpoint, alpha, weighted-eye geometry, depth and motion ownership, and allocation refusal and resize. Decoded full and range fade exports matched each other, and the measured interior pixels matched the independent RGB reference exactly.
+
+**Task 20 validation:** `camera_commands` passed 2/2, authored sampler/conversion 7/7, camera schema 5/5, full `anim_camera` 231/231, full `anim_project` 127/127, and `export_pipeline` 35 passed / 1 ignored. The repeated full workspace run measured 1566 passed / 0 failed / 3 ignored across 126 suites. Format and diff checks are clean; focused Clippy passed with only pre-existing warnings. Save/reopen, revision, invalid-input atomicity and exact board undo/redo are covered. Implementation and evidence are uncommitted; no release gate has run.
 
 **Key findings:**
 - Baseline Task 01 recorded apex clipping at frame 86; the current Task 09 1080p decoded review-frame test confirms artwork stays below the top edge, with full human visual review still pending
@@ -45,19 +92,65 @@
 - Seed from authored pose: `CharacterState.seed_from_worlds` implements `local = inverse(rest) × inverse(parentWorld) × pivotWorld`; plant proves load-bearing
 - Combat schema: 11 commands (SetCombatData, SetCombatSequence, RemoveCombatSequence, UpsertWeapon, RemoveWeapon, UpsertGrip, RemoveGrip, UpsertWeaponTrack, RemoveWeaponTrack, UpsertCorrectionProposal, RemoveCorrectionProposal) with exact inverses; full validation against scene
 - Action timing: `CompiledTimeline::compile` (v4) uses exact rational frame units, once-only Entry/Release/Reaction/Contact triggers with derived occurrence ids, canonical ordering and compiler-enforced weapon transitions; `step_weapon_state_recorded` enforces transitions with the bound entity as source.
+- Prop trail: rate-aware bounded tip history feeds beveled ribbon geometry through real ordered-pass GPU buffers; the export test proves painter-layer occlusion, disabled absence, grip-offset motion and warm-up parity. Checkpoint hashing now includes both discontinuity policy fields.
+- Skin reference: the oracle enforces weight-sum tolerance; FK/seeding preserve depth; mesh and rigid art share perspective depth deltas; topology history covers all geometry-defining data.
+- Task 20: `anim_camera::authored` owns the exact base sampler; typed movement/shot data excludes runtime stream keys, validates disabled-layer finiteness and uses a scene-wide full-UUID collision registry.
 
-**Next action:** Task 14, the prop trail in the sorted scene.
+**Task 21 validation:** `cargo test --offline --locked -p anim_camera` passed 241 tests, including 30 camera truth and 17 movement tests. The blueprint audit tests each of the 14 supported layers against a disabled control and verifies different rack targets, exact lens endpoints, authored roll velocity, and same-camera cut resets. The evaluated controller accepts solved art corners, weighted mesh vertices, subject velocities and canonical impacts at the camera boundary. Export and preview adoption is Task 24. No release gate has run.
+
+**Task 22 validation:** The camera movement suite passed 27 tests and the camera library suite passed 183 tests. Tests cover the declared scene lookup, circle/capsule/plane sweeps, exact unpadded and world-space padded ellipsoid queries, reordered ID ties, overlap, cut history, collinear and zero-length sight lines, ordered non-unit offsets, missing versus empty sources, and blocked fallbacks. Removing the declared collider lookup changed the tested correction from x=-1.25 to x=5. Substituting (+1,+1) for the authored offsets failed the expected (.25,-1.5) position assertion. Both plants were restored. The new path is available at the evaluated camera boundary. Preview and export adopt this boundary in Task 24.
+
+**Task 23 validation:** All four camera post tests passed on the RTX 3050 A (Vulkan). The normal renderer draws sorted depth and velocity attachments only for active optics. Raw depth reads 3 and 9 at the two cards and zero behind the eye; rack focus changes the corresponding inner-texel contrast. Shutter pixel and velocity tests cover rigid and weighted art, camera motion, zero and 180 degrees, cut and seek resets, preserved alpha, and full-preview/export parity. A one-frame post span is resolved by exact FramePos when ticks per frame is four. Numeric parameters on generic post requests still refuse, and the pinned profile applies with no typed optics. The renderer consumes the movement optics contract. Task 24 owns fixed-tick camera session assembly in desktop preview and headless export.
+
+The restored shaders passed `cargo test --offline --locked -j 2 -p anim_render -p anim_vfx --no-fail-fast --quiet` (323 passed, zero failed or ignored). Both shader controls had failed their intended pixel assertions. `cargo check --offline --locked -p anim_headless -p anim_editor --all-targets --quiet` passed. The full release gate remains pending.
+
+**Task 24 validation:** Playback passed 8 tests, export passed 20, and the headless
+export pipeline passed 36 with one fixture generator ignored. The desktop app
+passed 8 tests, including offscreen pixel parity with the export recipe after
+a seek. All 5 camera optics tests passed on GPU, including independent focus
+before HDR compositing, nested face fades, and exact wipe endpoints. The new
+headless test decodes a two-shot export and matches frames 3–4 against a
+separate range export byte for byte. The replay tests distinguish same-camera
+views by their previous matrices and detect missing preroll. They also cover
+inactive trauma, match-cut tolerance at a subframe, and two face LODs using
+one blink stream. The workspace all-targets check, formatting check and Git
+whitespace check passed. The full release gate remains pending.
+
+**Task 25 validation:** All five affected crate suites passed (camera, playback,
+commands, project, and simulation). The six choreography tests cover exact cut
+spacing and tie order, compulsory cuts, subject precedence, framing at two
+aspects, protected cuts, screen direction and incremental parity. Three
+planner surface tests cover dry-run purity, one-step undo/redo, save/reopen,
+repeat no-op and transaction refusal. Playback checks a saved protected
+position in the running camera, and simulation checks timing-linked starts
+and contacts without cues. Headless export passed all 36 active tests (one
+fixture generator ignored). Workspace compilation across all targets,
+formatting, and the Git whitespace check passed.
+
+**Next action:** [Task 26](IMPLEMENTATION_BLUEPRINT.md#26-drive-a-preview-session-from-document-and-transport).
+The app already opens a saved project with `--project PATH`, selects its first
+scene, and renders offscreen. Connect that path to the live editor document
+and transport. Verify that editing, undo, seeking, and paused redraws use
+the right document revision and cached frame.
+
+**Release certification:** The Task 24 and 25 tests passed. The current
+working tree still needs the strict release gate and the five production
+scene checks. The blueprint schedules both for Task 28 after Task 27
+delivers and verifies the on-screen viewport.
 
 **Evidence locations:**
 - Baseline: `D:\spare\e3_baseline_ref\BASELINE.md` (frame measurements, hashes, commands)
 - Task 02 checkpoint probe: identical payload SHA `eeee333cf10d...` across move
-- Task 03: `crates/anim_project/tests/character_schema.rs` 10 tests pass
-- Task 04: `crates/anim_commands/tests/character_commands.rs` 9/9 tests pass
-- Task 05: `crates/anim_character/tests/ik_truth.rs` 16 tests; `ik_stubs.rs` 2 tests
+- Task 03: `crates/anim_project/tests/character_schema.rs` 13 tests pass
+- Task 04: `crates/anim_commands/tests/character_commands.rs` 10/10 tests pass
+- Task 05: `crates/anim_character/tests/ik_truth.rs` 18 tests; `ik_stubs.rs` 2 tests
 - Task 06: `crates/anim_character/tests/ground_contact.rs` 12 tests
-- Task 07: `crates/anim_sim/tests/character_replay.rs` 6 tests; determinism pin `56b867728e31809b...`
+- Task 07: `crates/anim_sim/tests/character_replay.rs` 7 tests; determinism pin `56b867728e31809b...`
 - Task 08: `crates/anim_headless/tests/rig_pixel.rs` decoded-pixel test + plant
 - Task 09: `crates/anim_test_support/tests/character_acceptance.rs` 9/9 pass; `character_clip.rs` 5 pass / 1 ignored; 480-tick trace max stance residual `0.000108 px`, min flight clearance `2.281350 px`; production export proves 120 frames at 24 fps, exact frame-86 mapping and binding-to-pixel causality; full workspace tests measured 1518 passed / 0 failed / 3 ignored at acceptance; forced Clippy 16 warning lines vs ceiling 44; dead surface 2826 / 1332 / 1402 / 92 at acceptance; SelfTest passes; `benchmarks/scenes/level3_walk_jump_landing/manifest.json`. Current committed-tree measurements (`de65d5b`): workspace 1530 passed / 0 failed / 3 ignored across 125 suites; Clippy 16; dead surface 2828 / 1332 / 1405 / 91.
+- Tasks 10–13: combat schema/timeline/simulation/contact-cue suites recorded in STATUS; `combat_replay` 14/14 and `export_pipeline` 30 passed / 1 ignored
+- Task 14: `crates/anim_headless/tests/export_pipeline.rs::combat_trail_renders_curve_in_painter_order_and_replays`; checkpoint-policy regression in `combat_replay.rs`
+- Task 15: `crates/anim_render/tests/skin_reference.rs` 11/11; `ik_truth.rs` 18/18; `character_replay.rs` 7/7; rigid-depth unit test in `draw_bones.rs`
 
 **Known issues from Tasks 01–09 (all resolved):**
 1. ✅ `SetCharacterBinding` apply path lost `rig_id` — fixed: `None` now removes instead of inserting a nil binding
@@ -110,13 +203,15 @@ in `tools/benchmark_level3_fixtures.ps1` passed replay checks for A–E and
 1080p repeat and mid-scene export checks for B, C, and E. Test E also matched
 dialogue PCM sample for sample. The full exports peaked at 318 MiB exporter
 RAM and 245 MiB sampled GPU memory. Results and the source checkpoint are in
-`D:/spare/level3_fixture_verified/REPORT.md`. The first production dependency
-is full-body pose and contact integration for the walk, jump, and landing scene.
+`D:/spare/level3_fixture_verified/REPORT.md`. Full-body pose/contact integration,
+the Task 15 mesh reference, Task 16 rasterization and Task 17 mesh history and
+memory validation are complete in the working tree.
 
 Combat runtime integration is committed (`de65d5b`) and covered by the measured
-suites above; no release gate has run against this tree. Editor camera preview,
-advanced camera movement, face cross-fades with `face.wgsl`, and body skinning
-remain open.
+suites above; no release gate has run against this tree. Task 15's weighted-mesh
+schema, command integration and CPU reference are complete in the working tree,
+along with Task 16 rasterization and Tasks 18–19 face cross-fades. Editor camera
+preview and advanced camera movement remain open.
 
 **E2 handover — 2026-11-21**: the WP23 face line is CLOSED through ADR-0032 and packaging is
 proven in-run. STATUS items 38→48 in order: E1a (cel resolution → export → pixels), E1b-1
@@ -580,9 +675,9 @@ cargo test -p anim_sim --test cross_process
 - [ ] Install Rust 1.99.1 + VS Build Tools
 - [ ] Verify FFmpeg path in `default.toml`
 - [ ] Run `wp00_gpu` probe → confirm RTX 3050 detected
-- [ ] Run full gate: `fmt` / `clippy` / `test --workspace --locked` → all green
-- [ ] Open `STATUS.md` → read "Next actions" section
-- [ ] Continue task #30 production acceptance from full-body IK and ground-contact integration
+- [ ] Complete Task 26 and verify live document and transport behavior offscreen
+- [ ] Complete Task 27 and verify the viewport against offline output
+- [ ] Run the Task 28 strict release gate and five-scene production checks against the same release candidate source
 
 ---
 

@@ -1,7 +1,4 @@
-//! Apply the face-deform draw packet to an extracted frame
-//! (spec §15 names this file for bone-driven drawing; this module is its
-//! face subset - BODY skinning remains absent, named as an open boundary in
-//! ADR-0031 rather than implied by the file's existence).
+//! Apply solved character poses and face deformation to extracted artwork.
 //!
 //! Render-side responsibility ends HERE: the packet arrives pre-computed by
 //! the solver layer because spec §47 prohibits this crate from solving faces.
@@ -18,12 +15,67 @@
 //! read velocity, so today's pixels are unaffected either way - the choice
 //! is made for the day one does.
 
-use crate::draw_list::RenderFrame;
+use crate::draw_list::{PreviousFrameState, RenderFrame};
 use crate::error::{RenderError, RenderResult};
+use crate::skinning::{mesh_geometry, topology_version, MeshKey};
 use anim_core::NodeId;
 use anim_scene::face_deform::FaceDeformPacket;
 use glam::{Mat4, Vec3};
 use std::collections::BTreeMap;
+
+pub(crate) fn apply_scene_character_pose(
+    frame: &mut RenderFrame,
+    characters: &BTreeMap<NodeId, anim_project::schema::character::CharacterBinding>,
+    snapshot: &anim_scene::snapshot::SceneSnapshot,
+    sim: &anim_sim::state::SimulationFrame,
+    previous: &PreviousFrameState,
+    perspective: bool,
+) -> RenderResult<()> {
+    if sim.characters.is_empty() || characters.is_empty() {
+        return Ok(());
+    }
+    let solved: BTreeMap<_, _> = sim
+        .characters
+        .iter()
+        .flat_map(|character| &character.world_affines)
+        .map(|(id, affine)| (NodeId::from_u128(*id), *affine))
+        .collect();
+    let solved_mat4 = solved
+        .iter()
+        .map(|(&bone, &affine)| (bone, character_affine_to_mat4(affine)))
+        .collect();
+    let mut rigid = BTreeMap::new();
+    let mut skins = BTreeMap::new();
+    for binding in characters.values() {
+        rigid.extend(
+            binding
+                .bindings
+                .iter()
+                .filter(|(art, _)| !binding.skins.contains_key(art))
+                .map(|(&art, entry)| (art, entry.bone)),
+        );
+        skins.extend(binding.skins.iter().map(|(&art, skin)| (art, skin)));
+    }
+    let authored: BTreeMap<_, _> =
+        snapshot.nodes.iter().map(|node| (node.id, node.clone())).collect();
+    let depth_scale = if perspective { 1.0 } else { 0.0 };
+    apply_character_attachments(frame, &solved_mat4, &authored, &rigid, depth_scale)?;
+    if skins.is_empty() {
+        return Ok(());
+    }
+    let authored_depths = authored.iter().map(|(&id, node)| (id, node.z)).collect();
+    for item in frame.items.iter().filter(|item| item.asset.is_some()) {
+        let Some(skin) = skins.get(&item.entity) else { continue };
+        let key = MeshKey { entity: item.entity, draw_index: item.draw_index };
+        let history =
+            previous.previous_mesh(frame, key, topology_version(skin), skin.vertices.len());
+        let z = if perspective { -(authored[&item.entity].z as f32) } else { 0.0 };
+        let geometry =
+            mesh_geometry(skin, &solved, &authored_depths, history, z, depth_scale)?;
+        frame.meshes.insert(key, geometry);
+    }
+    Ok(())
+}
 
 /// Rigid-attachment substitution for a bound artwork child of a solved pivot.
 ///
@@ -134,6 +186,7 @@ pub fn apply_character_attachments(
         anim_scene::snapshot::EvaluatedNode,
     >,
     bindings: &BTreeMap<anim_core::NodeId, anim_core::NodeId>,
+    depth_scale: f32,
 ) -> RenderResult<()> {
     // Detect dual ownership: the same art node bound to more than one bone
     // is impossible in a BTreeMap, but a bone used as an art node AND a pivot
@@ -158,11 +211,14 @@ pub fn apply_character_attachments(
         };
         let authored_art = crate::draw_list::mat4_from_mat3(&art_node.world_transform);
         let authored_pivot = crate::draw_list::mat4_from_mat3(&pivot_node.world_transform);
-        let solved_art = rigid_attachment(solved, &authored_pivot, &authored_art)?;
+        let mut solved_art = rigid_attachment(solved, &authored_pivot, &authored_art)?;
+        let depth_delta = solved.w_axis.z - pivot_node.z as f32;
         // Substitute only on items that actually exist for this art entity.
         let mut applied = false;
         for item in frame.items.iter_mut() {
             if item.entity == *art {
+                solved_art.w_axis.z =
+                    item.current_transform.w_axis.z - depth_delta * depth_scale;
                 item.current_transform = solved_art;
                 item.previous_transform = solved_art;
                 applied = true;
@@ -237,8 +293,11 @@ mod tests {
     fn frame_with(node: NodeId, count: usize) -> RenderFrame {
         let camera = crate::CameraMatrices::eval2d(None, 64.0 / 48.0).expect("camera");
         let mut frame = RenderFrame {
+            scene_id: anim_core::SceneId::from_u128(1),
             revision: anim_core::Revision::FIRST,
             tick: anim_sim::SimTick(0),
+            position: anim_core::FramePos::zero(),
+            camera_post: None,
             items: Vec::new(),
             prop_trails: BTreeMap::new(),
             meshes: BTreeMap::new(),
@@ -446,7 +505,8 @@ mod tests {
             crate::draw_list::mat4_from_mat3(&authored[&bone].world_transform);
         let solved: std::collections::BTreeMap<NodeId, Mat4> =
             [(bone, solved_bone)].into_iter().collect();
-        apply_character_attachments(&mut frame, &solved, &authored, &bindings).unwrap();
+        apply_character_attachments(&mut frame, &solved, &authored, &bindings, 0.0)
+            .unwrap();
         let art_item = frame.items.iter().find(|i| i.entity == art).unwrap();
         let base_art = base.items.iter().find(|i| i.entity == art).unwrap();
         // The authored draw item started as identity; after identity attachment
@@ -470,6 +530,52 @@ mod tests {
     }
 
     #[test]
+    fn character_attachment_applies_solved_depth_delta_to_art_layer() {
+        use anim_scene::snapshot::EvaluatedNode;
+        let art = NodeId::from_u128(40);
+        let bone = NodeId::from_u128(41);
+        let art_node = EvaluatedNode {
+            id: art,
+            parent: Some(bone),
+            world_transform: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            z: 2.0,
+            opacity: 1.0,
+            visible: true,
+            asset: None,
+        };
+        let bone_node = EvaluatedNode {
+            id: bone,
+            parent: None,
+            world_transform: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            z: 1.0,
+            opacity: 1.0,
+            visible: true,
+            asset: None,
+        };
+        let authored: std::collections::BTreeMap<NodeId, EvaluatedNode> =
+            [(art, art_node), (bone, bone_node)].into_iter().collect();
+        let bindings: std::collections::BTreeMap<NodeId, NodeId> =
+            [(art, bone)].into_iter().collect();
+        let solved: std::collections::BTreeMap<NodeId, Mat4> =
+            [(bone, character_affine_to_mat4([0.0, 1.0, 1.0, 0.0, 0.0, 3.0]))]
+                .into_iter()
+                .collect();
+
+        let mut perspective = frame_with(art, 1);
+        perspective.items[0].current_transform.w_axis.z = -2.0;
+        perspective.items[0].previous_transform.w_axis.z = -2.0;
+        apply_character_attachments(&mut perspective, &solved, &authored, &bindings, 1.0)
+            .unwrap();
+        assert_eq!(perspective.items[0].current_transform.w_axis.z, -4.0);
+        assert_eq!(perspective.items[0].previous_transform.w_axis.z, -4.0);
+
+        let mut orthographic = frame_with(art, 1);
+        apply_character_attachments(&mut orthographic, &solved, &authored, &bindings, 0.0)
+            .unwrap();
+        assert_eq!(orthographic.items[0].current_transform.w_axis.z, 0.0);
+    }
+
+    #[test]
     fn character_attachment_refuses_dual_ownership() {
         use anim_scene::snapshot::EvaluatedNode;
         let a = NodeId::from_u128(30);
@@ -482,9 +588,10 @@ mod tests {
         let solved = std::collections::BTreeMap::new();
         let mut frame = frame_with(a, 1);
         let before = frame.clone();
-        assert!(
-            apply_character_attachments(&mut frame, &solved, &authored, &bindings).is_err()
-        );
+        assert!(apply_character_attachments(
+            &mut frame, &solved, &authored, &bindings, 0.0
+        )
+        .is_err());
         assert_eq!(frame, before, "a refusal must leave the frame unchanged");
     }
 }

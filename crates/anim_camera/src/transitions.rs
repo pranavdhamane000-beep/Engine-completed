@@ -26,6 +26,29 @@ pub enum TransitionSpec {
     MatchCut { tolerance: f64 },
 }
 
+/// Check the difference in viewing direction and roll in radians.
+/// Match cuts can change camera position or lens while preserving orientation.
+pub fn validate_match_cut(
+    outgoing: glam::Mat4,
+    incoming: glam::Mat4,
+    tolerance: f64,
+) -> crate::CameraResult<()> {
+    let rotation = |view: glam::Mat4| {
+        glam::Quat::from_mat3(&glam::Mat3::from_mat4(view)).normalize().as_dquat()
+    };
+    let a = rotation(outgoing);
+    let b = rotation(incoming);
+    let delta = (a.conjugate() * b).normalize();
+    let angle = 2.0 * delta.xyz().length().atan2(delta.w.abs());
+    if !angle.is_finite() || !tolerance.is_finite() || tolerance < 0.0 || angle > tolerance
+    {
+        return Err(crate::CameraError::InvalidTrack(format!(
+            "match cut orientation changes by {angle:.6} radians (tolerance {tolerance:.6})"
+        )));
+    }
+    Ok(())
+}
+
 /// Wipe shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WipeShape {

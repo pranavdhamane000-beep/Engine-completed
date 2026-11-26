@@ -146,8 +146,11 @@ mod gpu_device;
 fn minimal_frame(quality: RenderQuality) -> anim_render::draw_list::RenderFrame {
     let camera = anim_render::CameraMatrices::eval2d(None, 64.0 / 48.0).expect("camera");
     anim_render::draw_list::RenderFrame {
+        scene_id: anim_core::SceneId::from_u128(1),
         revision: anim_core::Revision::FIRST,
         tick: anim_sim::SimTick(0),
+        position: anim_core::FramePos::zero(),
+        camera_post: None,
         items: Vec::new(),
         prop_trails: Default::default(),
         meshes: Default::default(),

@@ -17,10 +17,12 @@ pub mod continuity;
 pub mod controller;
 pub mod crane;
 pub mod dolly_zoom;
+pub mod evaluated;
 pub mod handheld;
 pub mod history;
 pub mod lead_follow;
 pub mod lens;
+pub mod obstructions;
 pub mod occlusion;
 pub mod orbital;
 pub mod post_params;
@@ -31,6 +33,11 @@ pub mod types;
 pub mod whip_pan;
 
 pub use controller::MovementController;
+pub use evaluated::{
+    EvaluatedMovementInput, EvaluatedMovementState, MovementImpact, ProtectedChannels,
+    SubjectGeometry,
+};
+pub use obstructions::{ColliderSource, ObstructionDiagnostic, ObstructionGeometry};
 pub use types::{MovementFrame, MovementInput, MovementState};
 
 pub use config::{

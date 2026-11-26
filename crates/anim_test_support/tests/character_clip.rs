@@ -31,6 +31,60 @@ fn regenerate_clip_fixture() {
 }
 
 #[test]
+fn weighted_cloak_geometry_matches_after_seek() {
+    use anim_core::{FramePos, Rational};
+    use anim_render::draw_list::{extract_project_frame, PreviousFrameState};
+    use anim_render::{skinning::MeshKey, RenderQuality};
+    use anim_sim::{SimTick, SimulationContext, SimulationMode};
+
+    let repository = repo_root();
+    let (mut document, _) = clip::build(&repository).expect("clip builds");
+    let scene = clip::scene_id();
+    let (owner, art, binding) =
+        clip::weighted_cloak_binding(&repository, &document).expect("weighted cloak");
+    document.scenes.get_mut(&scene).unwrap().characters.insert(owner, binding);
+    let mut context = SimulationContext::build(document, scene, 32, 16).unwrap();
+    let mut forward = context.initial().unwrap();
+    let frame = 86;
+    let target = SimTick(frame * i64::from(context.settings.ticks_per_frame));
+    let schedule = context.schedule.clone();
+    anim_sim::advance(
+        &mut forward,
+        &schedule,
+        &mut context,
+        target.0 as u64,
+        Some(target),
+        SimulationMode::Live,
+    )
+    .unwrap();
+    let early = anim_sim::seek(&mut context, SimTick(2), None).unwrap();
+    assert_eq!(early.tick, SimTick(2));
+    let replay = anim_sim::seek(&mut context, target, None).unwrap();
+    let extract = |state| {
+        let position = FramePos::new(frame, Rational::zero()).unwrap();
+        let snapshot =
+            SceneEvaluator::evaluate(&context.document, scene, position).unwrap();
+        let evaluated = anim_sim::extract_frame(state).unwrap();
+        extract_project_frame(
+            &context.document.scenes[&scene],
+            &snapshot,
+            &evaluated,
+            &PreviousFrameState::fresh(),
+            RenderQuality::Export,
+            None,
+            false,
+        )
+        .unwrap()
+    };
+    let key = MeshKey { entity: art, draw_index: 0 };
+    let expected = extract(&forward).meshes.remove(&key).expect("forward cloak");
+    let actual = extract(&replay).meshes.remove(&key).expect("replayed cloak");
+    assert_eq!(actual, expected);
+    assert_eq!(actual.vertices.len(), 6);
+    assert!(actual.vertices.iter().all(|vertex| vertex.previous == vertex.current));
+}
+
+#[test]
 fn clip_document_is_valid_and_complete() {
     let (document, objects) = clip::build(&repo_root()).expect("clip builds");
     let scene_id = clip::scene_id();

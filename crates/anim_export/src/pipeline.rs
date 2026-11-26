@@ -28,11 +28,7 @@ pub enum PipelineStage {
     Failed,
 }
 
-pub type CameraSampler = fn(
-    &anim_project::schema::camera::AuthoredCamera,
-    anim_core::FramePos,
-    anim_core::Rational,
-) -> ExportResult<anim_render::camera::CameraView>;
+pub type CameraSampler = anim_playback::LegacySampler;
 
 /// Export job context (spec §18.6).
 pub struct ExportJob {

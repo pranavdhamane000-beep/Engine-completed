@@ -17,7 +17,7 @@ pub(crate) fn run(
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("anim_render.pass.transparent"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &ctx.views.scene_hdr,
+                view: ctx.views.scene_hdr,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -26,10 +26,10 @@ pub(crate) fn run(
                 },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &ctx.views.depth,
+                view: ctx.views.depth,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Discard,
+                    store: wgpu::StoreOp::Store,
                 }),
                 stencil_ops: None,
             }),

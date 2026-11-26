@@ -512,6 +512,13 @@ fn action_start_and_blend_follow_the_compiled_timing_link() {
     draw.start = f(9);
     draw.kind = WireWeaponAction::Draw { duration: fr(1) };
     let mut ctx = context(doc);
+    let beats = ctx.combat_beats().unwrap();
+    let linked = FramePos::new(1, Rational::new(1, 2).unwrap()).unwrap();
+    assert!(beats
+        .iter()
+        .any(|beat| beat.at == linked && beat.actor == A_OWNER && beat.target.is_none()));
+    assert!(!beats.iter().any(|beat| beat.at == f(9) && beat.target.is_none()));
+    assert!(beats.iter().any(|beat| beat.actor == A_OWNER && beat.target == Some(D_OWNER)));
     let before = run(&mut ctx, 5).combat.unwrap();
     assert!(before.actions.is_empty());
     close(before.props[0].affine[3], 10.0);
@@ -673,6 +680,70 @@ fn prop_trail_clears_on_detach_or_authored_gap_and_ages_out_at_rest() {
         .trail
         .break_distance = Some(5.0);
     assert_eq!(run(&mut context(doc), 8).combat.unwrap().props[0].trail.len(), 1);
+}
+
+#[test]
+fn checkpoint_hash_covers_trail_policy() {
+    let mut doc = document();
+    let trail = &mut doc
+        .scenes
+        .get_mut(&SCENE)
+        .unwrap()
+        .combat
+        .weapons
+        .get_mut(&WEAPON)
+        .unwrap()
+        .trail;
+    trail.clear_on_detach = false;
+    trail.break_distance = Some(5.0);
+    let state = run(&mut context(doc), 8);
+    let checkpoint = capture_checkpoint(&state).unwrap();
+    let prop = checkpoint
+        .combat
+        .as_ref()
+        .unwrap()
+        .props
+        .iter()
+        .find(|prop| prop.weapon == WEAPON)
+        .unwrap();
+    assert!(!prop.trail_spec.unwrap().clear_on_detach);
+    assert_eq!(prop.trail_spec.unwrap().break_distance, Some(5.0));
+
+    let mut changed = checkpoint.clone();
+    changed
+        .combat
+        .as_mut()
+        .unwrap()
+        .props
+        .iter_mut()
+        .find(|prop| prop.weapon == WEAPON)
+        .unwrap()
+        .trail_spec
+        .as_mut()
+        .unwrap()
+        .clear_on_detach = true;
+    assert!(matches!(
+        anim_sim::checkpoint::verify_checkpoint(&changed),
+        Err(anim_sim::SimError::CheckpointHashMismatch(_))
+    ));
+
+    let mut changed = checkpoint;
+    changed
+        .combat
+        .as_mut()
+        .unwrap()
+        .props
+        .iter_mut()
+        .find(|prop| prop.weapon == WEAPON)
+        .unwrap()
+        .trail_spec
+        .as_mut()
+        .unwrap()
+        .break_distance = Some(6.0);
+    assert!(matches!(
+        anim_sim::checkpoint::verify_checkpoint(&changed),
+        Err(anim_sim::SimError::CheckpointHashMismatch(_))
+    ));
 }
 
 #[test]

@@ -23,6 +23,7 @@ pub mod format {
     pub const NORMAL: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
     pub const VELOCITY: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
     pub const POST_HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+    pub const CAMERA_DISTANCE: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
     /// Depth buffer clears to 1.0 (far); comparison is Less.
     pub const DEPTH_CLEAR: f32 = 1.0;
     pub const DEPTH_COMPARE: wgpu::CompareFunction = wgpu::CompareFunction::Less;
@@ -93,7 +94,7 @@ impl RenderTargets {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: format::DEPTH,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         Ok(Self {
@@ -109,6 +110,88 @@ impl RenderTargets {
             generation: 0,
         })
     }
+}
+
+/// Optional sorted camera-geometry attachments, independent of the pinned MRT.
+pub(crate) struct CameraGeometryTargets {
+    pub distance: wgpu::Texture,
+    pub velocity: wgpu::Texture,
+}
+
+impl CameraGeometryTargets {
+    pub fn create(device: &wgpu::Device, extent: wgpu::Extent3d) -> Self {
+        let make = |label, format| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: extent,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            })
+        };
+        Self {
+            distance: make("anim_render.camera_distance", format::CAMERA_DISTANCE),
+            velocity: make("anim_render.camera_velocity", format::VELOCITY),
+        }
+    }
+}
+
+/// The two linear HDR colors used by the optional scene composite.
+pub(crate) fn create_blend_colors(
+    device: &wgpu::Device,
+    extent: wgpu::Extent3d,
+) -> [wgpu::Texture; 2] {
+    ["anim_render.blend.base", "anim_render.blend.replacement"].map(|label| {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: format::SCENE_HDR,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+    })
+}
+
+/// Four linear HDR scratch colors for a two-shot transition.
+///
+/// Layout, and why four rather than two: each view can carry its own face A/B
+/// blend, so a view needs a base target and a replacement target before its
+/// result exists. Targets 0/1 are the scratch pair (reused by each view in
+/// turn), 2 and 3 hold the two composited views. That keeps every pass reading
+/// textures it does not write in the same submission (no write/read alias).
+pub(crate) fn create_two_shot_colors(
+    device: &wgpu::Device,
+    extent: wgpu::Extent3d,
+) -> [wgpu::Texture; 4] {
+    [
+        "anim_render.two_shot.scratch_base",
+        "anim_render.two_shot.scratch_replacement",
+        "anim_render.two_shot.outgoing",
+        "anim_render.two_shot.incoming",
+    ]
+    .map(|label| {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: format::SCENE_HDR,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        })
+    })
 }
 
 /// Validate an extent without constructing anything (unit-tested).

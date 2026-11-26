@@ -6,16 +6,33 @@
 //! listing the GPUs it can see by name and tells the user to make sure the
 //! discrete GPU is the one rendering. The enumeration is display-only: it
 //! never requests a device and never reorders or picks by device type.
+//! A loaded project uses the operating system's adapter preference.
+//!
+//! Task 26: the preview is driven by the live editor session's document
+//! revision and transport position. Edits, undos and asset changes rebuild
+//! the playback session via `Preview::reload`. Paused redraws reuse a
+//! revision-safe cache.
+//!
+//! Task 27: presents the rendered frame onto an `Arc<Window>` `wgpu::Surface`
+//! via `present.wgsl`, handles resize/zero-size suspension and surface loss,
+//! avoids spinning CPU when paused, and supports scene cycling (`PageUp`/`PageDown`),
+//! seek (`Home`), step (`ArrowLeft`/`ArrowRight`), play/pause (`Space`), and
+//! undo/redo (`Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y`).
 
+mod preview;
 pub mod settings;
 pub mod win32_ink;
 pub mod window;
 
-use anim_editor::{EditorSession, Tool};
+use anim_editor::{EditorSession, SnapshotReader, Tool};
+use preview::{PresentError, PresentOutcome};
+use std::path::PathBuf;
+use std::sync::Arc;
 use window::{Action, AppEvent, WindowRouter};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
 /// Display-only adapter listing for the startup reminder. Returns the
@@ -57,37 +74,95 @@ fn gpu_startup_reminder() -> Vec<String> {
     lines
 }
 
+struct PendingProject {
+    path: PathBuf,
+    scene: Option<anim_core::SceneId>,
+}
+
 /// The composed application (spec 19.5 step 10: orderly shutdown from the
 /// editor session, transport paused, THEN the window closes).
 struct App {
     router: WindowRouter,
     session: Option<EditorSession>,
-    window: Option<Window>,
+    window: Option<Arc<Window>>,
+    preview: Option<preview::Preview>,
+    pending_project: Option<PendingProject>,
+    /// Last revision the preview was built from.
+    last_revision: Option<anim_core::Revision>,
+    /// Last playback generation the preview was built from.
+    last_generation: u64,
+    /// Current keyboard modifier state (tracked via ModifiersChanged).
+    modifiers: ModifiersState,
 }
 
 impl App {
-    fn new() -> Self {
-        let doc = anim_project::ProjectDocument::new(
-            anim_core::FrameRate::new(24, 1).expect("24 fps is a valid rational"),
-        );
+    fn new(
+        project: Option<PathBuf>,
+        scene: Option<anim_core::SceneId>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let (doc, pending_project) = if let Some(path) = project {
+            let doc = anim_project::load_document(&path)?;
+            (doc, Some(PendingProject { path, scene }))
+        } else {
+            let fps = anim_core::FrameRate::new(24, 1).expect("24 fps is a valid rational");
+            (anim_project::ProjectDocument::new(fps), None)
+        };
+        let revision = doc.revision;
         let session = EditorSession::new(
             anim_commands::CommandProcessor::new(doc),
             0,
             16_666.0,
             Tool::Disabled,
         );
-        Self { router: WindowRouter::new(), session: Some(session), window: None }
+        Ok(Self {
+            router: WindowRouter::new(),
+            session: Some(session),
+            window: None,
+            preview: None,
+            pending_project,
+            last_revision: Some(revision),
+            last_generation: 0,
+            modifiers: ModifiersState::empty(),
+        })
     }
 
-    /// Orderly shutdown (spec 19.5 step 10): pause transport, reset quality
-    /// (device recovery path), publish, then close.
+    /// Orderly shutdown (spec 19.5 step 10): pause transport, release GPU/surface
+    /// resources, drop session, then close window.
     fn shutdown_orderly(&mut self) {
         if let Some(session) = &self.session {
             session.transport_pause();
         }
+        self.preview = None;
         self.session = None;
         if let Some(w) = self.window.take() {
             w.set_visible(false);
+        }
+    }
+
+    /// Check whether the document changed since the last render and reload
+    /// the preview session if so. Acquires the session lock only long enough
+    /// to clone the document, then releases before GPU work.
+    fn sync_preview(&mut self) {
+        let Some(session) = &self.session else { return };
+        let Some(preview) = &mut self.preview else { return };
+
+        let revision = session.revision();
+        let generation = session.playback_generation();
+
+        let needs_reload = self.last_revision.as_ref() != Some(&revision)
+            || self.last_generation != generation;
+
+        if needs_reload {
+            let document = session.document();
+            match preview.reload(document, generation) {
+                Ok(()) => {
+                    self.last_revision = Some(revision);
+                    self.last_generation = generation;
+                }
+                Err(error) => {
+                    eprintln!("preview reload failed: {error}");
+                }
+            }
         }
     }
 }
@@ -96,12 +171,33 @@ impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_none() {
             let attrs = Window::default_attributes()
-                .with_title("The Arena — anim (WP10 scaffold)")
+                .with_title("The Arena — anim")
                 .with_inner_size(winit::dpi::LogicalSize::new(1280.0, 720.0));
             match event_loop.create_window(attrs) {
                 Ok(w) => {
-                    w.request_redraw();
-                    self.window = Some(w);
+                    let window = Arc::new(w);
+                    if let (Some(pending), Some(session)) =
+                        (self.pending_project.take(), &self.session)
+                    {
+                        let doc = session.document();
+                        match preview::Preview::open_with_surface(
+                            doc,
+                            &pending.path,
+                            pending.scene,
+                            Arc::clone(&window),
+                        ) {
+                            Ok(preview) => {
+                                self.preview = Some(preview);
+                            }
+                            Err(error) => {
+                                eprintln!("could not open viewport preview: {error}");
+                                event_loop.exit();
+                                return;
+                            }
+                        }
+                    }
+                    window.request_redraw();
+                    self.window = Some(window);
                 }
                 Err(e) => {
                     eprintln!("window creation failed, exiting orderly: {e}");
@@ -118,22 +214,168 @@ impl ApplicationHandler for App {
     ) {
         let action = match event {
             WindowEvent::CloseRequested => self.router.route(AppEvent::CloseRequested),
-            WindowEvent::RedrawRequested => self.router.route(AppEvent::RedrawRequested),
-            WindowEvent::Resized(size) => self
-                .router
-                .route(AppEvent::Resized { width: size.width, height: size.height }),
+            WindowEvent::RedrawRequested => {
+                // Sync preview with live document before rendering.
+                self.sync_preview();
+
+                let playing = self
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| s.current().transport.playing);
+                self.router.set_paused(!playing);
+
+                if let (Some(preview), Some(session), Some(window)) =
+                    (&mut self.preview, &self.session, &self.window)
+                {
+                    let mut frame = session.current().transport.position_frame;
+                    if playing {
+                        frame += 1;
+                        session.transport_seek(frame);
+                    }
+                    match preview.present(frame) {
+                        Ok(PresentOutcome::Presented | PresentOutcome::OffscreenOnly) => {
+                            let state_tag = if playing { "Playing" } else { "Paused" };
+                            window.set_title(&format!(
+                                "The Arena — {state_tag} frame {frame} (scene {})",
+                                preview.scene_id()
+                            ));
+                        }
+                        Ok(PresentOutcome::Reconfigured) => {
+                            window.request_redraw();
+                        }
+                        Ok(PresentOutcome::Suspended | PresentOutcome::Timeout) => {}
+                        Err(PresentError::OutOfMemory) => {
+                            eprintln!("GPU surface out of memory, shutting down");
+                            self.shutdown_orderly();
+                            event_loop.exit();
+                            return;
+                        }
+                        Err(PresentError::Other(error)) => {
+                            eprintln!("preview frame {frame}: {error}");
+                            window.set_title(&format!(
+                                "The Arena — Preview failed at frame {frame}"
+                            ));
+                        }
+                    }
+                    self.router.route(AppEvent::RedrawRequested)
+                } else {
+                    self.router.route(AppEvent::RedrawRequested)
+                }
+            }
+            WindowEvent::Resized(size) => {
+                if let Some(preview) = &mut self.preview {
+                    if let Err(error) = preview.resize(size.width, size.height) {
+                        eprintln!("viewport resize failed: {error}");
+                    }
+                }
+                self.router
+                    .route(AppEvent::Resized { width: size.width, height: size.height })
+            }
             WindowEvent::Focused(focused) => {
                 self.router.route(AppEvent::Focused { focused })
             }
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.modifiers = modifiers.state();
+                Action::None
+            }
             WindowEvent::KeyboardInput { event, .. } => {
-                // Transport hotkeys operate via explicit session entry
-                // points; no hidden edit paths here (spec 19.6).
-                if let (ElementState::Pressed, Some(key)) =
-                    (event.state, event.logical_key.to_text())
-                {
-                    if let Some(session) = &self.session {
-                        if key == " " {
-                            session.transport_play()
+                if event.state == ElementState::Pressed {
+                    let ctrl = self.modifiers.control_key();
+                    let shift = self.modifiers.shift_key();
+
+                    // Undo: Ctrl+Z
+                    if event.logical_key == Key::Character("z".into())
+                        && ctrl
+                        && !shift
+                    {
+                        if let Some(session) = &self.session {
+                            if let Err(error) = session.undo() {
+                                eprintln!("undo: {error}");
+                            }
+                        }
+                        if let Some(window) = &self.window {
+                            window.request_redraw();
+                        }
+                        return;
+                    }
+
+                    // Redo: Ctrl+Shift+Z or Ctrl+Y
+                    if (event.logical_key == Key::Character("z".into())
+                        && ctrl
+                        && shift)
+                        || (event.logical_key == Key::Character("y".into()) && ctrl)
+                    {
+                        if let Some(session) = &self.session {
+                            if let Err(error) = session.redo() {
+                                eprintln!("redo: {error}");
+                            }
+                        }
+                        if let Some(window) = &self.window {
+                            window.request_redraw();
+                        }
+                        return;
+                    }
+
+                    // Preview stepping (arrows), seek home (Home), and scene selector (PageUp/PageDown).
+                    if let Some(preview) = &mut self.preview {
+                        let scene_delta = match event.logical_key {
+                            Key::Named(NamedKey::PageUp) => Some(-1),
+                            Key::Named(NamedKey::PageDown) => Some(1),
+                            _ => None,
+                        };
+                        if let Some(delta) = scene_delta {
+                            if let Err(error) = preview.cycle_scene(delta) {
+                                eprintln!("scene switch: {error}");
+                            }
+                            if let Some(window) = &self.window {
+                                window.request_redraw();
+                            }
+                            return;
+                        }
+
+                        if event.logical_key == Key::Named(NamedKey::Home) {
+                            if let Some(session) = &self.session {
+                                session.transport_pause();
+                                session.transport_seek(0);
+                            }
+                            if let Some(window) = &self.window {
+                                window.request_redraw();
+                            }
+                            return;
+                        }
+
+                        let direction = match event.logical_key {
+                            Key::Named(NamedKey::ArrowLeft) => Some(-1),
+                            Key::Named(NamedKey::ArrowRight) => Some(1),
+                            _ => None,
+                        };
+                        if let Some(direction) = direction {
+                            if let Some(session) = &self.session {
+                                if let Err(error) = session.transport_step(direction) {
+                                    eprintln!("preview transport: {error}");
+                                }
+                            }
+                            if let Some(window) = &self.window {
+                                window.request_redraw();
+                            }
+                            return;
+                        }
+                    }
+
+                    // Space toggles play/pause.
+                    if let Some(key) = event.logical_key.to_text() {
+                        if let Some(session) = &self.session {
+                            if key == " " {
+                                let snap = session.current();
+                                if snap.transport.playing {
+                                    session.transport_pause();
+                                } else {
+                                    session.transport_play();
+                                    if let Some(window) = &self.window {
+                                        window.request_redraw();
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -168,9 +410,38 @@ fn main() {
     }
 
     let event_loop = EventLoop::builder().build().expect("event loop");
-    event_loop.set_control_flow(ControlFlow::Poll);
+    event_loop.set_control_flow(ControlFlow::Wait);
 
-    let mut app = App::new();
+    let mut args = std::env::args_os().skip(1);
+    let mut project: Option<PathBuf> = None;
+    let mut scene: Option<anim_core::SceneId> = None;
+    while let Some(flag) = args.next() {
+        if flag == "--project" {
+            let Some(path) = args.next() else {
+                eprintln!("Usage: anim_app [--project PATH [--scene SCENE_ID]]");
+                std::process::exit(2);
+            };
+            project = Some(PathBuf::from(path));
+        } else if flag == "--scene" {
+            let Some(raw) = args.next() else {
+                eprintln!("Usage: anim_app [--project PATH [--scene SCENE_ID]]");
+                std::process::exit(2);
+            };
+            let s = raw.to_string_lossy();
+            let parsed = s.parse::<anim_core::SceneId>().unwrap_or_else(|e| {
+                eprintln!("invalid --scene ID '{s}': {e}");
+                std::process::exit(2);
+            });
+            scene = Some(parsed);
+        } else {
+            eprintln!("Usage: anim_app [--project PATH [--scene SCENE_ID]]");
+            std::process::exit(2);
+        }
+    }
+    let mut app = App::new(project, scene).unwrap_or_else(|error| {
+        eprintln!("could not open preview: {error}");
+        std::process::exit(1);
+    });
 
     if let Err(e) = event_loop.run_app(&mut app) {
         eprintln!("event loop error: {e}");

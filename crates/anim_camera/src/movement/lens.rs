@@ -32,6 +32,12 @@ impl LensParams {
 /// `t` is the normalized transition progress in [0, 1].
 pub fn blend_lens(a: LensParams, b: LensParams, t: f64) -> LensParams {
     let t = t.clamp(0.0, 1.0);
+    if t == 0.0 {
+        return a;
+    }
+    if t == 1.0 {
+        return b;
+    }
     let fov = a.fov.to_f64() + (b.fov.to_f64() - a.fov.to_f64()) * t;
     let shutter = a.shutter_angle.to_f64()
         + (b.shutter_angle.to_f64() - a.shutter_angle.to_f64()) * t;

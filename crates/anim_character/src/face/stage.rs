@@ -12,9 +12,8 @@
 //! `FaceSolution`; nothing here touches `SimState`, so every §20.7 hash is
 //! unmoved by construction (`checkpoint::encode_state` is a fixed field list).
 
-use super::{
-    eval_face, BlinkState, FaceContext, FaceLod, FaceResult, FaceSolution, FaceSolverState,
-};
+use super::eval::{evaluate_performance, FacePerformance};
+use super::{BlinkState, FaceContext, FaceLod, FaceResult, FaceSolution, FaceSolverState};
 use anim_core::FramePos;
 use anim_project::schema::face_blink::{blink_stream_signature, FaceStreamState};
 use anim_project::schema::face_data::FaceData;
@@ -29,6 +28,7 @@ pub struct FaceSolveStage {
     context: FaceContext,
     state: FaceSolverState,
     last: Option<FramePos>,
+    performance: Option<FacePerformance>,
 }
 
 impl FaceSolveStage {
@@ -51,6 +51,7 @@ impl FaceSolveStage {
                 ..Default::default()
             },
             last: None,
+            performance: None,
         })
     }
 
@@ -120,6 +121,7 @@ impl FaceSolveStage {
         // count; `last` resets so the repeated/backward rule does not
         // discard the stream position we just installed.
         self.last = None;
+        self.performance = None;
         Ok(())
     }
 
@@ -151,6 +153,35 @@ impl FaceSolveStage {
         result
     }
 
+    /// Select this view's previous LOD before advancing the shared stream.
+    pub fn set_view_lod(&mut self, lod: Option<u8>) {
+        self.state.lod = view_lod(lod);
+    }
+
+    /// Solve another view from the already-advanced blink stream and its own
+    /// LOD history, without drawing from the stochastic stream again.
+    pub fn evaluate_shared(
+        &self,
+        at: FramePos,
+        framing: Option<(f64, bool, u8)>,
+        previous_lod: Option<u8>,
+    ) -> FaceResult<FaceSolution> {
+        let performance = self
+            .performance
+            .as_ref()
+            .filter(|_| self.last == Some(at))
+            .ok_or_else(|| super::FaceError::StreamMismatch {
+                reason: "shared face performance must be solved at the requested position"
+                    .into(),
+            })?;
+        let (height, _, side) = framing.unwrap_or((
+            self.context.screen_height,
+            self.context.shot_is_close_up,
+            self.context.camera_side,
+        ));
+        Ok(performance.for_view(&self.context, height, side, view_lod(previous_lod)))
+    }
+
     /// Solve one frame position, advancing the shared solver state.
     ///
     /// The export loop is monotonic (`execution.rs` steps frame indices
@@ -164,9 +195,26 @@ impl FaceSolveStage {
                 self.state = FaceSolverState::default();
             }
         }
-        let solution =
-            eval_face(at, &self.timeline, &self.rig, &self.context, &mut self.state)?;
+        let performance = evaluate_performance(
+            at,
+            &self.timeline,
+            &self.rig,
+            &self.context,
+            &self.state.blink,
+        )?;
+        let solution = performance.publish(&self.context, &mut self.state);
+        self.performance = Some(performance);
         self.last = Some(at);
         Ok(solution)
+    }
+}
+
+fn view_lod(lod: Option<u8>) -> FaceLod {
+    match lod {
+        Some(0) => FaceLod::L0,
+        Some(1) => FaceLod::L1,
+        Some(2) => FaceLod::L2,
+        Some(3) => FaceLod::L3,
+        _ => FaceLod::default(),
     }
 }

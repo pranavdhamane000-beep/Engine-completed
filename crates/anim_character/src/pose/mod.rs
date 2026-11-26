@@ -266,20 +266,16 @@ pub fn fk_eval_world(skeleton: &Skeleton, pose: &Pose) -> crate::CharResult<Worl
 
 fn combine_local_with_rest(local: LocalTransform, rest: LocalTransform) -> WorldTransform {
     let m = mat_mul(&rest.to_matrix(), &local.to_matrix());
-    matrix_to_world_transform(&m)
+    matrix_to_world_transform_with_depth(&m, local.depth + rest.depth)
 }
 
 fn multiply_world(parent: &WorldTransform, child: WorldTransform) -> WorldTransform {
     let m = mat_mul(&world_to_matrix(parent), &world_to_matrix(&child));
-    matrix_to_world_transform(&m)
+    matrix_to_world_transform_with_depth(&m, parent.depth + child.depth)
 }
 
 pub fn world_to_matrix(w: &WorldTransform) -> Matrix3 {
     trs_matrix(w.translation, w.rotation, w.scale)
-}
-
-fn matrix_to_world_transform(m: &Matrix3) -> WorldTransform {
-    matrix_to_world_transform_with_depth(m, 0.0)
 }
 
 /// Convert a row-major 3x3 affine matrix plus explicit depth to a WorldTransform.
@@ -371,7 +367,7 @@ mod tests {
             scale: DVec2::new(2.0, 3.0),
             depth: 0.0,
         };
-        let back = matrix_to_world_transform(&world_to_matrix(&w));
+        let back = matrix_to_world_transform_with_depth(&world_to_matrix(&w), 0.0);
         assert!(
             (back.rotation - 0.7).abs() < 1e-12,
             "rotation round-trip: got {}, want 0.7",

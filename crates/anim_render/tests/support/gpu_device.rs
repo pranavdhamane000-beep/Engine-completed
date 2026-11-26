@@ -33,6 +33,15 @@ pub fn try_gpu(label: &str, backends: Backends) -> Option<(wgpu::Device, wgpu::Q
             force_fallback_adapter: false,
         }))
         .ok()?;
+    if let Ok(expected) = std::env::var("ANIM_TEST_EXPECT_ADAPTER") {
+        let info = adapter.get_info();
+        assert!(
+            info.name.contains(&expected),
+            "{label}: expected {expected}, used {}",
+            info.name
+        );
+        eprintln!("{label}: {} ({:?})", info.name, info.backend);
+    }
     pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some(&format!("anim_render.{label}")),
         required_features: wgpu::Features::empty(),

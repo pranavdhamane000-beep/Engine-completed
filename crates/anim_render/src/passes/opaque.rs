@@ -18,7 +18,7 @@ pub(crate) fn run(
             label: Some("anim_render.pass.opaque_mrt"),
             color_attachments: &[
                 Some(wgpu::RenderPassColorAttachment {
-                    view: &ctx.views.scene_hdr,
+                    view: ctx.views.scene_hdr,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -27,7 +27,7 @@ pub(crate) fn run(
                     },
                 }),
                 Some(wgpu::RenderPassColorAttachment {
-                    view: &ctx.views.normal,
+                    view: ctx.views.normal,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -36,7 +36,7 @@ pub(crate) fn run(
                     },
                 }),
                 Some(wgpu::RenderPassColorAttachment {
-                    view: &ctx.views.velocity,
+                    view: ctx.views.velocity,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -46,7 +46,7 @@ pub(crate) fn run(
                 }),
             ],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &ctx.views.depth,
+                view: ctx.views.depth,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(crate::targets::format::DEPTH_CLEAR),
                     store: wgpu::StoreOp::Store,

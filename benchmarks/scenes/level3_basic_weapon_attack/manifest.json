@@ -1,0 +1,28 @@
+{
+  "audio_mode": "pcm",
+  "duration_frames": 60,
+  "event_count": 1,
+  "fps_den": 1,
+  "fps_num": 24,
+  "height": 1080,
+  "image_tolerance": 2,
+  "node_count": 5,
+  "pcm_tolerance": 0,
+  "resource_counts": {
+    "bones": 1,
+    "lights": 0,
+    "meshes": 0,
+    "particles": 1
+  },
+  "review_frames": {
+    "contact": 18,
+    "follow_through": 30,
+    "ready": 4,
+    "swing_start": 12
+  },
+  "scene_id": "Level3BasicWeaponAttack",
+  "ticks_per_frame": 2,
+  "title": "Level 3 — Basic Weapon Attack",
+  "track_count": 4,
+  "width": 1920
+}

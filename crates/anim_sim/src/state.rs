@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 /// Version tag of the simulation algorithm (§14.7; checkpoint encoding
 /// includes it verbatim — bumping it invalidates old checkpoints BY DESIGN).
-pub const SIM_ALGORITHM_VERSION: u32 = 1;
+pub const SIM_ALGORITHM_VERSION: u32 = 2;
 pub const PARTICLE_HASH_DOMAIN: &str = "anim_sim/particle_id_v1";
 
 /// One particle. `id` is DERIVED ONCE at spawn from
@@ -171,7 +171,51 @@ pub struct SimulationContext {
     initial: Option<SimState>,
 }
 
+/// A compiled contact onset, independent of any optional sound or effect cue.
+pub struct ContactImpact {
+    pub occurrence: anim_core::EventOccurrenceId,
+    pub weapon: uuid::Uuid,
+    pub local_point: [f64; 2],
+    pub intensity: f64,
+}
+
 impl SimulationContext {
+    /// Effective action and contact windows from the compiled timeline.
+    pub fn combat_beats(&self) -> SimResult<Vec<crate::stages::combat::CombatBeat>> {
+        self.compiled_combat
+            .as_ref()
+            .map_or_else(|| Ok(Vec::new()), |combat| combat.beats())
+    }
+
+    /// Index the canonical contact triggers by their ceiling simulation tick.
+    pub fn contact_impacts(
+        &self,
+        clock: crate::clock::SimulationClock,
+    ) -> SimResult<BTreeMap<SimTick, Vec<ContactImpact>>> {
+        let mut impacts: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        let Some(combat) = &self.compiled_combat else { return Ok(impacts) };
+        let rate = Rational::new(clock.rate.num.into(), clock.rate.den.into())
+            .map_err(|error| SimError::InvalidRate(error.to_string()))?;
+        for onset in combat.contact_onsets() {
+            let tick = clock
+                .frame_rate
+                .time_of(onset.at)
+                .and_then(|time| time.checked_mul(rate))
+                .and_then(|time| time.ceil_to_i64())
+                .map_err(|error| SimError::TickOverflow(error.to_string()))?;
+            impacts.entry(SimTick(tick)).or_default().push(ContactImpact {
+                occurrence: onset.occurrence,
+                weapon: onset.marker.attacker.weapon,
+                local_point: onset.marker.attacker.position,
+                intensity: onset
+                    .marker
+                    .reaction
+                    .as_ref()
+                    .map_or(1.0, |reaction| reaction.intensity),
+            });
+        }
+        Ok(impacts)
+    }
     /// Build a session context: validates settings, pins the scene,
     /// compiles the schedule. `cadence_ticks == 0` disables checkpoints.
     pub fn build(

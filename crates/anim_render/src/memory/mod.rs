@@ -333,6 +333,26 @@ impl MemoryManager {
         bytes: u64,
         priority: ResourcePriority,
     ) -> Result<allocator::AllocationPermit, MemoryError> {
+        self.preflight(bytes, priority, true)
+    }
+
+    /// Reserve renderer-owned storage without crediting an eviction
+    /// plan. The renderer's current resource handles must stay live until their
+    /// replacements exist and pending submissions complete.
+    pub(crate) fn preflight_owned_allocation(
+        &mut self,
+        bytes: u64,
+        priority: ResourcePriority,
+    ) -> Result<allocator::AllocationPermit, MemoryError> {
+        self.preflight(bytes, priority, false)
+    }
+
+    fn preflight(
+        &mut self,
+        bytes: u64,
+        priority: ResourcePriority,
+        allow_eviction: bool,
+    ) -> Result<allocator::AllocationPermit, MemoryError> {
         let snapshot = self.query_local_memory()?;
 
         // Fault-injection hook (bounded, explicit, diagnostic-only).
@@ -353,7 +373,11 @@ impl MemoryManager {
 
         let t = self.targets(&snapshot);
         let reservation_open = self.ledger.borrow().total_open_bytes();
-        let plan_view = self.plan_eviction(&snapshot, &BTreeSet::new());
+        let plan_view = if allow_eviction {
+            self.plan_eviction(&snapshot, &BTreeSet::new())
+        } else {
+            eviction::EvictionPlan::default()
+        };
         match allocator::preflight(
             &snapshot,
             reservation_open,
@@ -510,6 +534,18 @@ impl MemoryManager {
                 _ => ReloadState::PendingReload,
             };
         }
+    }
+
+    /// Forget a renderer-owned allocation that is being destroyed, rather than
+    /// leaving an evicted entry that might later be considered for reload.
+    pub(crate) fn retire_completed_resource(&mut self, id: ResourceId) {
+        assert!(
+            self.registry.get(&id).is_some_and(|record| {
+                record.last_used_serial <= self.fences.completed_high()
+            }),
+            "resource must be registered and its last submission complete"
+        );
+        self.registry.remove(&id);
     }
 
     /// Preview degradation burst (§16.6 "reduce preview-only optional

@@ -147,13 +147,21 @@ fn bgl_atlas(device: &wgpu::Device) -> wgpu::BindGroupLayout {
 }
 
 fn bgl_texture(device: &wgpu::Device, label: &'static str) -> wgpu::BindGroupLayout {
+    bgl_loaded_texture(device, label, true)
+}
+
+fn bgl_loaded_texture(
+    device: &wgpu::Device,
+    label: &'static str,
+    filterable: bool,
+) -> wgpu::BindGroupLayout {
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some(label),
         entries: &[wgpu::BindGroupLayoutEntry {
             binding: 0,
             visibility: wgpu::ShaderStages::FRAGMENT,
             ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                sample_type: wgpu::TextureSampleType::Float { filterable },
                 view_dimension: wgpu::TextureViewDimension::D2,
                 multisampled: false,
             },
@@ -165,6 +173,8 @@ fn bgl_texture(device: &wgpu::Device, label: &'static str) -> wgpu::BindGroupLay
 /// All pipelines pinned to the §15.6 target formats.
 pub(crate) struct Pipelines {
     pub scene: ScenePipelines,
+    pub scene_blend: wgpu::RenderPipeline,
+    pub camera_geometry: CameraGeometryPipelines,
     pub post: PostPipelines,
     pub output: OutputPipeline,
 }
@@ -201,7 +211,18 @@ impl ScenePipelines {
     }
 }
 
+pub(crate) struct CameraGeometryPipelines {
+    pub uniform_layout: wgpu::BindGroupLayout,
+    pub opaque: wgpu::RenderPipeline,
+    pub ordered: wgpu::RenderPipeline,
+    pub mesh: wgpu::RenderPipeline,
+    pub ribbon: wgpu::RenderPipeline,
+}
+
 pub(crate) struct PostPipelines {
+    pub camera_focus: wgpu::RenderPipeline,
+    pub camera_shutter: wgpu::RenderPipeline,
+    pub camera_distance_layout: wgpu::BindGroupLayout,
     /// Scene HDR + velocity → post buffer.
     pub motion_blur: wgpu::RenderPipeline,
     /// Bloom bright+H layer → post buffer.
@@ -284,61 +305,59 @@ fn pipeline(
     })
 }
 
-fn mesh_pipeline(
-    device: &wgpu::Device,
-    shader: &wgpu::ShaderModule,
-    layout: &wgpu::PipelineLayout,
-    target: &wgpu::ColorTargetState,
-) -> wgpu::RenderPipeline {
-    use crate::skinning::MeshVertex;
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("anim_render.pipeline.ordered_mesh"),
-        layout: Some(layout),
-        vertex: wgpu::VertexState {
-            module: shader,
-            entry_point: Some("vs_mesh"),
-            compilation_options: Default::default(),
-            buffers: &[wgpu::VertexBufferLayout {
-                array_stride: std::mem::size_of::<MeshVertex>() as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &MeshVertex::ATTRIBUTES,
-            }],
-        },
-        primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleList,
-            ..Default::default()
-        },
-        depth_stencil: Some(depth_test_state()),
-        multisample: Default::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: shader,
-            entry_point: Some("fs_main"),
-            compilation_options: Default::default(),
-            targets: &[Some(target.clone())],
-        }),
-        multiview: None,
-        cache: None,
-    })
+#[derive(Clone, Copy)]
+enum IndexedKind {
+    Mesh,
+    Ribbon,
 }
 
-fn ribbon_pipeline(
+fn indexed_pipeline(
     device: &wgpu::Device,
     shader: &wgpu::ShaderModule,
     layout: &wgpu::PipelineLayout,
-    target: &wgpu::ColorTargetState,
+    targets: &[wgpu::ColorTargetState],
+    kind: IndexedKind,
+    geometry: bool,
 ) -> wgpu::RenderPipeline {
-    use crate::trail::TrailVertex;
+    use crate::{skinning::MeshVertex, trail::TrailVertex};
+    let (label, vertex, stride, attributes) = match (kind, geometry) {
+        (IndexedKind::Mesh, false) => (
+            "anim_render.pipeline.ordered_mesh",
+            "vs_mesh",
+            std::mem::size_of::<MeshVertex>(),
+            MeshVertex::ATTRIBUTES.as_slice(),
+        ),
+        (IndexedKind::Mesh, true) => (
+            "anim_render.pipeline.geometry_mesh",
+            "vs_mesh_geometry",
+            std::mem::size_of::<MeshVertex>(),
+            MeshVertex::ATTRIBUTES.as_slice(),
+        ),
+        (IndexedKind::Ribbon, false) => (
+            "anim_render.pipeline.prop_ribbon",
+            "vs_ribbon",
+            std::mem::size_of::<TrailVertex>(),
+            TrailVertex::ATTRIBUTES.as_slice(),
+        ),
+        (IndexedKind::Ribbon, true) => (
+            "anim_render.pipeline.geometry_ribbon",
+            "vs_ribbon_geometry",
+            std::mem::size_of::<TrailVertex>(),
+            TrailVertex::ATTRIBUTES.as_slice(),
+        ),
+    };
+    let targets = targets.iter().cloned().map(Some).collect::<Vec<_>>();
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("anim_render.pipeline.prop_ribbon"),
+        label: Some(label),
         layout: Some(layout),
         vertex: wgpu::VertexState {
             module: shader,
-            entry_point: Some("vs_ribbon"),
+            entry_point: Some(vertex),
             compilation_options: Default::default(),
             buffers: &[wgpu::VertexBufferLayout {
-                array_stride: std::mem::size_of::<TrailVertex>() as u64,
+                array_stride: stride as u64,
                 step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &TrailVertex::ATTRIBUTES,
+                attributes,
             }],
         },
         primitive: wgpu::PrimitiveState {
@@ -349,9 +368,9 @@ fn ribbon_pipeline(
         multisample: Default::default(),
         fragment: Some(wgpu::FragmentState {
             module: shader,
-            entry_point: Some("fs_main"),
+            entry_point: Some(if geometry { "fs_geometry" } else { "fs_main" }),
             compilation_options: Default::default(),
-            targets: &[Some(target.clone())],
+            targets: &targets,
         }),
         multiview: None,
         cache: None,
@@ -405,6 +424,11 @@ impl Pipelines {
             device,
             "anim_render.shader.transparent",
             composed_shader_source(MainShader::Transparent),
+        );
+        let face_mod = module_owned(
+            device,
+            "anim_render.shader.face",
+            composed_shader_source(MainShader::Face),
         );
         let post_mod = module_owned(
             device,
@@ -473,8 +497,96 @@ impl Pipelines {
             std::slice::from_ref(&target_hdr),
             Some(depth_test_state()),
         );
-        let ordered_mesh = mesh_pipeline(device, &ordered_mod, &scene_layout, &target_hdr);
-        let prop_ribbon = ribbon_pipeline(device, &ordered_mod, &scene_layout, &target_hdr);
+        let ordered_mesh = indexed_pipeline(
+            device,
+            &ordered_mod,
+            &scene_layout,
+            std::slice::from_ref(&target_hdr),
+            IndexedKind::Mesh,
+            false,
+        );
+        let prop_ribbon = indexed_pipeline(
+            device,
+            &ordered_mod,
+            &scene_layout,
+            std::slice::from_ref(&target_hdr),
+            IndexedKind::Ribbon,
+            false,
+        );
+        let geometry_uniform_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("anim_render.bgl.camera_geometry"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<
+                            crate::device::CameraGeometryBytes,
+                        >()
+                            as u64),
+                    },
+                    count: None,
+                }],
+            });
+        let geometry_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("anim_render.layout.camera_geometry"),
+                bind_group_layouts: &[
+                    &camera_layout,
+                    &instances_layout,
+                    &atlas_layout,
+                    &geometry_uniform_layout,
+                ],
+                push_constant_ranges: &[],
+            });
+        let geometry_targets =
+            [crate::targets::format::CAMERA_DISTANCE, crate::targets::format::VELOCITY]
+                .map(|format| wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                });
+        let mut opaque_depth = depth_test_state();
+        opaque_depth.depth_compare = wgpu::CompareFunction::Equal;
+        let camera_geometry = CameraGeometryPipelines {
+            uniform_layout: geometry_uniform_layout,
+            opaque: pipeline(
+                device,
+                "anim_render.pipeline.geometry_opaque",
+                (&ordered_mod, "vs_geometry"),
+                (&ordered_mod, "fs_opaque_geometry"),
+                &geometry_layout,
+                &geometry_targets,
+                Some(opaque_depth),
+            ),
+            ordered: pipeline(
+                device,
+                "anim_render.pipeline.geometry_ordered",
+                (&ordered_mod, "vs_geometry"),
+                (&ordered_mod, "fs_geometry"),
+                &geometry_layout,
+                &geometry_targets,
+                Some(depth_test_state()),
+            ),
+            mesh: indexed_pipeline(
+                device,
+                &ordered_mod,
+                &geometry_layout,
+                &geometry_targets,
+                IndexedKind::Mesh,
+                true,
+            ),
+            ribbon: indexed_pipeline(
+                device,
+                &ordered_mod,
+                &geometry_layout,
+                &geometry_targets,
+                IndexedKind::Ribbon,
+                true,
+            ),
+        };
 
         let transparent_over = pipeline(
             device,
@@ -519,7 +631,33 @@ impl Pipelines {
             )
         };
 
+        let camera_distance_layout =
+            bgl_loaded_texture(device, "anim_render.bgl.camera_distance", false);
+        let focus_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("anim_render.layout.focus"),
+            bind_group_layouts: &[&params_layout, &tex_layout, &camera_distance_layout],
+            push_constant_ranges: &[],
+        });
         let post = PostPipelines {
+            camera_focus: pipeline(
+                device,
+                "anim_render.pipeline.post.camera_focus",
+                (&post_mod, "vs_fullscreen"),
+                (&post_mod, "fs_camera_focus"),
+                &focus_layout,
+                &[wgpu::ColorTargetState {
+                    format: crate::targets::format::POST_HDR,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                }],
+                None,
+            ),
+            camera_shutter: mk_post(
+                "anim_render.pipeline.post.camera_shutter",
+                "fs_camera_shutter",
+                true,
+            ),
+            camera_distance_layout,
             motion_blur: mk_post(
                 "anim_render.pipeline.post.motion_blur",
                 "fs_motion_blur",
@@ -568,6 +706,19 @@ impl Pipelines {
         let output =
             OutputPipeline { transfer, params_layout, tex_layout, layout: output_layout };
 
+        let scene_blend = pipeline(
+            device,
+            "anim_render.pipeline.scene_blend",
+            (&face_mod, "vs_fullscreen"),
+            (&face_mod, "fs_mix"),
+            &post.pair_layout,
+            &[wgpu::ColorTargetState {
+                format: hdr,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            }],
+            None,
+        );
         Self {
             scene: ScenePipelines {
                 opaque,
@@ -581,6 +732,8 @@ impl Pipelines {
                 atlas_layout,
                 scene_layout,
             },
+            scene_blend,
+            camera_geometry,
             post,
             output,
         }
@@ -616,6 +769,24 @@ impl TargetViews {
             output: output.create_view(&Default::default()),
         }
     }
+
+    pub fn scene<'a>(&'a self, color: &'a wgpu::TextureView) -> SceneViews<'a> {
+        SceneViews {
+            scene_hdr: color,
+            depth: &self.depth,
+            normal: &self.normal,
+            velocity: &self.velocity,
+        }
+    }
+}
+
+/// Explicit attachments for one branch of scene drawing. Branches render
+/// to different colors and use the same auxiliary attachments in sequence.
+pub(crate) struct SceneViews<'a> {
+    pub scene_hdr: &'a wgpu::TextureView,
+    pub depth: &'a wgpu::TextureView,
+    pub normal: &'a wgpu::TextureView,
+    pub velocity: &'a wgpu::TextureView,
 }
 
 /// Everything one pass needs; per-frame values are stale-free because
@@ -631,7 +802,7 @@ pub(crate) struct PassContext<'a> {
     /// whether or not the project has artwork, which keeps "no artwork" a data
     /// condition rather than a pipeline-shape condition.
     pub atlas_bg: &'a wgpu::BindGroup,
-    pub views: &'a TargetViews,
+    pub views: SceneViews<'a>,
     /// ALL frame items (sorted); passes filter by material_pass.
     pub items: &'a [DrawItem],
     /// Parallel instances (same order as items; slot == index).

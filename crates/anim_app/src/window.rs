@@ -44,13 +44,27 @@ pub enum Action {
 pub struct WindowRouter {
     redraw_pending: bool,
     shutdown_requested: bool,
+    /// When true, `RedrawRequested` does not automatically schedule another
+    /// redraw so a paused viewport's CPU does not spin.
+    paused: bool,
     /// Frames drawn since last quality measure (display only).
     frames_drawn: u64,
 }
 
 impl WindowRouter {
     pub fn new() -> Self {
-        Self { redraw_pending: false, shutdown_requested: false, frames_drawn: 0 }
+        Self {
+            redraw_pending: false,
+            shutdown_requested: false,
+            paused: false,
+            frames_drawn: 0,
+        }
+    }
+
+    /// Set whether transport is paused. While paused, `RedrawRequested`
+    /// completes without requesting another frame.
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
     }
 
     /// Pure event routing (spec 19.10: winit owns the event loop).
@@ -59,8 +73,8 @@ impl WindowRouter {
             AppEvent::RedrawRequested => {
                 self.redraw_pending = false;
                 self.frames_drawn += 1;
-                // Draw happened; schedule the next frame until shutdown.
-                if self.shutdown_requested {
+                // Draw happened; schedule the next frame only while playing and not shutting down.
+                if self.shutdown_requested || self.paused {
                     Action::None
                 } else {
                     Action::RequestRedraw
@@ -137,5 +151,15 @@ mod tests {
         assert_eq!(r.frames_drawn(), 0, "only a served redraw counts a frame");
         assert_eq!(r.route(AppEvent::RedrawRequested), Action::RequestRedraw);
         assert_eq!(r.frames_drawn(), 1, "served redraw bumps the counter");
+    }
+
+    #[test]
+    fn paused_redraw_does_not_spin_next_request() {
+        let mut r = WindowRouter::new();
+        r.set_paused(true);
+        assert_eq!(r.route(AppEvent::RedrawRequested), Action::None);
+        assert_eq!(r.frames_drawn(), 1);
+        r.set_paused(false);
+        assert_eq!(r.route(AppEvent::RedrawRequested), Action::RequestRedraw);
     }
 }

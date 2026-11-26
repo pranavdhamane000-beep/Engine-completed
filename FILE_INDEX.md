@@ -1,6 +1,6 @@
 # FILE INDEX — 2D/2.5D Animation Engine
 
-Generated: 2026-11-24
+Last refreshed: 2026-11-25 (WP23 blueprint through Task 25)
 Root: Fight animation/animation_engine/
 
 ## TOP-LEVEL
@@ -291,6 +291,7 @@ Directories:
 
 ### anim_camera
 - `Cargo.toml`
+- `src/authored.rs`
 - `src/choreography/mod.rs`
 - `src/choreography/types.rs`
 - `src/lib.rs`
@@ -389,6 +390,12 @@ Directories:
   `crates/anim_export/src`). Same defect class as the `anim_headless/src/lib.rs`
   entry corrected above: an index line asserting a file nobody checked.
 
+### anim_playback
+- [Shared frame recipe and session](crates/anim_playback/src/frame.rs)
+- [Camera replay and planner inputs](crates/anim_playback/src/camera.rs)
+- [Transition compositing](crates/anim_playback/src/composite.rs)
+- [Face solving and per-view selection](crates/anim_playback/src/face.rs)
+
 ### anim_headless
 - `Cargo.toml`
 - `src/main.rs` — binary `anim_headless` (declares `mod cli; mod determinism;`)
@@ -430,6 +437,8 @@ Directories:
 ### anim_commands/tests/
 - `face_commands.rs` (18 tests)
 - `vfx_commands.rs` (12 tests)
+- `character_commands.rs` (10 tests)
+- `combat_commands.rs` (5 tests)
 
 ### anim_vfx/tests/
 - `determinism.rs` (15 tests)
@@ -437,8 +446,13 @@ Directories:
 ### anim_render/tests/
 - `g6_memory.rs` (16 tests)
 - `golden.rs` (8 tests)
+- `camera_post.rs` (4 GPU tests for focus, shutter, coverage, timing, and the pinned baseline)
 - `post_chain.rs` (7 tests)
 - `smoke.rs` (2 tests)
+- `skin_reference.rs` (11 tests)
+- `extract_pipeline_truth.rs` (production extraction, motion and weighted-mesh history)
+- `face_fade.rs` (GPU full and masked face blends, allocation and non-color ownership)
+- `support/weighted_mesh.rs` (RTX mesh growth refusal, 120-frame reuse, seek/resize, and layer-order tests)
 
 ### anim_scene/tests/
 - `evaluation.rs` (9 tests)
@@ -446,6 +460,9 @@ Directories:
 ### anim_sim/tests/
 - `cross_process.rs` (1 test)
 - `determinism.rs` (8 tests)
+- `character_replay.rs` (7 tests)
+- `combat_replay.rs` (14 tests)
+- `checkpoint_versions.rs` (6 tests)
 
 ### anim_editor/tests/
 - `arc_silhouette_goldens.rs` (25 tests)
@@ -463,6 +480,8 @@ Directories:
 
 ### anim_headless/tests/
 - `determinism.rs` (2 tests)
+- `export_pipeline.rs` (31 tests: 30 passed / 1 ignored regeneration test)
+- `rig_pixel.rs` (decoded rigid-attachment pixel proof)
 
 ### anim_audio/tests/
 - `offline.rs` (6 tests)
@@ -471,6 +490,8 @@ Directories:
 ### anim_project/tests/
 - `face_persistence.rs` (8 tests)
 - `persistence.rs` (11 tests)
+- `character_schema.rs` (13 tests)
+- `combat_schema.rs` (10 tests)
 
 ### anim_character/tests/
 - `face_blink_gaze.rs` (13 tests)
@@ -478,12 +499,18 @@ Directories:
 - `face_pipeline.rs` (7 tests)
 - `face_visemes.rs` (11 tests)
 - `hand_limits.rs` (17 tests)
+- `ik_truth.rs` (18 tests)
+- `ik_stubs.rs` (2 tests)
+- `ground_contact.rs` (12 tests)
 
 ### anim_combat/tests/
-- (integration tests)
+- `combat_truth.rs` (23 tests)
+- `wire_adapter.rs` (2 tests)
 
 ### anim_test_support/tests/
-- (22 tests)
+- `character_acceptance.rs` (9 tests)
+- `character_clip.rs` (6 passed, including weighted cloak replay / 1 ignored regeneration test)
+- `scene_content_truth.rs` (6 passed / 1 ignored regeneration test)
 
 ## BENCHMARKS
 - `benchmarks/scenes/test_a/manifest.json` + `scene.frozen` + `project.anim.json`
@@ -498,8 +525,9 @@ Directories:
     `anim_test_support::determinism::frozen_scene_path`, byte-pinned by
     `crates/anim_test_support/tests/scene_content_truth.rs`, pinned `eol=lf` in
     `.gitattributes`, and regenerated only by that file's `#[ignore]`d
-    `regenerate_frozen_fixtures`. For test_b/c/e the document holds no scene (task #14),
-    so the runner refuses those three — see `tools/scene_content_waivers.txt`.
+    `regenerate_frozen_fixtures`. Tests B/C/E now contain synthesized scene content and
+    their waiver rows were removed on 2026-11-21; the §20.13 manifest triples are derived
+    from measurement, with the structural-check limitation recorded in STATUS item 49.
 - DELETED 2026-11-18: `test_out/report.json`, tracked since `758369b`, named by no code
   path, and holding four literal digests of the pre-#12 fake runner. Keeping it would
   have preserved a committed "result" that no longer describes anything the engine does.
@@ -531,15 +559,16 @@ Directories:
 
 ## TIMING ASSETS (WP21)
 - `assets/timing/checklists/level3_action.json` (version 1; bundled via `include_str!`, pinned to `ReviewRules::default()` by test)
-## Addendum 2026-11-21 — files added since this index was generated (2026-11-14)
+## Addenda 2026-11-21–24 — files added since this index was generated (2026-11-14)
 Grouped, verified against the tree (`git log --diff-filter=A` for the slice range); the
 sections above predate the WP23 face line, so these entries are the delta it landed.
 - `crates/anim_scene/src/face_cel_override.rs` — range/priority cel selection, refuses ties (ADR-0029)
-- `crates/anim_scene/src/face_state.rs` — CelRef→AssetId publication, `PublishedCelOverride`
+- `crates/anim_scene/src/face_state.rs` — legacy and keyed CelRef→AssetId publication with exact fade weight in `PublishedCelOverride`
 - `crates/anim_scene/src/face_deform.rs` — face-deform draw packet (ADR-0031)
-- `crates/anim_scene/tests/face_cel_select.rs` — the resolution refusals, 11+1 tests
-- `crates/anim_render/src/face_draw.rs` — `apply_face_cel` (full replace + partial cull)
-- `crates/anim_render/src/draw_bones.rs` — deform application, FACE subset only (ADR-0031)
+- `crates/anim_scene/tests/face_cel_select.rs` — range and priority, resolution refusals and exact face fade timing
+- `crates/anim_render/src/face_draw.rs` — full replacement, partial cull and two-list fade recipes
+- `crates/anim_render/src/shaders/face.wgsl` — premultiplied linear HDR face composite before shared post-processing
+- `crates/anim_render/src/draw_bones.rs` — face deform (ADR-0031), rigid body attachment and shared body-depth convention; Task 16 later added weighted-mesh rasterization
 - `crates/anim_render/tests/extract_pipeline_truth.rs` — extraction-shape truth + cull unit
 - `crates/anim_character/src/face/stage.rs` — `FaceSolveStage`: production driver of `eval_face` (ADR-0030)
 - `crates/anim_character/src/face/deform.rs` — versioned zone→offset table (ADR-0031)
@@ -562,20 +591,20 @@ sections above predate the WP23 face line, so these entries are the delta it lan
 - `docs/adr/0034_blink_epoch_authoring.md` — `blink_epoch` becomes an authorable, checkpoint-signed property
 - `docs/adr/0035_authored_camera_export.md` — authored cameras in headless export; render history + face framing
 
-### Added by WP23 Blueprint Tasks 01–04 (2026-11-22)
+### Added by WP23 Blueprint Tasks 01–04 (2026-11-22–23)
 
 - `IMPLEMENTATION_BLUEPRINT.md` — 28-task production character and camera integration schedule
 - `D:\spare\e3_baseline_ref\BASELINE.md` — Task 01 measured baseline (hashes, frame measurements, apex clipping finding)
 - `crates/anim_project/src/schema/character.rs` — Task 03: `CharacterBinding` schema with bones, sockets, chains, targets, contacts, mechanic owner
-- `crates/anim_project/tests/character_schema.rs` — Task 03: 10 acceptance tests (valid UUIDs, missing/cyclic bone, zero segment, duplicate ownership, reversed keys, bad solver params, wrong foot, pre-feature round-trip, complete fixture)
+- `crates/anim_project/tests/character_schema.rs` — Task 03: 13 tests (valid UUIDs, missing/cyclic bone, zero segment, duplicate ownership, reversed keys, bad solver params, wrong foot, pre-feature round-trip, complete fixture, weighted-skin validation)
 - `crates/anim_project/src/scene.rs` — Added `characters: BTreeMap<NodeId, CharacterBinding>` field to `SceneData`
 - `crates/anim_project/src/schema/mod.rs` — Exports character types; validator calls `CharacterBinding::validate`
-- `crates/anim_commands/src/commands/character.rs` — Task 04: 8 commands (`SetCharacterBinding`, `SetBoneControl`, `SetIkTarget`, `SetIkFkBlend`, `SetContactLock`, `SetRootTransform`, `AddSocket`, `RemoveSocket`)
+- `crates/anim_commands/src/commands/character.rs` — Task 04: 9 commands (`SetCharacterBinding`, `SetBoneControl`, `SetIkTarget`, `RemoveIkTarget`, `SetIkFkBlend`, `SetContactLock`, `SetRootTransform`, `AddSocket`, `RemoveSocket`)
 - `crates/anim_commands/src/commands/mod.rs` — Exposes `character` module
-- `crates/anim_commands/src/command.rs` — Added 8 command variants with `deny_unknown_fields`
-- `crates/anim_commands/src/registry.rs` — Dispatch for 8 character command types
+- `crates/anim_commands/src/command.rs` — Added 9 command variants with `deny_unknown_fields`
+- `crates/anim_commands/src/registry.rs` — Dispatch for 9 character command types
 - `crates/anim_commands/src/lib.rs` — Added `From<anim_project::ProjectError>` for `CommandError`
-- `crates/anim_commands/tests/character_commands.rs` — 9 acceptance tests (all pass)
+- `crates/anim_commands/tests/character_commands.rs` — 10 acceptance tests, including skinned-binding registry/undo/redo and invalid rejection
 - `crates/anim_character/src/face/stage.rs` — Updated to use `anim_project::schema::face_blink::FaceStreamState` directly
 - `crates/anim_character/Cargo.toml` — Removed `anim_sim` dependency
 - `crates/anim_character/tests/face_stage.rs` — Added invariant test `the_normal_dependency_graph_does_not_reach_anim_sim`
@@ -584,20 +613,21 @@ sections above predate the WP23 face line, so these entries are the delta it lan
 - `crates/anim_combat/tests/combat_truth.rs` — Added invariant test `the_normal_dependency_graph_does_not_reach_anim_sim`
 - `crates/anim_sim/src/state.rs` — Moved `FaceStreamState`, `VERSION`, `verify_blink_stream` to `anim_project`; re-exports via `pub use`
 
-### Added by WP23 Blueprint Tasks 05–09 (2026-11-23)
+### Added by WP23 Blueprint Tasks 05–09 (2026-11-23–24)
 
-- `crates/anim_character/src/ik/mod.rs` — Task 05: `solve_full_body` (scratch solve, blend, terminal orientation, owner-root compose, socket resolve); `ik_truth` 16 + `ik_stubs` 2 tests; 4 solver kinds
+- `crates/anim_character/src/ik/mod.rs` — Task 05: `solve_full_body` (scratch solve, blend, terminal orientation, owner-root compose, socket resolve); `ik_truth` 18 + `ik_stubs` 2 tests; 4 solver kinds
 - `crates/anim_character/src/ik/two_bone.rs` — Task 05: analytic two-bone IK with limit conflict reporting, pole sources (Fixed/Bone/AuthoredSign)
 - `crates/anim_character/src/ik/fabrik.rs` — Task 05: FABRIK with separate position/orientation tolerance
 - `crates/anim_character/src/ik/ccd.rs` — Task 05: CCD with gain and per-iteration limit enforcement
 - `crates/anim_character/src/ik/jacobian.rs` — Task 05: Jacobian DLS with lambda, singular eps, max delta
 - `crates/anim_character/src/ik/switch.rs` — Task 05: `blend_ik_fk`, `lerp_angle` (half-open [-π, π))
-- `crates/anim_character/src/motion/mod.rs` — Task 06: `GroundPlane`, `GroundContact`, `ContactLock`, `LockRelease`, `stabilize_contacts` (bounded pelvis); `ground_contact` 11 tests
+- `crates/anim_character/src/motion/mod.rs` — Task 06: `GroundPlane`, `GroundContact`, `ContactLock`, `LockRelease`, `stabilize_contacts` (bounded pelvis); `ground_contact` 12 tests
 - `crates/anim_character/src/types.rs` — Task 05/07: `CharacterState.seed_from_worlds` (local = inverse(rest) × inverse(parentWorld) × pivotWorld); `CharacterState`, `ResolvedCharacter`, `RootTransform`
 - `crates/anim_character/src/pose/mod.rs` — Task 05: `invert_affine`, `matrix_to_world_transform_with_depth`, `fk_eval_world`, row-major `Matrix3`, TRS arithmetic
 - `crates/anim_sim/src/stages/character.rs` — Task 07: `CompiledCharacter`, `compile_character`, `solve_frame`, `CharacterFrame` (world_affines), `compile_all`
-- `crates/anim_sim/src/step.rs` — Task 07: character solve at 4.5 in tick loop, evaluates snapshot for seeding
+- `crates/anim_sim/src/step.rs` — Task 07: character solve at canonical ticks, evaluates snapshot for seeding
 - `crates/anim_sim/src/state.rs` — Task 07: `initial_state` solves tick 0 with snapshot
+- `crates/anim_sim/tests/character_replay.rs` — Task 07: 7 tests covering tick-zero pose, cold/warm-up/seek/checkpoint parity, legacy bytes and solved depth
 - `crates/anim_render/src/draw_bones.rs` — Task 08: `rigid_attachment`, `character_affine_to_mat4`, `apply_character_attachments`; `apply_face_deform`
 - `crates/anim_export/src/execution.rs` — Task 08: applies attachments after `extract_frame_with_camera`, before face deform/cel
 - `crates/anim_headless/tests/rig_pixel.rs` — Task 08: decoded-pixel acceptance test + plant proof (disable sim lookup → marker identical 23.5/23.5 → fails)
@@ -606,7 +636,7 @@ sections above predate the WP23 face line, so these entries are the delta it lan
 - `crates/anim_headless/tests/export_pipeline.rs` — Task 09: 120-frame 1080p production export, six decoded review frames, exact frame-86 range mapping, and a binding-removal pixel control
 - `benchmarks/scenes/level3_walk_jump_landing/manifest.json` — Task 09: scene counts (nodes=53, tracks=207, events=0), resource_counts (bones=15, contact_spans=10, airborne_target_keys=384), review frames
 
-### Added by WP23 Blueprint Task 10 (2026-11-23)
+### Added by WP23 Blueprint Task 10 (2026-11-24)
 
 - `crates/anim_project/src/schema/combat.rs` — Task 10: `CombatData` schema (weapons, grips, sequences, tracks, proposals); full validation; wire types mirror `anim_combat` types
 - `crates/anim_project/src/schema/mod.rs` — Task 10: exports combat types; validator calls `CombatData::validate`
@@ -619,7 +649,70 @@ sections above predate the WP23 face line, so these entries are the delta it lan
 - `crates/anim_combat/src/wire.rs` — Task 10: project-to-domain load adapter used by simulation compile
 - `crates/anim_combat/tests/wire_adapter.rs` — Task 10: full operand parity and runtime-flag reset tests
 
-### Added by WP23 Blueprint Task 12
+### Added by WP23 Blueprint Task 11 (2026-11-24)
+
+- `crates/anim_combat/src/combat/timeline.rs` — `CompiledTimeline::compile` v4: exact frame-unit timing links, half-open intervals, once-only triggers, canonical occurrence IDs and transition enforcement
+- `crates/anim_combat/src/combat/ordering.rs` — canonical trigger/interval ordering
+- `crates/anim_combat/src/weapon/actions.rs` — record-aware weapon state transitions
+- `crates/anim_combat/tests/combat_truth.rs` — 23 tests, including window-membership and participant/entity source plants
+
+### Added by WP23 Blueprint Task 12 (2026-11-24)
 
 - `crates/anim_sim/src/stages/combat.rs` — Compiles saved choreography and samples character reactions, prop transforms, off-hand IK and separation on the simulation clock.
-- `crates/anim_sim/tests/combat_replay.rs` — Exercises combat through the fixed-step, checkpoint, seek and export warm-up paths.
+- `crates/anim_sim/tests/combat_replay.rs` — 14 tests covering combat through fixed-step, checkpoint, seek, export warm-up, prop trails and checkpoint trail-policy hashing.
+
+### Added by WP23 Blueprint Task 13 (2026-11-24)
+
+- `crates/anim_sim/src/events.rs` — contact audio/effect schedule compilation, exact subframe audio and ceiling-tick effect ownership
+- `crates/anim_scene/src/events.rs` — contact-audio merge/deduplication
+- `crates/anim_sim/src/particles.rs` — posed contact-effect spawning
+- `crates/anim_export/src/execution.rs` — contact audio/effects in full and partial exports
+- `crates/anim_headless/tests/export_pipeline.rs` — contact-cue subrange parity, exact PCM onset and missing-asset refusal
+
+### Added by WP23 Blueprint Task 14 (2026-11-24; repair uncommitted)
+
+- `crates/anim_combat/src/weapon/trail.rs` — rate-aware trail sampling, speed width, age fade and tick-rate agreement
+- `crates/anim_sim/src/stages/combat.rs` — bounded tip history, detach/gap clearing and trail extraction
+- `crates/anim_render/src/trail.rs` — beveled ribbon geometry, packed GPU buffers and allocator records
+- `crates/anim_render/src/{draw_list.rs,device.rs,passes/ordered_2d.rs}` — reserved trail draw key and sorted indexed submission
+- `crates/anim_vfx/src/stylized/sword_trail.rs` — bounded bevel tessellation
+- `crates/anim_headless/tests/export_pipeline.rs` — curve/occluder/disabled/grip-shift/warm-up proof
+
+### Added by WP23 Blueprint Task 15 (2026-11-24; repairs uncommitted)
+
+- `crates/anim_project/src/schema/skin.rs` — versioned weighted mesh, inverse binds, validation and canonical weight tolerance
+- `crates/anim_project/src/schema/character.rs` — optional `skins` map; missing entries remain rigid
+- `crates/anim_commands/tests/character_commands.rs` — skinned binding registry/undo/redo and invalid rejection
+- `crates/anim_render/src/skinning.rs` — CPU linear-blend reference, depth deltas, full-geometry topology version, mesh packing and GPU buffers
+- `crates/anim_render/tests/skin_reference.rs` — 11 numerical/history/packing tests
+- `crates/anim_character/src/{pose/mod.rs,types.rs}` — FK depth accumulation and rest-depth-cancelling authored seed
+- `crates/anim_sim/tests/character_replay.rs` — solved-depth reconstruction test
+- `crates/anim_render/src/draw_bones.rs` and `crates/anim_export/src/execution.rs` — shared mesh/rigid perspective depth-delta convention
+
+
+### WP23 Blueprint Tasks 16–19 (2026-11-25)
+
+- `crates/anim_render/src/skinning.rs` — weighted mesh submission, stable atlas coordinates, bounded buffers, and previous positions for motion.
+- `crates/anim_headless/tests/export_pipeline.rs` — decoded checker and trimmed-cloak exports, plus face fade endpoints and range parity.
+- `crates/anim_render/tests/support/weighted_mesh.rs` — GPU buffer reuse, allocation refusal, seek, resize, and painter-order coverage.
+- `crates/anim_scene/src/face_cel_override.rs` and `crates/anim_render/src/face_draw.rs` — exact fade sampling and full or masked linear-HDR compositing.
+
+### WP23 Blueprint Tasks 20–23 (2026-11-25)
+
+- [Authored camera sampler and movement input](crates/anim_camera/src/authored.rs) — track sampling, saved movement and shot-board adaptation, and evaluated camera matrices paired with optics.
+- [Evaluated movement controller](crates/anim_camera/src/movement/evaluated.rs) — solved subject inputs, exact shot time, protected channels, and replayable camera history.
+- [Obstacle resolution](crates/anim_camera/src/movement/obstructions.rs) — missing or empty geometry, ordered candidate selection, fallback, and diagnostics. The query math lives in [collision.rs](crates/anim_camera/src/movement/collision.rs) and [occlusion.rs](crates/anim_camera/src/movement/occlusion.rs).
+- [Camera movement schema](crates/anim_project/src/schema/camera.rs) — saved obstruction inputs and fallback, distinct missing and empty occluders, and zero aperture and shutter values.
+- [Typed optics](crates/anim_core/src/camera_optics.rs) and [movement publication](crates/anim_camera/src/movement/post_params.rs) — focus, shutter, motion history, and explicit preview effect levels.
+- [Render frame extraction](crates/anim_render/src/draw_list.rs) carries exact project position and optional camera optics. [VFX post ordering](crates/anim_vfx/src/post/order.rs) compares project positions directly.
+- [Render device](crates/anim_render/src/device.rs), [render targets](crates/anim_render/src/targets.rs), [ordered shader](crates/anim_render/src/shaders/ordered_2d.wgsl), and [post shader](crates/anim_render/src/shaders/post.wgsl) — optional depth and velocity attachments, generated geometry uniforms, and HDR focus and shutter passes.
+- [Preview quality policy](crates/anim_editor/src/preview_quality.rs) — editor effect levels map to full optics, shutter only, or optics off.
+- [Camera truth](crates/anim_camera/tests/camera_truth.rs), [movement and obstruction tests](crates/anim_camera/tests/movement.rs), and [camera-post GPU tests](crates/anim_render/tests/camera_post.rs) — verification from fixed-tick input to rendered pixels.
+
+### WP23 Blueprint Tasks 24–25 (2026-11-25)
+
+- [Desktop offscreen preview](crates/anim_app/src/preview.rs) and [export execution](crates/anim_export/src/execution.rs) use the shared playback session.
+- [Camera planner](crates/anim_camera/src/choreography/planner.rs) builds typed proposals and applies them through camera and shot-board commands.
+- [Saved camera plan and protected edits](crates/anim_project/src/schema/camera.rs) are part of the authored camera schema.
+- [Frame parity](crates/anim_playback/tests/frame_parity.rs), [choreography](crates/anim_camera/tests/choreography.rs), and [planner API tests](crates/anim_camera/tests/planner_surface.rs) cover replay, planning, persistence, and atomic edits.
+- Task 26 builds on the existing preview using the [editor session](crates/anim_editor/src/session.rs) and [transport](crates/anim_editor/src/transport.rs).

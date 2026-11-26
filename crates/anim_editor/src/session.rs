@@ -13,8 +13,8 @@ use crate::preview_quality::{PreviewQuality, PreviewQualityController};
 use crate::transport::EditorTransport;
 use crate::{CommandReceipt, CommandSink, EditorSnapshot, SnapshotReader};
 use anim_commands::{Command, CommandEnvelope, CommandError, CommandProcessor};
-use anim_core::Rational;
-use anim_project::{Easing, PropertyKey, PropertyValue};
+use anim_core::{Rational, Revision};
+use anim_project::{Easing, ProjectDocument, PropertyKey, PropertyValue};
 use std::sync::{Arc, Mutex};
 
 /// Versioned stroke property name on the target node (spec 19.3 ink.rs).
@@ -34,6 +34,10 @@ struct Inner {
     snapshot: Arc<EditorSnapshot>,
     /// Label of the last accepted transaction (display only).
     last_transaction_label: Option<String>,
+    /// Monotonically increasing counter invalidated on every document mutation
+    /// (apply, undo, redo). Consumers compare this against their cached value
+    /// to decide whether a playback session must be rebuilt.
+    playback_generation: u64,
 }
 
 /// The editor controller (spec 19.9: `handle_pointer`, `commit_stroke`,
@@ -70,6 +74,7 @@ impl EditorSession {
                 ink_setup: None,
                 snapshot,
                 last_transaction_label: None,
+                playback_generation: 0,
             }),
         }
     }
@@ -125,6 +130,7 @@ impl EditorSession {
             Ok(outcome) => {
                 inner.ink.mark_committed(spec.command_id)?;
                 inner.last_transaction_label = Some(outcome.transaction_label.clone());
+                inner.playback_generation += 1;
                 Self::publish(&mut inner);
                 Ok(Some(CommandReceipt {
                     command_id: spec.command_id,
@@ -236,6 +242,7 @@ impl EditorSession {
     pub fn undo(&self) -> Result<(), CommandError> {
         let mut inner = self.inner.lock().expect("session poisoned");
         inner.processor.undo()?;
+        inner.playback_generation += 1;
         Self::publish(&mut inner);
         Ok(())
     }
@@ -243,8 +250,30 @@ impl EditorSession {
     pub fn redo(&self) -> Result<(), CommandError> {
         let mut inner = self.inner.lock().expect("session poisoned");
         inner.processor.redo()?;
+        inner.playback_generation += 1;
         Self::publish(&mut inner);
         Ok(())
+    }
+
+    // ── Task 26: document and playback-generation accessors ──────────
+
+    /// Clone the current immutable document. The caller receives an owned
+    /// snapshot; the lock is held only for the clone and released before
+    /// any evaluation or GPU work.
+    pub fn document(&self) -> ProjectDocument {
+        self.inner.lock().expect("session poisoned").processor.document().clone()
+    }
+
+    /// Current document revision (cheap copy, no document clone).
+    pub fn revision(&self) -> Revision {
+        self.inner.lock().expect("session poisoned").processor.document().revision
+    }
+
+    /// Monotonic generation counter. Incremented on every apply, undo and
+    /// redo. Consumers compare this against their cached value to decide
+    /// whether a `PlaybackSession` must be rebuilt.
+    pub fn playback_generation(&self) -> u64 {
+        self.inner.lock().expect("session poisoned").playback_generation
     }
 
     /// Build ONE deterministic envelope from the pending commit spec. The
@@ -290,6 +319,7 @@ impl CommandSink for EditorSession {
         let command_id = command.command_id;
         let outcome = inner.processor.apply(command)?;
         inner.last_transaction_label = Some(outcome.transaction_label.clone());
+        inner.playback_generation += 1;
         Self::publish(&mut inner);
         Ok(CommandReceipt { command_id, new_revision: outcome.new_revision })
     }

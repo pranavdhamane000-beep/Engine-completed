@@ -275,6 +275,7 @@ impl CharacterState {
                 rotation,
                 scale: DVec2::new(sx, sy),
                 depth: pivot_world.depth
+                    - rest.depth
                     - (if let Some(parent_id) = bone.parent {
                         authored_world.get(&parent_id).map(|w| w.depth).unwrap_or(0.0)
                     } else {

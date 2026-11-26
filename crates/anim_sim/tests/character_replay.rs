@@ -7,7 +7,7 @@ use anim_project::schema::character::{
     BoneRest, CharacterBinding, CharacterBone, IkChainSpec, IkTargetKey, WireJointLimit,
     WirePoleSource, WireSolverKind, CHARACTER_SCHEMA_VERSION,
 };
-use anim_project::{NodeData, ProjectDocument, SceneData};
+use anim_project::{NodeData, ProjectDocument, PropertyTrack, PropertyValue, SceneData};
 use anim_sim::checkpoint::{encode_state, verify_checkpoint};
 use anim_sim::clock::SimTick;
 use anim_sim::mode::SimulationMode;
@@ -126,6 +126,30 @@ fn frame_zero_has_a_character_pose() {
     assert_eq!(frames.len(), 1);
     assert_eq!(frames[0].owner, NodeId::from_u128(OWNER));
     assert!(!frames[0].world_translations.is_empty());
+}
+
+#[test]
+fn solved_character_depth_reconstructs_authored_layer_with_rest_offsets() {
+    let mut doc = test_document();
+    let scene = doc.scenes.get_mut(&SceneId::from_u128(SCENE)).unwrap();
+    for (id, z) in [(OWNER, 1.0), (ROOT, 2.0), (B1, 3.0), (B2, 4.0), (EFF, 5.0)] {
+        scene.nodes.get_mut(&NodeId::from_u128(id)).unwrap().properties.insert(
+            anim_scene::hierarchy::PROPERTY_Z.into(),
+            PropertyTrack::new(Some(PropertyValue::Float(z))),
+        );
+    }
+    let binding = scene.characters.get_mut(&NodeId::from_u128(OWNER)).unwrap();
+    for (id, depth) in [(ROOT, 0.25), (B1, 0.5), (B2, 0.75), (EFF, 1.0)] {
+        binding.bones.get_mut(&NodeId::from_u128(id)).unwrap().rest.depth = depth;
+    }
+    let mut context =
+        SimulationContext::build(doc, SceneId::from_u128(SCENE), N as u64, 8).unwrap();
+    let state = context.initial().unwrap();
+    let frame = &state.character.unwrap()[0];
+    for (id, expected) in [(ROOT, 2.0), (B1, 3.0), (B2, 4.0), (EFF, 5.0)] {
+        let affine = frame.world_affines.iter().find(|(bone, _)| *bone == id).unwrap().1;
+        assert_eq!(affine[5], expected);
+    }
 }
 
 #[test]

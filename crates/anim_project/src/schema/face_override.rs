@@ -73,7 +73,11 @@ pub enum FaceCelLayer {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum FaceCelBlend {
     Replace,
-    CrossFade { frames: anim_core::Rational },
+    /// The duration of each ramp, measured in project frames. The entry and
+    /// exit ramps stay inside the authored range and can overlap on short ranges.
+    CrossFade {
+        frames: anim_core::Rational,
+    },
 }
 
 /// The lookup key of a face cel replacement.
@@ -194,10 +198,32 @@ pub struct FaceCelOverride {
 }
 
 impl FaceCelOverride {
-    /// Whether the override covers a frame.
+    /// Whether the override covers this exact position, including both ends.
     pub fn covers(&self, at: FramePos) -> bool {
-        let t = at.to_f64();
-        t >= self.range.0.to_f64() && t <= self.range.1.to_f64()
+        self.range.0 <= at && at <= self.range.1
+    }
+
+    /// Validate the saved range and any per-edge fade duration.
+    pub fn validate_timing(&self) -> Result<(), &'static str> {
+        let (start, end) = self.range;
+        for at in [start, end] {
+            let subframe = at.subframe();
+            if subframe.num() < 0 || subframe.num() >= subframe.den() {
+                return Err("range subframes must be in [0, 1)");
+            }
+        }
+        if start > end {
+            return Err("range start exceeds end");
+        }
+        if let FaceCelBlend::CrossFade { frames } = self.blend {
+            if frames.num() <= 0 {
+                return Err("cross-fade duration must be positive");
+            }
+            if start == end {
+                return Err("cross-fade needs a positive-length range");
+            }
+        }
+        Ok(())
     }
 }
 

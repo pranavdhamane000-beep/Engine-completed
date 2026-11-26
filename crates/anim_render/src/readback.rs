@@ -35,8 +35,12 @@ pub fn download_texture(
 
     let mut encoder = device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
+    let mut source = texture.as_image_copy();
+    if texture.format() == wgpu::TextureFormat::Depth32Float {
+        source.aspect = wgpu::TextureAspect::DepthOnly;
+    }
     encoder.copy_texture_to_buffer(
-        texture.as_image_copy(),
+        source,
         wgpu::TexelCopyBufferInfo {
             buffer: &target,
             layout: wgpu::TexelCopyBufferLayout {
@@ -97,7 +101,8 @@ pub fn block_bytes(format: wgpu::TextureFormat) -> crate::error::RenderResult<u3
         | wgpu::TextureFormat::Rgba8UnormSrgb
         | wgpu::TextureFormat::Rgba8Uint
         | wgpu::TextureFormat::Bgra8Unorm
-        | wgpu::TextureFormat::Bgra8UnormSrgb => Ok(4),
+        | wgpu::TextureFormat::Bgra8UnormSrgb
+        | wgpu::TextureFormat::Depth32Float => Ok(4),
         wgpu::TextureFormat::Rgba32Float | wgpu::TextureFormat::Rgba32Uint => Ok(16),
         other => {
             if let Some(size) = other.block_copy_size(None) {

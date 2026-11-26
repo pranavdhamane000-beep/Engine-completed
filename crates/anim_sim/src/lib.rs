@@ -45,6 +45,9 @@ pub use state::{
     SimulationContext, SimulationFrame, Spring, SpringBody, PARTICLE_HASH_DOMAIN,
     SIM_ALGORITHM_VERSION,
 };
-pub use step::{advance, prepare_export, step_once};
+pub use step::{
+    advance, advance_observed, prepare_export, prepare_export_observed, step_once,
+    TickObserver,
+};
 pub use steps::{vfx_step, VfxStepOutput};
 pub use vfx_state::VfxState;

@@ -14,7 +14,7 @@
 //! successful submission.
 
 use crate::camera::HistoryInvalidation;
-use crate::draw_list::{PreviousFrameState, RenderFrame};
+use crate::draw_list::{DrawItem, PreviousFrameState, RenderFrame};
 use crate::error::{RenderError, RenderResult};
 use crate::instance::{InstanceData, QUAD_VERTICES};
 use crate::memory::{MemoryError, MemoryManager};
@@ -24,8 +24,11 @@ use crate::passes::output;
 use crate::passes::post::{self, PostBinds, PostTextures};
 use crate::passes::transparent;
 use crate::passes::{PassContext, Pipelines, TargetViews};
+use crate::skinning::MeshKey;
 use crate::targets::{self, RenderTargets};
+use anim_core::Rational;
 use bytemuck::{Pod, Zeroable};
+use std::collections::{BTreeMap, BTreeSet};
 use wgpu::util::DeviceExt as _;
 
 /// Camera uniform: the 128-byte `{ current, previous }` block scene.wgsl
@@ -46,6 +49,15 @@ pub struct CameraBlock {
 
 unsafe impl Pod for CameraBlock {}
 unsafe impl Zeroable for CameraBlock {}
+
+/// Uniform for the optional sorted camera-geometry pass.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub struct CameraGeometryBytes {
+    pub previous: [[f32; 4]; 4],
+    pub positive_depth: [f32; 4],
+    pub history: [f32; 4],
+}
 
 /// WGSL `PostParams` twin: 16 bytes, four f32 at 0/4/8/12 (asserted against the
 /// parsed post.wgsl in `tests/wgsl_layout.rs`).
@@ -89,7 +101,7 @@ unsafe impl Zeroable for OutputParamsBytes {}
 ///      missing/renamed mirror fails the build LOUDLY; a drifted mirror
 ///      fails the frozen oracle and still cannot reach the GPU.
 pub mod wgsl_source {
-    use super::{CameraBlock, OutputParamsBytes, PostParamsBytes};
+    use super::{CameraBlock, CameraGeometryBytes, OutputParamsBytes, PostParamsBytes};
     use crate::instance::wgsl_gen::{emit_struct, WgslMember, WgslTy};
     use crate::instance::{alpha_kind, wgsl_corner_table, wgsl_instance_block};
 
@@ -97,6 +109,7 @@ pub mod wgsl_source {
     pub const SCENE: &str = include_str!("shaders/scene.wgsl");
     pub const ORDERED_2D: &str = include_str!("shaders/ordered_2d.wgsl");
     pub const TRANSPARENT: &str = include_str!("shaders/transparent.wgsl");
+    pub const FACE: &str = include_str!("shaders/face.wgsl");
     pub const POST: &str = include_str!("shaders/post.wgsl");
     pub const OUTPUT: &str = include_str!("shaders/output.wgsl");
 
@@ -106,6 +119,7 @@ pub mod wgsl_source {
         Scene,
         Ordered2D,
         Transparent,
+        Face,
         Post,
         Output,
     }
@@ -243,6 +257,35 @@ pub mod wgsl_source {
     }
 
     /// post.wgsl `PostParams` text from `PostParamsBytes`' measured layout.
+    pub fn camera_geometry() -> String {
+        use std::mem::{offset_of, size_of};
+        emit_struct(
+            "CameraGeometry",
+            "device::CameraGeometryBytes",
+            size_of::<CameraGeometryBytes>(),
+            &[
+                WgslMember {
+                    name: "previous",
+                    ty: WgslTy::Mat4x4F32,
+                    rust_offset: offset_of!(CameraGeometryBytes, previous),
+                    doc: None,
+                },
+                WgslMember {
+                    name: "positive_depth",
+                    ty: WgslTy::Vec4F32,
+                    rust_offset: offset_of!(CameraGeometryBytes, positive_depth),
+                    doc: None,
+                },
+                WgslMember {
+                    name: "history",
+                    ty: WgslTy::Vec4F32,
+                    rust_offset: offset_of!(CameraGeometryBytes, history),
+                    doc: None,
+                },
+            ],
+        )
+    }
+
     pub fn post_params() -> String {
         emit_struct(
             "PostParams",
@@ -359,6 +402,11 @@ pub mod wgsl_source {
                         text: camera_block_2d(),
                     },
                     GeneratedBlock {
+                        name: "CameraGeometry",
+                        is_struct: true,
+                        text: camera_geometry(),
+                    },
+                    GeneratedBlock {
                         name: "Instance2D",
                         is_struct: true,
                         text: wgsl_instance_block("Instance2D"),
@@ -392,6 +440,23 @@ pub mod wgsl_source {
                     },
                 ],
                 true,
+            ),
+            MainShader::Face => (
+                "anim_render.shader.face",
+                FACE,
+                vec![
+                    GeneratedBlock {
+                        name: "PostParams",
+                        is_struct: true,
+                        text: post_params(),
+                    },
+                    GeneratedBlock {
+                        name: "FS_CORNERS",
+                        is_struct: false,
+                        text: wgsl_corner_table("FS_CORNERS"),
+                    },
+                ],
+                false,
             ),
             MainShader::Post => (
                 "anim_render.shader.post",
@@ -529,6 +594,161 @@ impl RenderedScene {
     }
 }
 
+/// The kind of composite between two camera views. Kept next to the recipe so
+/// playback and the renderer share one vocabulary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SceneTransitionKind {
+    /// Uniform crossfade; `progress` is the incoming view's weight.
+    CrossFade,
+    /// Left-to-right hard edge at `progress`.
+    WipeLinear,
+    /// Hard circle growing from the centre; radius reaches the corners at 1.
+    WipeRadial,
+    /// Feathered circle growing from the centre.
+    WipeIris,
+}
+
+impl SceneTransitionKind {
+    /// Shader mode written to `p1` of the scene-blend uniform.
+    pub fn shader_mode(self) -> f32 {
+        match self {
+            Self::CrossFade => 0.0,
+            Self::WipeLinear => 1.0,
+            Self::WipeRadial => 2.0,
+            Self::WipeIris => 3.0,
+        }
+    }
+}
+
+/// One two-shot transition sample in exact project frames.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SceneTransition {
+    pub kind: SceneTransitionKind,
+    pub progress: Rational,
+}
+
+impl SceneTransition {
+    /// Normalised progress as uploaded. Endpoints are pinned by the shader.
+    pub fn progress_f32(self) -> f32 {
+        self.progress.to_f64().clamp(0.0, 1.0) as f32
+    }
+}
+
+/// The second camera view of a transition: its own solved world, its own
+/// previous-frame history and an optional face replacement.
+pub struct SecondShot<'a> {
+    pub frame: &'a RenderFrame,
+    pub alternate: Option<(Vec<DrawItem>, Rational)>,
+    pub transition: SceneTransition,
+}
+
+/// One evaluated frame with either its original draws or a second draw list
+/// to composite into the common post chain. Both lists share the pose,
+/// geometry, camera and timeline sample.
+pub struct FrameRenderRecipe<'a> {
+    frame: &'a RenderFrame,
+    alternate: Option<(Vec<DrawItem>, Rational)>,
+    second: Option<SecondShot<'a>>,
+}
+
+impl<'a> FrameRenderRecipe<'a> {
+    pub fn single(frame: &'a RenderFrame) -> Self {
+        Self { frame, alternate: None, second: None }
+    }
+
+    /// A face A/B blend inside one camera view.
+    pub fn blend(
+        frame: &'a RenderFrame,
+        replacement: Vec<DrawItem>,
+        weight: Rational,
+    ) -> RenderResult<Self> {
+        validate_weight(weight, "scene blend weight")?;
+        Ok(Self {
+            frame,
+            alternate: (!weight.is_zero()).then_some((replacement, weight)),
+            second: None,
+        })
+    }
+
+    /// Two camera views with a transition. Each view may carry its own face
+    /// blend, which the renderer schedules through scratch targets so no pass
+    /// reads and writes the same texture.
+    #[allow(clippy::too_many_arguments)]
+    pub fn two_shot(
+        outgoing: &'a RenderFrame,
+        outgoing_face: Option<(Vec<DrawItem>, Rational)>,
+        incoming: &'a RenderFrame,
+        incoming_face: Option<(Vec<DrawItem>, Rational)>,
+        transition: SceneTransition,
+    ) -> RenderResult<Self> {
+        if let Some((_, weight)) = &outgoing_face {
+            validate_weight(*weight, "outgoing face blend weight")?;
+        }
+        if let Some((_, weight)) = &incoming_face {
+            validate_weight(*weight, "incoming face blend weight")?;
+        }
+        validate_weight(transition.progress, "transition progress")?;
+        Ok(Self {
+            frame: outgoing,
+            alternate: outgoing_face.filter(|(_, weight)| !weight.is_zero()),
+            second: Some(SecondShot {
+                frame: incoming,
+                alternate: incoming_face.filter(|(_, weight)| !weight.is_zero()),
+                transition,
+            }),
+        })
+    }
+}
+
+fn validate_weight(weight: Rational, what: &str) -> RenderResult<()> {
+    if weight.num() < 0 || weight.num() > weight.den() {
+        return Err(RenderError::InvalidSnapshot(format!("{what} must lie in [0, 1]")));
+    }
+    Ok(())
+}
+
+struct RegisteredCameraGeometry {
+    targets: targets::CameraGeometryTargets,
+    record: crate::memory::resource::ResourceId,
+}
+
+struct SceneBlendTargets {
+    views: [wgpu::TextureView; 2],
+    record: crate::memory::resource::ResourceId,
+}
+
+/// Four HDR scratch colors for a two-shot frame: the composite is built here
+/// before the single post chain sees `scene_hdr`.
+struct TwoShotTargets {
+    colors: [wgpu::Texture; 4],
+    views: [wgpu::TextureView; 4],
+    record: crate::memory::resource::ResourceId,
+}
+
+/// Remember exactly which draws differ between the two branches, so a
+/// dominance change invalidates their velocity without disrupting other art.
+struct SceneBranchHistory {
+    scene: anim_core::SceneId,
+    revision: anim_core::Revision,
+    alternate: bool,
+    divergent: BTreeSet<MeshKey>,
+}
+
+fn draw_key(item: &DrawItem) -> MeshKey {
+    MeshKey { entity: item.entity, draw_index: item.draw_index }
+}
+
+fn divergent_draws(base: &[DrawItem], replacement: &[DrawItem]) -> BTreeSet<MeshKey> {
+    let base: BTreeMap<_, _> = base.iter().map(|item| (draw_key(item), item)).collect();
+    let replacement: BTreeMap<_, _> =
+        replacement.iter().map(|item| (draw_key(item), item)).collect();
+    base.keys()
+        .chain(replacement.keys())
+        .filter(|key| base.get(key) != replacement.get(key))
+        .copied()
+        .collect()
+}
+
 /// The WP06 renderer session. Targets and pipelines are owned here;
 /// the `Device`/`Queue` are borrowed per call (D-11).
 pub struct Renderer {
@@ -536,6 +756,11 @@ pub struct Renderer {
     memory: MemoryManager,
     targets: RenderTargets,
     output: wgpu::Texture,
+    target_records: [crate::memory::resource::ResourceId; 7],
+    scene_blend_targets: Option<SceneBlendTargets>,
+    two_shot_targets: Option<TwoShotTargets>,
+    camera_geometry: Option<RegisteredCameraGeometry>,
+    branch_history: Option<SceneBranchHistory>,
     output_format: wgpu::TextureFormat,
     generation: u64,
     /// Bookkeeping the caller seeds/reads for pure extraction.
@@ -549,6 +774,9 @@ pub struct Renderer {
     mesh_buffers: Option<crate::skinning::GpuMeshBuffers>,
     // post chain params (constant-sized uniforms, rewritten per frame)
     params_motion: ParamsUniform,
+    params_focus: ParamsUniform,
+    params_shutter: ParamsUniform,
+    params_scene_blend: ParamsUniform,
     params_bloom_bright: ParamsUniform,
     params_bloom_v: ParamsUniform,
     params_bloom_combine: ParamsUniform,
@@ -691,6 +919,12 @@ pub enum InternalTarget {
     Normal,
     /// Screen-space velocity xy + validity z (reserved w = 0).
     Velocity,
+    /// Positive distance from the camera eye for visible artwork.
+    CameraDistance,
+    /// Camera-aware ordered velocity and validity from the geometry pass.
+    CameraVelocity,
+    /// Current depth from the selected non-color branch.
+    Depth,
     /// Post ping-pong slot 0 (post-grade state ends in slot 1 for the
     /// default chain).
     Post0,
@@ -772,19 +1006,32 @@ impl Renderer {
         // Memory manager: starts with defaults; caller may inject
         // policy/telemetry via memory mutator methods after creation.
         let mut memory = MemoryManager::new();
-        register_renderer_resources(
-            &mut memory,
-            &targets,
-            &output,
-            &camera_buffer,
-            &instance_buffer,
-        )
-        .map_err(|e| e.to_render_error())?;
+        let target_records = register_render_targets(&mut memory, &targets, &output)
+            .map_err(|error| error.to_render_error())?;
+        register_renderer_resource(&mut memory, "camera_uniform", camera_buffer.size())
+            .map_err(|error| error.to_render_error())?;
+        register_renderer_resource(&mut memory, "instance_storage", instance_buffer.size())
+            .map_err(|error| error.to_render_error())?;
 
         let params_motion = ParamsUniform::new(
             device,
             &pipelines.post.params_layout,
             "anim_render.params.motion",
+        );
+        let params_focus = ParamsUniform::new(
+            device,
+            &pipelines.post.params_layout,
+            "anim_render.params.focus",
+        );
+        let params_shutter = ParamsUniform::new(
+            device,
+            &pipelines.post.params_layout,
+            "anim_render.params.shutter",
+        );
+        let params_scene_blend = ParamsUniform::new(
+            device,
+            &pipelines.post.params_layout,
+            "anim_render.params.scene_blend",
         );
         let params_bloom_bright = ParamsUniform::new(
             device,
@@ -822,6 +1069,11 @@ impl Renderer {
             memory,
             targets,
             output,
+            target_records,
+            scene_blend_targets: None,
+            two_shot_targets: None,
+            camera_geometry: None,
+            branch_history: None,
             output_format: config.output_format,
             generation: 0,
             frame_state: PreviousFrameState::fresh(),
@@ -837,6 +1089,9 @@ impl Renderer {
             trail_buffers: None,
             mesh_buffers: None,
             params_motion,
+            params_focus,
+            params_shutter,
+            params_scene_blend,
             params_bloom_bright,
             params_bloom_v,
             params_bloom_combine,
@@ -892,6 +1147,19 @@ impl Renderer {
             InternalTarget::SceneHdr => &self.targets.scene_hdr,
             InternalTarget::Normal => &self.targets.normal,
             InternalTarget::Velocity => &self.targets.velocity,
+            InternalTarget::CameraDistance | InternalTarget::CameraVelocity => {
+                let geometry = self.camera_geometry.as_ref().ok_or_else(|| {
+                    RenderError::InvalidGraph(
+                        "camera geometry has not been rendered".into(),
+                    )
+                })?;
+                if target == InternalTarget::CameraDistance {
+                    &geometry.targets.distance
+                } else {
+                    &geometry.targets.velocity
+                }
+            }
+            InternalTarget::Depth => &self.targets.depth,
             InternalTarget::Post0 => &self.targets.post_hdr[0],
             InternalTarget::Post1 => &self.targets.post_hdr[1],
         };
@@ -1030,6 +1298,7 @@ impl Renderer {
     pub fn invalidate_history(&mut self, reason: &HistoryInvalidation) {
         self.frame_state.history.invalidate(reason);
         self.frame_state.invalidate_meshes();
+        self.branch_history = None;
     }
 
     /// Atomic resize (§15.8/§15.11): zero extents are REJECTED keeping
@@ -1045,8 +1314,8 @@ impl Renderer {
         let aspect = f64::from(extent.width) / f64::from(extent.height);
         let aspect_changed =
             (aspect - self.frame_state.viewport_aspect).abs() > f64::EPSILON * 1_000.0;
-        self.targets = RenderTargets::create(device, extent)?;
-        self.output = device.create_texture(&wgpu::TextureDescriptor {
+        let targets = RenderTargets::create(device, extent)?;
+        let output = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("anim_render.output"),
             size: extent,
             mip_level_count: 1,
@@ -1058,31 +1327,148 @@ impl Renderer {
                 | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
+        let submitted = self.memory.submitted_high();
+        if submitted > self.memory.completed_high() {
+            device.poll(wgpu::PollType::wait_indefinitely()).map_err(|error| {
+                RenderError::InvalidSnapshot(format!("resize completion: {error}"))
+            })?;
+            self.memory.on_completed(submitted);
+        }
+        let records = register_render_targets(&mut self.memory, &targets, &output)
+            .map_err(|error| error.to_render_error())?;
+        self.targets = targets;
+        self.output = output;
+        for id in std::mem::replace(&mut self.target_records, records) {
+            self.memory.retire_completed_resource(id);
+        }
+        if let Some(old) = self.scene_blend_targets.take() {
+            self.memory.retire_completed_resource(old.record);
+        }
+        if let Some(old) = self.two_shot_targets.take() {
+            self.memory.retire_completed_resource(old.record);
+        }
+        if let Some(old) = self.camera_geometry.take() {
+            self.memory.retire_completed_resource(old.record);
+        }
         self.generation = self.generation.wrapping_add(1);
         if aspect_changed {
             self.frame_state.viewport_aspect = aspect;
             self.frame_state.history.invalidate(&HistoryInvalidation::ProjectionChange);
         }
-        self.frame_state.history.invalidate(&HistoryInvalidation::TargetResize);
+        self.frame_state.history.target_generation = self.generation;
+        self.invalidate_history(&HistoryInvalidation::TargetResize);
 
-        // Re-register all GPU resources at the new extent (new textures
-        // = new residency; the old records are orphaned and will be
-        // evicted naturally by the memory manager's serial gating).
-        let instance_buffer =
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("anim_render.instances.placeholder"),
-                contents: bytemuck::bytes_of(&<InstanceData as Zeroable>::zeroed()),
-                usage: wgpu::BufferUsages::STORAGE,
-            });
-        register_renderer_resources(
-            &mut self.memory,
-            &self.targets,
-            &self.output,
-            &self.camera_buffer,
-            &instance_buffer,
-        )
-        .map_err(|e| e.to_render_error())?;
+        Ok(())
+    }
 
+    fn prepare_scene_blend_targets(&mut self, device: &wgpu::Device) -> RenderResult<()> {
+        if self.scene_blend_targets.is_some() {
+            return Ok(());
+        }
+        let extent = self.targets.extent;
+        let bytes = 2 * texture_bytes(extent, targets::format::SCENE_HDR);
+        let permit = self
+            .memory
+            .preflight_owned_allocation(bytes, crate::ResourcePriority::CurrentFrame)
+            .map_err(|error| error.to_render_error())?;
+        device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let colors = targets::create_blend_colors(device, extent);
+        if let Some(error) = pollster::block_on(device.pop_error_scope()) {
+            return Err(RenderError::OutOfMemory(error.to_string()));
+        }
+        let views = std::array::from_fn(|i| colors[i].create_view(&Default::default()));
+        let record = self
+            .memory
+            .register_resource(crate::memory::resource::ResourceRecord {
+                id: crate::memory::resource::ResourceId::PLACEHOLDER,
+                label: "scene_blend_hdr".into(),
+                bytes,
+                source: crate::ContentSource::Regenerable,
+                priority: crate::ResourcePriority::CurrentFrame,
+                last_used_serial: 0,
+                last_used_frame: 0,
+                resident: true,
+                locked: true,
+                reload_state: crate::memory::resource::ReloadState::Resident,
+            })
+            .map_err(|error| error.to_render_error())?;
+        permit.commit();
+        self.scene_blend_targets = Some(SceneBlendTargets { views, record });
+        Ok(())
+    }
+
+    /// Allocate the four HDR colors a two-shot frame needs. Kept separate from
+    /// `scene_blend_targets` so the historical two-texture `scene_blend_hdr`
+    /// allocation (and the test that pins it) is untouched.
+    fn prepare_two_shot_targets(&mut self, device: &wgpu::Device) -> RenderResult<()> {
+        if self.two_shot_targets.is_some() {
+            return Ok(());
+        }
+        let extent = self.targets.extent;
+        let bytes = 4 * texture_bytes(extent, targets::format::SCENE_HDR);
+        let permit = self
+            .memory
+            .preflight_owned_allocation(bytes, crate::ResourcePriority::CurrentFrame)
+            .map_err(|error| error.to_render_error())?;
+        device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let colors = targets::create_two_shot_colors(device, extent);
+        if let Some(error) = pollster::block_on(device.pop_error_scope()) {
+            return Err(RenderError::OutOfMemory(error.to_string()));
+        }
+        let views = std::array::from_fn(|i| colors[i].create_view(&Default::default()));
+        let record = self
+            .memory
+            .register_resource(crate::memory::resource::ResourceRecord {
+                id: crate::memory::resource::ResourceId::PLACEHOLDER,
+                label: "two_shot_hdr".into(),
+                bytes,
+                source: crate::ContentSource::Regenerable,
+                priority: crate::ResourcePriority::CurrentFrame,
+                last_used_serial: 0,
+                last_used_frame: 0,
+                resident: true,
+                locked: true,
+                reload_state: crate::memory::resource::ReloadState::Resident,
+            })
+            .map_err(|error| error.to_render_error())?;
+        permit.commit();
+        self.two_shot_targets = Some(TwoShotTargets { colors, views, record });
+        Ok(())
+    }
+
+    fn prepare_camera_geometry(&mut self, device: &wgpu::Device) -> RenderResult<()> {
+        if self.camera_geometry.is_some() {
+            return Ok(());
+        }
+        let extent = self.targets.extent;
+        let bytes = texture_bytes(extent, targets::format::CAMERA_DISTANCE)
+            + texture_bytes(extent, targets::format::VELOCITY);
+        let permit = self
+            .memory
+            .preflight_owned_allocation(bytes, crate::ResourcePriority::CurrentFrame)
+            .map_err(|error| error.to_render_error())?;
+        device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let targets = targets::CameraGeometryTargets::create(device, extent);
+        if let Some(error) = pollster::block_on(device.pop_error_scope()) {
+            return Err(RenderError::OutOfMemory(error.to_string()));
+        }
+        let record = self
+            .memory
+            .register_resource(crate::memory::resource::ResourceRecord {
+                id: crate::memory::resource::ResourceId::PLACEHOLDER,
+                label: "camera_geometry".into(),
+                bytes,
+                source: crate::ContentSource::Regenerable,
+                priority: crate::ResourcePriority::CurrentFrame,
+                last_used_serial: 0,
+                last_used_frame: 0,
+                resident: true,
+                locked: true,
+                reload_state: crate::memory::resource::ReloadState::Resident,
+            })
+            .map_err(|error| error.to_render_error())?;
+        permit.commit();
+        self.camera_geometry = Some(RegisteredCameraGeometry { targets, record });
         Ok(())
     }
 
@@ -1095,7 +1481,107 @@ impl Renderer {
         queue: &wgpu::Queue,
         frame: &RenderFrame,
     ) -> RenderResult<RenderedScene> {
+        self.render_recipe(device, queue, &FrameRenderRecipe::single(frame))
+    }
+
+    pub fn render_recipe(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        recipe: &FrameRenderRecipe<'_>,
+    ) -> RenderResult<RenderedScene> {
         use crate::trail::{GpuTrailBuffers, PackedTrails};
+        let frame = recipe.frame;
+        let two_shot = recipe.second.is_some();
+        let alternate =
+            recipe.alternate.as_ref().map(|(items, weight)| (items.as_slice(), *weight));
+        let blend = if two_shot {
+            None
+        } else {
+            alternate.filter(|&(_, weight)| weight.num() < weight.den())
+        };
+        // A two-shot frame commits the DOMINANT view's history (the view drawn
+        // last, whose depth/velocity the post chain reads).
+        let incoming_dominant = recipe.second.as_ref().is_some_and(|second| {
+            let progress = second.transition.progress;
+            progress.num() >= progress.den() - progress.num()
+        });
+        let alternate_owns_history = if two_shot {
+            false
+        } else {
+            alternate.is_some_and(|(_, weight)| weight.num() > weight.den() / 2)
+        };
+        let base = frame.items.as_slice();
+        let dominant = if alternate_owns_history {
+            alternate.expect("alternate is dominant").0
+        } else {
+            base
+        };
+        let next_history = if two_shot {
+            let second = recipe.second.as_ref().expect("two shot");
+            let dominant_frame = if incoming_dominant { second.frame } else { frame };
+            SceneBranchHistory {
+                scene: dominant_frame.scene_id,
+                revision: dominant_frame.revision,
+                alternate: false,
+                divergent: BTreeSet::new(),
+            }
+        } else {
+            SceneBranchHistory {
+                scene: frame.scene_id,
+                revision: frame.revision,
+                alternate: alternate_owns_history,
+                divergent: alternate
+                    .map_or_else(BTreeSet::new, |(items, _)| divergent_draws(base, items)),
+            }
+        };
+        let invalid_velocity = self
+            .branch_history
+            .as_ref()
+            .filter(|previous| {
+                self.frame_state.history.valid
+                    && !frame.cut
+                    && previous.scene == frame.scene_id
+                    && previous.revision == frame.revision
+                    && previous.alternate != alternate_owns_history
+            })
+            .map(|previous| {
+                previous
+                    .divergent
+                    .union(&next_history.divergent)
+                    .copied()
+                    .collect::<BTreeSet<_>>()
+            });
+
+        let settings = crate::passes::post_chain::resolve_render_post_settings(
+            frame.quality,
+            &self.post_requests,
+            frame.position,
+        )?;
+        let history_valid = !frame.cut
+            && self.frame_state.history.valid
+            && self.branch_history.as_ref().is_some_and(|branch| {
+                branch.scene == frame.scene_id && branch.revision == frame.revision
+            });
+        let mut camera_plan = crate::passes::post_chain::resolve_camera_post(
+            settings,
+            frame.quality,
+            if two_shot { None } else { frame.camera_post },
+            history_valid && !two_shot,
+        )?;
+        if two_shot {
+            // Each view has already run its own motion passes before the HDR blend.
+            camera_plan.use_pinned_motion = false;
+        }
+        if camera_plan.geometry_needed() {
+            self.prepare_camera_geometry(device)?;
+        }
+        if blend.is_some() {
+            self.prepare_scene_blend_targets(device)?;
+        }
+        if two_shot {
+            self.prepare_two_shot_targets(device)?;
+        }
         let trails = PackedTrails::build(frame, device.limits().max_buffer_size)?;
         GpuTrailBuffers::upload(
             &mut self.trail_buffers,
@@ -1104,28 +1590,18 @@ impl Renderer {
             queue,
             &mut self.memory,
         )?;
-        let meshes =
-            crate::skinning::PackedMeshes::build(frame, device.limits().max_buffer_size)?;
-        crate::skinning::GpuMeshBuffers::upload(
+        let geometry_items = if blend.is_some() { base } else { dominant };
+        let meshes = crate::skinning::PackedMeshes::build_for_items(
+            frame,
+            geometry_items,
+            device.limits().max_buffer_size,
+        )?;
+        crate::skinning::GpuMeshBuffers::prepare(
             &mut self.mesh_buffers,
             &meshes,
             device,
-            queue,
             &mut self.memory,
         )?;
-        // ---- 1. instance upload (sorted order = slot order) ----
-        // Items with artwork get the textured twin; everything else takes the
-        // exact path it took before this slice, which is what keeps the pinned
-        // G5 goldens byte-identical while artwork exists at all.
-        let instances: Vec<InstanceData> = frame
-            .items
-            .iter()
-            .map(|item| match item.asset.and_then(|a| self.atlas_uv_for(a)) {
-                Some(uv) => InstanceData::from_item_textured(item, uv),
-                None => InstanceData::from_item(item),
-            })
-            .collect();
-
         // ---- 2. camera uniform ----
         let camera = CameraBlock {
             current: crate::instance::to_cols(frame.camera.current_view_proj),
@@ -1133,22 +1609,7 @@ impl Renderer {
         };
         queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&camera));
 
-        // ---- 3. post settings + params ----
-        // ADR-0022 item 19: the pass ENABLING (settings) and the
-        // Export-vs-Preview quality contract now reach pixels through
-        // resolve_render_post_settings, driven by the requests the
-        // renderer carries (set via set_post_requests; empty in the
-        // pinned-G5 goldens so they stay byte-identical). The NUMERIC
-        // post profile stays §15.7-pinned (graph::PINNED_POST_PROFILE)
-        // rather than scattered literals; authored per-request numbers
-        // are refused typed upstream, not silently dropped.
-        let at = anim_core::FramePos::new(frame.tick.0, anim_core::Rational::zero())
-            .map_err(|e| RenderError::InvalidGraph(format!("tick position: {e}")))?;
-        let settings = crate::passes::post_chain::resolve_render_post_settings(
-            frame.quality,
-            &self.post_requests,
-            at,
-        )?;
+        self.write_camera_post_params(queue, &camera_plan);
         let profile = crate::graph::PINNED_POST_PROFILE;
         self.params_motion.write(
             queue,
@@ -1192,29 +1653,16 @@ impl Renderer {
         );
 
         // ---- 4. per-frame bind groups ----
-        let instance_buffer = if instances.is_empty() {
-            // An EMPTY storage binding still satisfies min_binding_size.
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("anim_render.instances.empty"),
-                contents: bytemuck::bytes_of(&<InstanceData as Zeroable>::zeroed()),
-                usage: wgpu::BufferUsages::STORAGE,
-            })
-        } else {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("anim_render.instances"),
-                contents: bytemuck::cast_slice(&instances),
-                usage: wgpu::BufferUsages::STORAGE,
-            })
-        };
         let _ = &self.quad; // vertex data is WGSL-const; buffer kept for future paths
-        let instance_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("anim_render.instances.bg"),
-            layout: &self.pipelines.scene.instances_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: instance_buffer.as_entire_binding(),
-            }],
-        });
+
+        // ---- 3.5 two-shot views ----
+        // Each view is its own submission, so the single camera uniform and the
+        // shared mesh/trail buffers are fully consumed before the next view
+        // rewrites them. Both results land in the two-shot colors; the pass
+        // below composites them into scene_hdr.
+        if two_shot {
+            self.draw_two_shot_views(device, queue, recipe, settings)?;
+        }
 
         let views = TargetViews::from_textures(&self.targets, &self.output);
 
@@ -1231,7 +1679,33 @@ impl Renderer {
             };
         }
 
+        let camera_geometry = camera_plan
+            .geometry_needed()
+            .then(|| self.camera_geometry_binds(device, frame, history_valid));
+        let focus_depth_bg = camera_plan.focus.map(|_| {
+            tex_bg!(
+                "anim_render.bg.focus.depth",
+                &self.pipelines.post.camera_distance_layout,
+                &camera_geometry.as_ref().expect("focus geometry").0
+            )
+        });
+        let shutter_velocity_bg = camera_plan.shutter_fraction.map(|_| {
+            tex_bg!(
+                "anim_render.bg.shutter.velocity",
+                &self.pipelines.post.tex_layout,
+                &camera_geometry.as_ref().expect("shutter geometry").1
+            )
+        });
         let post_binds = PostBinds {
+            optics: post::OpticalBinds {
+                focus: focus_depth_bg
+                    .as_ref()
+                    .map(|bg| (&self.params_focus.bind_group, bg)),
+                shutter: shutter_velocity_bg
+                    .as_ref()
+                    .map(|bg| (&self.params_shutter.bind_group, bg)),
+                use_pinned_motion: camera_plan.use_pinned_motion,
+            },
             params_motion: &self.params_motion.bind_group,
             params_bloom_bright: &self.params_bloom_bright.bind_group,
             params_bloom_v: &self.params_bloom_v.bind_group,
@@ -1306,33 +1780,141 @@ impl Renderer {
             label: Some("anim_render.frame"),
         });
 
-        // §16.7: assign submission serial, mark all frame-used resources.
-        let submission_serial = self.memory.begin_submission();
-        // All registered renderer resources are used every frame.
-        for (id, _) in self.memory.records() {
-            self.memory.mark_used(id, submission_serial, frame.tick.0 as u64);
-        }
-
         let mut main_log: Vec<crate::graph::MainPass> = Vec::with_capacity(5);
         let mut post_log: Vec<&'static str> = Vec::with_capacity(5);
 
-        {
+        let draw_scene = |items: &[DrawItem],
+                          color: &wgpu::TextureView,
+                          owns_geometry: bool,
+                          encoder: &mut wgpu::CommandEncoder,
+                          log: &mut Vec<crate::graph::MainPass>|
+         -> RenderResult<()> {
+            // Each branch uses its own sorted instance order and shares the
+            // immutable geometry buffers by draw identity.
+            let instances: Vec<_> = items
+                .iter()
+                .map(|item| {
+                    let mut instance =
+                        match item.asset.and_then(|asset| self.atlas_uv_for(asset)) {
+                            Some(uv) => InstanceData::from_item_textured(item, uv),
+                            None => InstanceData::from_item(item),
+                        };
+                    if invalid_velocity
+                        .as_ref()
+                        .is_some_and(|keys| keys.contains(&draw_key(item)))
+                    {
+                        instance.flags[2] = 0.0;
+                    }
+                    instance
+                })
+                .collect();
+            let empty = <InstanceData as Zeroable>::zeroed();
+            let bytes = if instances.is_empty() {
+                bytemuck::bytes_of(&empty)
+            } else {
+                bytemuck::cast_slice(&instances)
+            };
+            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("anim_render.instances"),
+                contents: bytes,
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+            let instance_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("anim_render.instances.bg"),
+                layout: &self.pipelines.scene.instances_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: buffer.as_entire_binding(),
+                }],
+            });
             let mut ctx = PassContext {
                 device,
                 pipeline_info: &self.pipelines,
                 camera_bg: &self.camera_bind_group,
                 atlas_bg: &self.atlas_bind_group,
                 instance_bg: &instance_bg,
-                views: &views,
-                items: &frame.items,
+                views: views.scene(color),
+                items,
                 instances: &instances,
                 trails: self.trail_buffers.as_ref().map(|buffers| (buffers, &trails)),
                 meshes: self.mesh_buffers.as_ref().map(|buffers| (buffers, &meshes)),
-                pass_log: &mut main_log,
+                pass_log: log,
             };
-            opaque::run(&mut ctx, &mut encoder)?;
-            ordered_2d::run(&mut ctx, &mut encoder)?;
-            transparent::run(&mut ctx, &mut encoder)?;
+            opaque::run(&mut ctx, encoder)?;
+            ordered_2d::run(&mut ctx, encoder)?;
+            transparent::run(&mut ctx, encoder)?;
+            if owns_geometry {
+                if let Some((distance, velocity, bg)) = camera_geometry.as_ref() {
+                    ordered_2d::run_camera_geometry(
+                        &mut ctx, encoder, distance, velocity, bg,
+                    )?;
+                }
+            }
+            Ok(())
+        };
+
+        if two_shot {
+            let transition = recipe.second.as_ref().expect("two shot").transition;
+            let colors = &self.two_shot_targets.as_ref().expect("two shot targets").views;
+            self.params_scene_blend.write(
+                queue,
+                PostParamsBytes {
+                    p0: transition.progress_f32(),
+                    p1: transition.kind.shader_mode(),
+                    p2: transition.progress_f32(),
+                    p3: 0.0,
+                },
+            );
+            let layout = &self.pipelines.post.tex_layout;
+            let outgoing_bg =
+                tex_bg!("anim_render.bg.two_shot.outgoing", layout, &colors[2]);
+            let incoming_bg =
+                tex_bg!("anim_render.bg.two_shot.incoming", layout, &colors[3]);
+            post::fs_pass(
+                &mut encoder,
+                "anim_render.pass.two_shot",
+                &self.pipelines.scene_blend,
+                &self.params_scene_blend.bind_group,
+                &outgoing_bg,
+                Some(&incoming_bg),
+                &views.scene_hdr,
+            );
+            main_log.push(crate::graph::MainPass::SceneBlend);
+        } else if let Some((replacement, weight)) = blend {
+            let [base_color, replacement_color] =
+                &self.scene_blend_targets.as_ref().expect("blend targets prepared").views;
+            // Shared depth/normal/velocity are cleared on each branch.
+            // Drawing the dominant branch last leaves its current values.
+            let base_pass = (base, base_color);
+            let replacement_pass = (replacement, replacement_color);
+            let order = if alternate_owns_history {
+                [base_pass, replacement_pass]
+            } else {
+                [replacement_pass, base_pass]
+            };
+            for (index, (items, color)) in order.into_iter().enumerate() {
+                draw_scene(items, color, index == 1, &mut encoder, &mut main_log)?;
+            }
+            self.params_scene_blend.write(
+                queue,
+                PostParamsBytes { p0: weight.to_f64() as f32, p1: 0.0, p2: 0.0, p3: 0.0 },
+            );
+            let layout = &self.pipelines.post.tex_layout;
+            let base_bg = tex_bg!("anim_render.bg.blend.base", layout, base_color);
+            let replacement_bg =
+                tex_bg!("anim_render.bg.blend.replacement", layout, replacement_color);
+            post::fs_pass(
+                &mut encoder,
+                "anim_render.pass.scene_blend",
+                &self.pipelines.scene_blend,
+                &self.params_scene_blend.bind_group,
+                &base_bg,
+                Some(&replacement_bg),
+                &views.scene_hdr,
+            );
+            main_log.push(crate::graph::MainPass::SceneBlend);
+        } else {
+            draw_scene(dominant, &views.scene_hdr, true, &mut encoder, &mut main_log)?;
         }
 
         let textures = PostTextures {
@@ -1363,6 +1945,17 @@ impl Renderer {
         );
 
         // ---- 6. submit + commit history ----
+        if !two_shot {
+            if let Some(buffers) = &mut self.mesh_buffers {
+                buffers.write(&meshes, queue);
+            }
+        }
+        let submission_serial = self.memory.begin_submission();
+        for (id, record) in self.memory.records() {
+            if record.resident {
+                self.memory.mark_used(id, submission_serial, frame.tick.0 as u64);
+            }
+        }
         queue.submit(Some(encoder.finish()));
         // §16.7 fence lifecycle: submission recorded.
         self.memory.on_submitted(submission_serial);
@@ -1374,7 +1967,16 @@ impl Renderer {
             .map_err(|e| RenderError::InvalidSnapshot(format!("completion poll: {e}")))?;
         self.memory.on_completed(submission_serial);
 
-        self.frame_state.record_successful_submission(frame, self.generation);
+        if two_shot {
+            let second = recipe.second.as_ref().expect("two shot");
+            let dominant_frame = if incoming_dominant { second.frame } else { frame };
+            self.frame_state.record_successful_submission(dominant_frame, self.generation);
+        } else if alternate_owns_history {
+            self.frame_state.record_rendered_items(frame, dominant, self.generation);
+        } else {
+            self.frame_state.record_successful_submission(frame, self.generation);
+        }
+        self.branch_history = Some(next_history);
 
         Ok(RenderedScene {
             texture: self.output.clone(),
@@ -1384,6 +1986,410 @@ impl Renderer {
             main_pass_log: main_log,
             post_log,
         })
+    }
+
+    /// Draw both views of a transition into the two-shot colors.
+    ///
+    /// Each view finishes its geometry and optical effects before the next
+    /// view can reuse those targets and uniforms.
+    fn draw_two_shot_views(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        recipe: &FrameRenderRecipe<'_>,
+        settings: crate::graph::PostSettings,
+    ) -> RenderResult<()> {
+        let second = recipe.second.as_ref().expect("two shot");
+        let progress = second.transition.progress;
+        let incoming_dominant = progress.num() >= progress.den() - progress.num();
+        let outgoing = (recipe.frame, recipe.alternate.as_ref(), 2usize);
+        let incoming = (second.frame, second.alternate.as_ref(), 3usize);
+        let order =
+            if incoming_dominant { [outgoing, incoming] } else { [incoming, outgoing] };
+        // `TextureView` is a cheap handle; cloning the four out of `self` is what
+        // lets `draw_one_view` take `&mut self`.
+        let colors =
+            self.two_shot_targets.as_ref().expect("two shot targets").views.clone();
+        for (frame, alternate, result) in order {
+            let plan = crate::passes::post_chain::resolve_camera_post(
+                settings,
+                frame.quality,
+                frame.camera_post,
+                !frame.cut,
+            )?;
+            if plan.geometry_needed() {
+                self.prepare_camera_geometry(device)?;
+            }
+            self.draw_one_view(device, queue, frame, alternate, &colors, result, &plan)?;
+            self.apply_view_optics(device, queue, frame, result, &plan)?;
+        }
+        Ok(())
+    }
+
+    /// One view of a transition, including its own face A/B blend.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_one_view(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &RenderFrame,
+        alternate: Option<&(Vec<DrawItem>, Rational)>,
+        colors: &[wgpu::TextureView; 4],
+        result: usize,
+        plan: &crate::passes::post_chain::CameraPostPlan,
+    ) -> RenderResult<()> {
+        let geometry = plan
+            .geometry_needed()
+            .then(|| self.camera_geometry_binds(device, frame, !frame.cut));
+        let base = frame.items.as_slice();
+        let (items, blend) = match alternate {
+            Some((replacement, weight))
+                if !weight.is_zero() && weight.num() < weight.den() =>
+            {
+                (replacement.as_slice(), Some(*weight))
+            }
+            // A full-weight replacement owns the view: draw only it.
+            Some((replacement, weight)) if !weight.is_zero() => {
+                (replacement.as_slice(), None)
+            }
+            _ => (base, None),
+        };
+        let Some(weight) = blend else {
+            return self.render_view_into(
+                device,
+                queue,
+                frame,
+                items,
+                &colors[result],
+                geometry.as_ref(),
+            );
+        };
+        // Base and replacement go to the scratch pair; the blend pass writes
+        // the view's result target, so no pass aliases its own input.
+        let replacement_dominates = weight.num() > weight.den() / 2;
+        let passes = if replacement_dominates {
+            [(base, &colors[0]), (items, &colors[1])]
+        } else {
+            [(items, &colors[1]), (base, &colors[0])]
+        };
+        for (index, (items, color)) in passes.into_iter().enumerate() {
+            self.render_view_into(
+                device,
+                queue,
+                frame,
+                items,
+                color,
+                if index == 1 { geometry.as_ref() } else { None },
+            )?;
+        }
+        self.params_scene_blend.write(
+            queue,
+            PostParamsBytes { p0: weight.to_f64() as f32, p1: 0.0, p2: 0.0, p3: 0.0 },
+        );
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("anim_render.two_shot.face"),
+        });
+        {
+            let layout = &self.pipelines.post.tex_layout;
+            let base_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("anim_render.bg.two_shot.face.base"),
+                layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&colors[0]),
+                }],
+            });
+            let replacement_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("anim_render.bg.two_shot.face.replacement"),
+                layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&colors[1]),
+                }],
+            });
+            post::fs_pass(
+                &mut encoder,
+                "anim_render.pass.two_shot.face",
+                &self.pipelines.scene_blend,
+                &self.params_scene_blend.bind_group,
+                &base_bg,
+                Some(&replacement_bg),
+                &colors[result],
+            );
+        }
+        self.submit_and_wait(device, queue, encoder, frame.tick.0 as u64)
+    }
+
+    /// Draw one draw list with its frame's camera into `color`, then submit and
+    /// wait. Used only by the two-shot path, where every pass must observe its
+    /// own uniform/buffer contents before the next pass rewrites them.
+    #[allow(clippy::too_many_arguments)]
+    fn render_view_into(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &RenderFrame,
+        items: &[DrawItem],
+        color: &wgpu::TextureView,
+        geometry: Option<&(wgpu::TextureView, wgpu::TextureView, wgpu::BindGroup)>,
+    ) -> RenderResult<()> {
+        use crate::trail::{GpuTrailBuffers, PackedTrails};
+        let trails = PackedTrails::build(frame, device.limits().max_buffer_size)?;
+        GpuTrailBuffers::upload(
+            &mut self.trail_buffers,
+            &trails,
+            device,
+            queue,
+            &mut self.memory,
+        )?;
+        let meshes = crate::skinning::PackedMeshes::build_for_items(
+            frame,
+            items,
+            device.limits().max_buffer_size,
+        )?;
+        crate::skinning::GpuMeshBuffers::prepare(
+            &mut self.mesh_buffers,
+            &meshes,
+            device,
+            &mut self.memory,
+        )?;
+        let camera = CameraBlock {
+            current: crate::instance::to_cols(frame.camera.current_view_proj),
+            previous: crate::instance::to_cols(frame.camera.previous_view_proj),
+        };
+        queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&camera));
+        let views = TargetViews::from_textures(&self.targets, &self.output);
+        let instances: Vec<InstanceData> = items
+            .iter()
+            .map(|item| match item.asset.and_then(|asset| self.atlas_uv_for(asset)) {
+                Some(uv) => InstanceData::from_item_textured(item, uv),
+                None => InstanceData::from_item(item),
+            })
+            .collect();
+        let empty = <InstanceData as Zeroable>::zeroed();
+        let bytes = if instances.is_empty() {
+            bytemuck::bytes_of(&empty)
+        } else {
+            bytemuck::cast_slice(&instances)
+        };
+        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("anim_render.two_shot.instances"),
+            contents: bytes,
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let instance_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("anim_render.two_shot.instances.bg"),
+            layout: &self.pipelines.scene.instances_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: buffer.as_entire_binding(),
+            }],
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("anim_render.two_shot.view"),
+        });
+        {
+            let mut log: Vec<crate::graph::MainPass> = Vec::new();
+            let mut ctx = PassContext {
+                device,
+                pipeline_info: &self.pipelines,
+                camera_bg: &self.camera_bind_group,
+                atlas_bg: &self.atlas_bind_group,
+                instance_bg: &instance_bg,
+                views: views.scene(color),
+                items,
+                instances: &instances,
+                trails: self.trail_buffers.as_ref().map(|buffers| (buffers, &trails)),
+                meshes: self.mesh_buffers.as_ref().map(|buffers| (buffers, &meshes)),
+                pass_log: &mut log,
+            };
+            crate::passes::opaque::run(&mut ctx, &mut encoder)?;
+            crate::passes::ordered_2d::run(&mut ctx, &mut encoder)?;
+            crate::passes::transparent::run(&mut ctx, &mut encoder)?;
+            if let Some((distance, velocity, uniforms)) = geometry {
+                crate::passes::ordered_2d::run_camera_geometry(
+                    &mut ctx,
+                    &mut encoder,
+                    distance,
+                    velocity,
+                    uniforms,
+                )?;
+            }
+        }
+        if let Some(buffers) = &mut self.mesh_buffers {
+            buffers.write(&meshes, queue);
+        }
+        self.submit_and_wait(device, queue, encoder, frame.tick.0 as u64)
+    }
+
+    fn write_camera_post_params(
+        &self,
+        queue: &wgpu::Queue,
+        camera_plan: &crate::passes::post_chain::CameraPostPlan,
+    ) {
+        if let Some((gain, distance)) = camera_plan.focus {
+            self.params_focus.write(
+                queue,
+                PostParamsBytes {
+                    p0: gain,
+                    p1: distance,
+                    p2: crate::graph::CAMERA_DOF_RADIUS_CAP,
+                    p3: crate::graph::CAMERA_DOF_MIN_DEPTH_TOLERANCE,
+                },
+            );
+        }
+        if let Some(fraction) = camera_plan.shutter_fraction {
+            self.params_shutter.write(
+                queue,
+                PostParamsBytes {
+                    p0: crate::graph::CAMERA_SHUTTER_STEPS,
+                    p1: fraction,
+                    p2: 0.0,
+                    p3: 0.0,
+                },
+            );
+        }
+    }
+
+    fn camera_geometry_binds(
+        &self,
+        device: &wgpu::Device,
+        frame: &RenderFrame,
+        history_valid: bool,
+    ) -> (wgpu::TextureView, wgpu::TextureView, wgpu::BindGroup) {
+        let targets =
+            &self.camera_geometry.as_ref().expect("camera geometry prepared").targets;
+        let sample = frame.camera_post.expect("typed optics selected");
+        let geometry = CameraGeometryBytes {
+            previous: frame.camera.previous_view_proj.to_cols_array_2d(),
+            positive_depth: sample.positive_depth_row.to_array(),
+            history: [
+                if history_valid && sample.optics.motion_history_valid { 1.0 } else { 0.0 },
+                0.0,
+                0.0,
+                0.0,
+            ],
+        };
+        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("anim_render.camera_geometry.uniform"),
+            contents: bytemuck::bytes_of(&geometry),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("anim_render.camera_geometry.bg"),
+            layout: &self.pipelines.camera_geometry.uniform_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: buffer.as_entire_binding(),
+            }],
+        });
+        (
+            targets.distance.create_view(&Default::default()),
+            targets.velocity.create_view(&Default::default()),
+            bind_group,
+        )
+    }
+
+    fn apply_view_optics(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &RenderFrame,
+        result: usize,
+        plan: &crate::passes::post_chain::CameraPostPlan,
+    ) -> RenderResult<()> {
+        if !plan.geometry_needed() && !plan.use_pinned_motion {
+            return Ok(());
+        }
+        self.write_camera_post_params(queue, plan);
+        let targets = self.two_shot_targets.as_ref().expect("two shot targets");
+        let post = &self.pipelines.post;
+        let views = TargetViews::from_textures(&self.targets, &self.output);
+        let bind_texture = |layout, view: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("anim_render.bg.two_shot.optics"),
+                layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(view),
+                }],
+            })
+        };
+        let source = bind_texture(&post.tex_layout, &targets.views[result]);
+        let camera = self.camera_geometry.as_ref();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("anim_render.two_shot.optics"),
+        });
+        let mut apply = |label, pipeline, params, layout, geometry: &wgpu::TextureView| {
+            let auxiliary = bind_texture(layout, geometry);
+            post::fs_pass(
+                &mut encoder,
+                label,
+                pipeline,
+                params,
+                &source,
+                Some(&auxiliary),
+                &views.post[0],
+            );
+            encoder.copy_texture_to_texture(
+                self.targets.post_hdr[0].as_image_copy(),
+                targets.colors[result].as_image_copy(),
+                self.targets.extent,
+            );
+        };
+        if plan.focus.is_some() {
+            let geometry = &camera.expect("focus geometry").targets;
+            let distance = geometry.distance.create_view(&Default::default());
+            apply(
+                "anim_render.pass.two_shot.focus",
+                &post.camera_focus,
+                &self.params_focus.bind_group,
+                &post.camera_distance_layout,
+                &distance,
+            );
+        }
+        if plan.shutter_fraction.is_some() {
+            let geometry = &camera.expect("shutter geometry").targets;
+            let velocity = geometry.velocity.create_view(&Default::default());
+            apply(
+                "anim_render.pass.two_shot.shutter",
+                &post.camera_shutter,
+                &self.params_shutter.bind_group,
+                &post.tex_layout,
+                &velocity,
+            );
+        } else if plan.use_pinned_motion {
+            apply(
+                "anim_render.pass.two_shot.motion",
+                &post.motion_blur,
+                &self.params_motion.bind_group,
+                &post.tex_layout,
+                &views.velocity,
+            );
+        }
+        self.submit_and_wait(device, queue, encoder, frame.tick.0 as u64)
+    }
+
+    fn submit_and_wait(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: wgpu::CommandEncoder,
+        frame: u64,
+    ) -> RenderResult<()> {
+        let submission_serial = self.memory.begin_submission();
+        for (id, record) in self.memory.records() {
+            if record.resident {
+                self.memory.mark_used(id, submission_serial, frame);
+            }
+        }
+        queue.submit(Some(encoder.finish()));
+        self.memory.on_submitted(submission_serial);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| RenderError::InvalidSnapshot(format!("completion poll: {e}")))?;
+        self.memory.on_completed(submission_serial);
+        Ok(())
     }
 
     /// CPU-mirror helper for tests: items → instance bytes.
@@ -1411,20 +2417,38 @@ fn texture_bytes(extent: wgpu::Extent3d, format: wgpu::TextureFormat) -> u64 {
         * block
 }
 
-/// Register all renderer-owned GPU resources with the memory manager.
-fn register_renderer_resources(
+/// Register the size-dependent textures as one generation of targets.
+fn register_render_targets(
     memory: &mut MemoryManager,
     targets: &RenderTargets,
     output: &wgpu::Texture,
-    camera_buffer: &wgpu::Buffer,
-    instance_buffer: &wgpu::Buffer,
-) -> Result<(), MemoryError> {
+) -> Result<[crate::memory::resource::ResourceId; 7], MemoryError> {
     let extent = targets.extent;
-    // scene_hdr (Rgba16Float = 8 bytes/pixel)
+    let entries = [
+        ("scene_hdr", targets::format::SCENE_HDR),
+        ("normal", targets::format::NORMAL),
+        ("velocity", targets::format::VELOCITY),
+        ("post_hdr[0]", targets::format::POST_HDR),
+        ("post_hdr[1]", targets::format::POST_HDR),
+        ("output", output.format()),
+        ("depth", targets::format::DEPTH),
+    ];
+    let mut records = [crate::memory::resource::ResourceId::PLACEHOLDER; 7];
+    for (record, (label, format)) in records.iter_mut().zip(entries) {
+        *record = register_renderer_resource(memory, label, texture_bytes(extent, format))?;
+    }
+    Ok(records)
+}
+
+fn register_renderer_resource(
+    memory: &mut MemoryManager,
+    label: &str,
+    bytes: u64,
+) -> Result<crate::memory::resource::ResourceId, MemoryError> {
     memory.register_resource(crate::memory::resource::ResourceRecord {
         id: crate::memory::resource::ResourceId::PLACEHOLDER,
-        label: "scene_hdr".into(),
-        bytes: texture_bytes(extent, targets::format::SCENE_HDR),
+        label: label.into(),
+        bytes,
         source: crate::memory::resource::ContentSource::Regenerable,
         priority: crate::memory::resource::ResourcePriority::CurrentFrame,
         last_used_serial: 0,
@@ -1432,113 +2456,7 @@ fn register_renderer_resources(
         resident: true,
         locked: false,
         reload_state: crate::memory::resource::ReloadState::Resident,
-    })?;
-    // normal (Rgba16Float)
-    memory.register_resource(crate::memory::resource::ResourceRecord {
-        id: crate::memory::resource::ResourceId::PLACEHOLDER,
-        label: "normal".into(),
-        bytes: texture_bytes(extent, targets::format::NORMAL),
-        source: crate::memory::resource::ContentSource::Regenerable,
-        priority: crate::memory::resource::ResourcePriority::CurrentFrame,
-        last_used_serial: 0,
-        last_used_frame: 0,
-        resident: true,
-        locked: false,
-        reload_state: crate::memory::resource::ReloadState::Resident,
-    })?;
-    // velocity (Rgba16Float)
-    memory.register_resource(crate::memory::resource::ResourceRecord {
-        id: crate::memory::resource::ResourceId::PLACEHOLDER,
-        label: "velocity".into(),
-        bytes: texture_bytes(extent, targets::format::VELOCITY),
-        source: crate::memory::resource::ContentSource::Regenerable,
-        priority: crate::memory::resource::ResourcePriority::CurrentFrame,
-        last_used_serial: 0,
-        last_used_frame: 0,
-        resident: true,
-        locked: false,
-        reload_state: crate::memory::resource::ReloadState::Resident,
-    })?;
-    // post_hdr[0] (Rgba16Float)
-    memory.register_resource(crate::memory::resource::ResourceRecord {
-        id: crate::memory::resource::ResourceId::PLACEHOLDER,
-        label: "post_hdr[0]".into(),
-        bytes: texture_bytes(extent, targets::format::POST_HDR),
-        source: crate::memory::resource::ContentSource::Regenerable,
-        priority: crate::memory::resource::ResourcePriority::CurrentFrame,
-        last_used_serial: 0,
-        last_used_frame: 0,
-        resident: true,
-        locked: false,
-        reload_state: crate::memory::resource::ReloadState::Resident,
-    })?;
-    // post_hdr[1] (Rgba16Float)
-    memory.register_resource(crate::memory::resource::ResourceRecord {
-        id: crate::memory::resource::ResourceId::PLACEHOLDER,
-        label: "post_hdr[1]".into(),
-        bytes: texture_bytes(extent, targets::format::POST_HDR),
-        source: crate::memory::resource::ContentSource::Regenerable,
-        priority: crate::memory::resource::ResourcePriority::CurrentFrame,
-        last_used_serial: 0,
-        last_used_frame: 0,
-        resident: true,
-        locked: false,
-        reload_state: crate::memory::resource::ReloadState::Resident,
-    })?;
-    // output (caller's format)
-    memory.register_resource(crate::memory::resource::ResourceRecord {
-        id: crate::memory::resource::ResourceId::PLACEHOLDER,
-        label: "output".into(),
-        bytes: texture_bytes(output.size(), output.format()),
-        source: crate::memory::resource::ContentSource::Regenerable,
-        priority: crate::memory::resource::ResourcePriority::CurrentFrame,
-        last_used_serial: 0,
-        last_used_frame: 0,
-        resident: true,
-        locked: false,
-        reload_state: crate::memory::resource::ReloadState::Resident,
-    })?;
-    // depth (Depth32Float = 4 bytes/pixel, no texture binding)
-    memory.register_resource(crate::memory::resource::ResourceRecord {
-        id: crate::memory::resource::ResourceId::PLACEHOLDER,
-        label: "depth".into(),
-        bytes: texture_bytes(extent, targets::format::DEPTH),
-        source: crate::memory::resource::ContentSource::Regenerable,
-        priority: crate::memory::resource::ResourcePriority::CurrentFrame,
-        last_used_serial: 0,
-        last_used_frame: 0,
-        resident: true,
-        locked: false,
-        reload_state: crate::memory::resource::ReloadState::Resident,
-    })?;
-    // camera uniform buffer (128 bytes)
-    memory.register_resource(crate::memory::resource::ResourceRecord {
-        id: crate::memory::resource::ResourceId::PLACEHOLDER,
-        label: "camera_uniform".into(),
-        bytes: camera_buffer.size(),
-        source: crate::memory::resource::ContentSource::Regenerable,
-        priority: crate::memory::resource::ResourcePriority::CurrentFrame,
-        last_used_serial: 0,
-        last_used_frame: 0,
-        resident: true,
-        locked: false,
-        reload_state: crate::memory::resource::ReloadState::Resident,
-    })?;
-    // instance storage buffer (per-frame allocation; register with
-    // placeholder bytes, updated at first render)
-    memory.register_resource(crate::memory::resource::ResourceRecord {
-        id: crate::memory::resource::ResourceId::PLACEHOLDER,
-        label: "instance_storage".into(),
-        bytes: instance_buffer.size(),
-        source: crate::memory::resource::ContentSource::Regenerable,
-        priority: crate::memory::resource::ResourcePriority::CurrentFrame,
-        last_used_serial: 0,
-        last_used_frame: 0,
-        resident: true,
-        locked: false,
-        reload_state: crate::memory::resource::ReloadState::Resident,
-    })?;
-    Ok(())
+    })
 }
 
 /// Adapter preference for any caller that must not "silently assume the first

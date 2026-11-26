@@ -1,0 +1,28 @@
+{
+  "audio_mode": "pcm",
+  "duration_frames": 72,
+  "event_count": 1,
+  "fps_den": 1,
+  "fps_num": 24,
+  "height": 1080,
+  "image_tolerance": 2,
+  "node_count": 6,
+  "pcm_tolerance": 0,
+  "resource_counts": {
+    "bones": 1,
+    "lights": 0,
+    "meshes": 0,
+    "particles": 0
+  },
+  "review_frames": {
+    "close_up": 48,
+    "settled": 64,
+    "transition_mid": 32,
+    "wide": 10
+  },
+  "scene_id": "Level3CinematicReaction",
+  "ticks_per_frame": 2,
+  "title": "Level 3 — Cinematic Reaction",
+  "track_count": 5,
+  "width": 1920
+}

@@ -56,6 +56,14 @@ pub struct PreviewQuality {
     pub under_budget_frames: u16,
 }
 
+impl PreviewQuality {
+    pub fn camera_post_quality(&self) -> anim_core::camera_optics::CameraPostQuality {
+        anim_core::camera_optics::CameraPostQuality::from_preview_effect_level(
+            self.effect_level,
+        )
+    }
+}
+
 /// Live controller (never serialized; session-local).
 #[derive(Debug, Clone)]
 pub struct PreviewQualityController {

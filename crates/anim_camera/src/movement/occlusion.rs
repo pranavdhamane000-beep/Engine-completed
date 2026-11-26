@@ -35,22 +35,38 @@ pub enum OcclusionOutcome {
     /// The subject is visible.
     Visible,
     /// The subject is occluded; the listed responses were applied.
-    Occluded { responses: Vec<OcclusionResponse>, resolved: bool },
+    Occluded { responses: Vec<OcclusionResponse>, resolved: bool, position: DVec2 },
     /// No response preserves subject visibility.
     Unresolvable,
 }
 
 /// Segment/segment intersection test.
 fn segments_intersect(a0: DVec2, a1: DVec2, b0: DVec2, b1: DVec2) -> bool {
-    let r = a1 - a0;
-    let s = b1 - b0;
-    let denom = r.x * s.y - r.y * s.x;
-    if denom.abs() <= f64::EPSILON {
-        return false;
-    }
-    let t = ((b0.x - a0.x) * s.y - (b0.y - a0.y) * s.x) / denom;
-    let u = ((b0.x - a0.x) * r.y - (b0.y - a0.y) * r.x) / denom;
-    (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)
+    let side = |start: DVec2, end: DVec2, point: DVec2| {
+        let a = end - start;
+        let b = point - start;
+        let cross = a.perp_dot(b);
+        let roundoff = 8.0 * f64::EPSILON * ((a.x * b.y).abs() + (a.y * b.x).abs());
+        if cross > roundoff {
+            1
+        } else if cross < -roundoff {
+            -1
+        } else {
+            0
+        }
+    };
+    let contains = |a: DVec2, b: DVec2, p: DVec2| {
+        let low = a.min(b);
+        let high = a.max(b);
+        low.cmple(p).all() && high.cmpge(p).all()
+    };
+    let (ab0, ab1) = (side(a0, a1, b0), side(a0, a1, b1));
+    let (ba0, ba1) = (side(b0, b1, a0), side(b0, b1, a1));
+    (ab0 * ab1 < 0 && ba0 * ba1 < 0)
+        || (ab0 == 0 && contains(a0, a1, b0))
+        || (ab1 == 0 && contains(a0, a1, b1))
+        || (ba0 == 0 && contains(b0, b1, a0))
+        || (ba1 == 0 && contains(b0, b1, a1))
 }
 
 /// Whether the segment from the camera to the subject is blocked.
@@ -80,27 +96,31 @@ pub fn respond(
     let raised = camera + DVec2::new(0.0, vertical_offset);
     responses.push(OcclusionResponse::VerticalOffset);
     if !is_occluded(raised, subject, occluders) {
-        return OcclusionOutcome::Occluded { responses, resolved: true };
+        return OcclusionOutcome::Occluded { responses, resolved: true, position: raised };
     }
 
     // 2. Shift the camera sideways.
     let shifted = raised + DVec2::new(horizontal_offset, 0.0);
     responses.push(OcclusionResponse::HorizontalOffset);
     if !is_occluded(shifted, subject, occluders) {
-        return OcclusionOutcome::Occluded { responses, resolved: true };
+        return OcclusionOutcome::Occluded { responses, resolved: true, position: shifted };
     }
 
     // 3. Fallback pose.
     if let Some(fallback) = fallback_pose {
         responses.push(OcclusionResponse::FallbackPose);
         if !is_occluded(fallback, subject, occluders) {
-            return OcclusionOutcome::Occluded { responses, resolved: true };
+            return OcclusionOutcome::Occluded {
+                responses,
+                resolved: true,
+                position: fallback,
+            };
         }
     }
 
     // 4. Reduce the framing weight.
     responses.push(OcclusionResponse::ReduceFramingWeight);
-    OcclusionOutcome::Occluded { responses, resolved: false }
+    OcclusionOutcome::Occluded { responses, resolved: false, position: camera }
 }
 
 /// Framing weight after an occlusion response.
@@ -108,25 +128,16 @@ pub fn framing_weight(base: f64, outcome: &OcclusionOutcome) -> f64 {
     match outcome {
         OcclusionOutcome::Visible => base,
         OcclusionOutcome::Occluded { resolved: true, .. } => base,
-        OcclusionOutcome::Occluded { resolved: false, .. } => base * 0.5,
-        OcclusionOutcome::Unresolvable => base * 0.5,
+        OcclusionOutcome::Occluded { resolved: false, .. }
+        | OcclusionOutcome::Unresolvable => 0.0,
     }
 }
 
 /// Camera position after applying the occlusion responses.
 pub fn resolved_position(camera: DVec3, outcome: &OcclusionOutcome) -> DVec3 {
-    let _ = camera;
     match outcome {
-        OcclusionOutcome::Occluded { responses, .. } => {
-            let mut p = camera;
-            for r in responses {
-                match r {
-                    OcclusionResponse::VerticalOffset => p.y += 1.0,
-                    OcclusionResponse::HorizontalOffset => p.x += 1.0,
-                    _ => {}
-                }
-            }
-            p
+        OcclusionOutcome::Occluded { resolved: true, position, .. } => {
+            position.extend(camera.z)
         }
         _ => camera,
     }

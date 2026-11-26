@@ -14,9 +14,11 @@
 //! alternative is not a better lookup but no lookup at all; what makes it safe is
 //! [`CelOverrideError::CelNameCollision`], which refuses rather than picking one.
 
-use crate::face_cel_override::{select_covering, select_matching, CelOverrideError};
+use crate::face_cel_override::{
+    resolved_weight, select_covering, select_matching, CelOverrideError,
+};
 use anim_assets::{AssetKind, AssetManifest};
-use anim_core::{AssetId, FramePos, NodeId};
+use anim_core::{AssetId, FramePos, NodeId, Rational};
 use anim_project::schema::face_data::FaceData;
 use anim_project::schema::face_override::{
     CelRef, DeformMask, FaceCelBlend, FaceCelLayer, FaceCelOverride, FaceKey, OverrideId,
@@ -51,7 +53,7 @@ impl CelAssetIndex {
 
 /// What the renderer is told to draw for one frame of one face.
 ///
-/// `source` is kept so a refusal or a review note can point back at the exact
+/// `record` is kept so a refusal or a review note can point back at the exact
 /// authored record, and `cull_mask` is kept because publishing a mask that
 /// ADR-0028 went to the trouble of storing and then dropping it at the next layer
 /// would repeat the defect that ADR recorded.
@@ -69,6 +71,8 @@ pub struct PublishedCelOverride {
     pub asset: AssetId,
     pub layer: FaceCelLayer,
     pub blend: FaceCelBlend,
+    /// Exact contribution of the selected cel in [0, 1], derived from `at`.
+    pub weight: Rational,
     pub cull_mask: DeformMask,
 }
 
@@ -133,6 +137,7 @@ fn publish_record(
         asset,
         layer: record.layer,
         blend: record.blend.clone(),
+        weight: resolved_weight(record, at)?,
         cull_mask: record.cull_mask,
     })
 }

@@ -1,0 +1,28 @@
+{
+  "audio_mode": "none",
+  "duration_frames": 60,
+  "event_count": 0,
+  "fps_den": 1,
+  "fps_num": 24,
+  "height": 1080,
+  "image_tolerance": 2,
+  "node_count": 3,
+  "pcm_tolerance": 0,
+  "resource_counts": {
+    "bones": 1,
+    "lights": 0,
+    "meshes": 0,
+    "particles": 0
+  },
+  "review_frames": {
+    "expression_peak": 27,
+    "land": 38,
+    "launch": 10,
+    "mid_roll": 22
+  },
+  "scene_id": "Level3DodgeRollExpression",
+  "ticks_per_frame": 2,
+  "title": "Level 3 — Dodge, Roll and Expression",
+  "track_count": 3,
+  "width": 1920
+}

@@ -48,8 +48,11 @@ fn config(output_format: wgpu::TextureFormat) -> RenderConfig {
 fn golden_frame(items: Vec<DrawItem>, cut: bool) -> RenderFrame {
     let camera = CameraMatrices::eval2d(None, ASPECT).expect("default camera");
     RenderFrame {
+        scene_id: anim_core::SceneId::from_u128(1),
         revision: anim_core::Revision::FIRST,
         tick: anim_sim::SimTick(0),
+        position: anim_core::FramePos::zero(),
+        camera_post: None,
         items,
         prop_trails: Default::default(),
         meshes: Default::default(),

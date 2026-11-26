@@ -56,6 +56,32 @@ pub fn effective_tick(canonical_tick: i64, scale: f64) -> i64 {
     ((canonical_tick as f64) * s).floor() as i64
 }
 
+/// Integral of a positive scale between the configured endpoints. The
+/// canonical clock remains unchanged and only camera curves use this phase.
+pub(crate) fn movement_phase(
+    config: &super::MovementConfig,
+    frames: anim_core::Rational,
+    duration: anim_core::Rational,
+) -> f64 {
+    let elapsed = frames.to_f64();
+    if !config.active_layers.contains(super::LayerMask::SPEED_RAMP) {
+        return elapsed;
+    }
+    let c = &config.speed_ramp;
+    let duration = duration.to_f64();
+    let t = if duration > 0.0 { elapsed / duration } else { 0.0 };
+    let integral = match c.curve {
+        SpeedRampCurve::Linear | SpeedRampCurve::Table => 0.5 * t * t,
+        SpeedRampCurve::EaseIn => t.powi(3) / 3.0,
+        SpeedRampCurve::EaseOut => t * t - t.powi(3) / 3.0,
+        SpeedRampCurve::EaseInOut => t.powi(3) - 0.5 * t.powi(4),
+        SpeedRampCurve::Cubic if t < 0.5 => t.powi(4),
+        SpeedRampCurve::Cubic => t - 0.5 + (1.0 - t).powi(4),
+    };
+    let phase = c.min_scale * elapsed + (c.max_scale - c.min_scale) * duration * integral;
+    elapsed + (phase - elapsed) * c.weight
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

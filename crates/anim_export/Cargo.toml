@@ -12,6 +12,7 @@ anim_assets = { path = "../anim_assets" }
 anim_scene = { path = "../anim_scene" }
 anim_sim = { path = "../anim_sim" }
 anim_render = { path = "../anim_render" }
+anim_playback = { path = "../anim_playback" }
 anim_audio = { path = "../anim_audio" }
 serde.workspace = true
 serde_json.workspace = true

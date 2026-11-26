@@ -1426,9 +1426,20 @@ fn run_export_with_extent(
     project: &Path,
     out: &Path,
     frames: &str,
-    [width, height]: [&str; 2],
+    extent: [&str; 2],
     extra: &[&str],
 ) -> (bool, String) {
+    let output = export_process(project, out, frames, extent, extra);
+    (output.status.success(), String::from_utf8_lossy(&output.stderr).into_owned())
+}
+
+fn export_process(
+    project: &Path,
+    out: &Path,
+    frames: &str,
+    [width, height]: [&str; 2],
+    extra: &[&str],
+) -> std::process::Output {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut command = Command::new(env!("CARGO_BIN_EXE_anim_headless"));
     command
@@ -1457,8 +1468,7 @@ fn run_export_with_extent(
     if !extra.contains(&"--audio") {
         command.args(["--audio", "none"]);
     }
-    let output = command.args(extra).output().expect("run production binary");
-    (output.status.success(), String::from_utf8_lossy(&output.stderr).into_owned())
+    command.args(extra).output().expect("run production binary")
 }
 
 /// Decode every video frame to concatenated RGBA8 bytes.
@@ -1471,6 +1481,358 @@ fn decode_frames_rgba(path: &Path) -> Vec<u8> {
         .expect("decode pixels");
     assert!(decoded.status.success(), "{}", String::from_utf8_lossy(&decoded.stderr));
     decoded.stdout
+}
+
+fn assert_export_adapter(output: &std::process::Output) {
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let report: serde_json::Value =
+        serde_json::from_str(stdout.lines().last().expect("export output"))
+            .expect("export adapter report");
+    let adapter = report["adapter"].as_str().expect("adapter name");
+    if let Ok(expected) = std::env::var("ANIM_TEST_EXPECT_ADAPTER") {
+        assert!(adapter.contains(&expected), "expected {expected}, used {adapter}");
+    }
+    eprintln!("export adapter: {adapter}");
+}
+
+#[test]
+fn weighted_mesh_keeps_atlas_uvs_and_painter_order_in_export() {
+    use anim_core::{AssetId, FrameRate, NodeId, Rational, SceneId};
+    use anim_project::schema::{character::*, skin::*};
+    use anim_project::{
+        Easing, NodeData, ProjectDocument, PropertyKey, PropertyTrack, PropertyValue,
+        SceneData,
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let project = root.join("weighted.anim.json");
+    let mut doc = ProjectDocument::new(FrameRate::new(24, 1).unwrap());
+    let mut scene = SceneData::new("weighted checker");
+    let store = anim_assets::AssetStore::new(root);
+    let mut image = |id, size, pixels: &[u8]| {
+        let id = AssetId::from_u128(id);
+        let png = anim_test_support::png::png_rgba8(size, size, pixels);
+        let hash = anim_assets::ContentHash(*blake3::hash(&png).as_bytes());
+        let object = store.object_path(&hash);
+        std::fs::create_dir_all(object.parent().unwrap()).unwrap();
+        std::fs::write(object, &png).unwrap();
+        doc.assets
+            .insert(
+                anim_assets::AssetManifestEntry::new(
+                    id,
+                    hash,
+                    png.len() as u64,
+                    anim_assets::AssetKind::Image,
+                    1,
+                    vec![],
+                    format!("{id}.png"),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        id
+    };
+    let checker_pixels: Vec<_> = (0..16)
+        .flat_map(|y| {
+            (0..16).flat_map(move |x| {
+                let mut color = match (x < 8, y < 8) {
+                    (true, true) => [255, 0, 0, 255],
+                    (false, true) => [0, 255, 0, 255],
+                    (true, false) => [0, 0, 255, 255],
+                    (false, false) => [255, 255, 0, 255],
+                };
+                if x == 0 || y == 0 || x == 15 || y == 15 {
+                    color[3] = 96;
+                }
+                color
+            })
+        })
+        .collect();
+    let checker = image(1, 16, &checker_pixels);
+    let magenta = image(2, 1, &[255, 0, 255, 255]);
+    let cyan = image(3, 1, &[0, 255, 255, 255]);
+
+    let [owner, a, b, back, middle, front] =
+        [10, 11, 12, 13, 14, 15].map(NodeId::from_u128);
+    let pivot = |name: &str, parent| NodeData {
+        name: name.into(),
+        parent,
+        asset: None,
+        properties: BTreeMap::new(),
+    };
+    let card = |name, parent, asset, [x, y, sx, sy, z]: [f64; 5]| {
+        let mut node = pivot(name, parent);
+        node.asset = Some(asset);
+        for (key, value) in ["translation_x", "translation_y", "scale_x", "scale_y", "z"]
+            .into_iter()
+            .zip([x, y, sx, sy, z])
+        {
+            node.properties
+                .insert(key.into(), PropertyTrack::new(Some(PropertyValue::Float(value))));
+        }
+        node
+    };
+    scene.nodes.insert(owner, pivot("owner", None));
+    scene.nodes.insert(a, pivot("stationary bone", Some(owner)));
+    let mut moving = pivot("moving bone", Some(a));
+    moving.properties.insert(
+        "translation_x".into(),
+        PropertyTrack {
+            default: None,
+            keys: [0.0, 2.0]
+                .into_iter()
+                .enumerate()
+                .map(|(frame, x)| PropertyKey {
+                    time: Rational::new(frame as i128, 24).unwrap(),
+                    value: PropertyValue::Float(x),
+                    easing: Easing::Linear,
+                })
+                .collect(),
+        },
+    );
+    scene.nodes.insert(b, moving);
+    scene
+        .nodes
+        .insert(back, card("checker mesh", Some(a), checker, [-2.0, 0.0, 2.0, 2.0, 0.0]));
+    scene.nodes.insert(
+        middle,
+        card("rigid occluder", Some(a), magenta, [0.5, 0.0, 0.9, 0.4, 1.0]),
+    );
+    scene
+        .nodes
+        .insert(front, card("second mesh", Some(a), cyan, [2.0, 0.0, 1.5, 1.0, 2.0]));
+
+    let identity = WireMatrix3 { m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] };
+    let bone = |parent| CharacterBone {
+        parent,
+        rest: BoneRest { x: 0.0, y: 0.0, rotation: 0.0, depth: 0.0 },
+        length: 1.0,
+        limit: WireJointLimit::Free,
+        deform: true,
+    };
+    let influence = |bone, weight| SkinInfluence { bone, weight };
+    let skin = |x, sx, sy, weighted: bool| {
+        let rest_art = WireMatrix3 { m: [[sx, 0.0, x], [0.0, sy, 0.0], [0.0, 0.0, 1.0]] };
+        let mut vertices = Vec::new();
+        for y in [-1.0, 1.0] {
+            for x in [-1.0, 0.0, 1.0] {
+                let influences = if !weighted || x < 0.0 {
+                    vec![influence(a, 1.0)]
+                } else if x == 0.0 {
+                    vec![influence(a, 0.5), influence(b, 0.5)]
+                } else {
+                    vec![influence(b, 1.0)]
+                };
+                vertices.push(SkinVertex {
+                    bind: [x, y],
+                    uv: [(x + 1.0) / 2.0, (y + 1.0) / 2.0],
+                    influences,
+                });
+            }
+        }
+        let bones = if weighted { vec![a, b] } else { vec![a] };
+        SkinBindingV1 {
+            version: SKIN_BINDING_VERSION,
+            rest_owner: identity,
+            rest_art,
+            bones: bones
+                .into_iter()
+                .map(|bone| SkinBone { bone, inverse_bind: rest_art })
+                .collect(),
+            vertices,
+            triangles: vec![[0, 1, 3], [3, 1, 4], [1, 2, 4], [4, 2, 5]],
+        }
+    };
+    scene.characters.insert(
+        owner,
+        CharacterBinding {
+            version: CHARACTER_SCHEMA_VERSION,
+            rig_id: uuid::Uuid::from_u128(17),
+            root: a,
+            bones: [(a, bone(None)), (b, bone(Some(a)))].into(),
+            bindings: [back, middle, front].map(|art| (art, ArtBinding { bone: a })).into(),
+            sockets: BTreeMap::new(),
+            chains: BTreeMap::new(),
+            targets: BTreeMap::new(),
+            contacts: BTreeMap::new(),
+            pelvis_correction_limit_world: 0.0,
+            skins: [
+                (back, skin(-2.0, 2.0, 2.0, true)),
+                (front, skin(2.0, 1.5, 1.0, false)),
+            ]
+            .into(),
+            mechanic: None,
+        },
+    );
+    let scene_id = SceneId::from_u128(16);
+    doc.scenes.insert(scene_id, scene);
+    let export = |doc: &ProjectDocument, name| {
+        std::fs::write(&project, anim_project::canonical_json(doc).unwrap()).unwrap();
+        let destination = root.join(format!("{name}.mov"));
+        assert_export_adapter(&export_process(
+            &project,
+            &destination,
+            "0..2",
+            ["160", "160"],
+            &[],
+        ));
+        let pixels = decode_frames_rgba(&destination);
+        assert_eq!(pixels.len(), 2 * 160 * 160 * 4);
+        pixels
+    };
+    let weighted = export(&doc, "weighted");
+    let mut rigid = doc.clone();
+    rigid
+        .scenes
+        .get_mut(&scene_id)
+        .unwrap()
+        .characters
+        .get_mut(&owner)
+        .unwrap()
+        .skins
+        .clear();
+    let rigid = export(&rigid, "rigid");
+    let frame_bytes = 160 * 160 * 4;
+    let differing = weighted[..frame_bytes]
+        .iter()
+        .zip(&rigid)
+        .filter(|(a, b)| a.abs_diff(**b) > 2)
+        .count();
+    assert_eq!(differing, 0, "rest mesh disagrees with rigid texture or alpha edges");
+    let vertices = &mut doc
+        .scenes
+        .get_mut(&scene_id)
+        .unwrap()
+        .characters
+        .get_mut(&owner)
+        .unwrap()
+        .skins
+        .get_mut(&back)
+        .unwrap()
+        .vertices;
+    for index in [1, 4] {
+        vertices[index].influences = vec![influence(a, 1.0)];
+    }
+    let edited = export(&doc, "edited");
+    let sample = |pixels: &[u8], x: usize, y: usize| {
+        let offset = frame_bytes + (y * 160 + x) * 4;
+        <[u8; 4]>::try_from(&pixels[offset..offset + 4]).unwrap()
+    };
+    let color_at = |pixels: &[u8], x, y, expected: [u8; 4]| {
+        let actual = sample(pixels, x, y);
+        assert!(
+            actual.into_iter().zip(expected).all(|(a, b)| a.abs_diff(b) < 25),
+            "pixel ({x}, {y}): expected {expected:?}, got {actual:?}"
+        );
+    };
+    // 16 px per world unit. At x=-1.5, the weighted checker remains on
+    // its left half (seam x=-1); the edited checker is on the right (seam x=-2).
+    // Sample both sides of the triangle diagonal away from texture boundaries.
+    // Unit-intensity primaries encode to about 188 after the pinned tone map.
+    color_at(&weighted, 56, 54, [188, 0, 0, 255]);
+    color_at(&weighted, 56, 104, [0, 0, 188, 255]);
+    color_at(&edited, 56, 54, [0, 188, 0, 255]);
+    color_at(&edited, 56, 104, [188, 188, 0, 255]);
+    for pixels in [&weighted, &edited] {
+        color_at(pixels, 80, 80, [188, 0, 188, 255]); // rigid above back mesh
+        color_at(pixels, 96, 80, [0, 188, 188, 255]); // front mesh above rigid
+        color_at(pixels, 91, 60, [0, 188, 0, 255]); // bent mesh past rigid right edge
+    }
+    assert_eq!(
+        sample(&rigid, 91, 60)[3],
+        0,
+        "the rigid control must leave this pixel clear"
+    );
+}
+
+#[test]
+fn weighted_mesh_cloak_round_trips_through_commands_and_renders_trimmed_art() {
+    use anim_commands::{registry, CommandEnvelope, CommandProcessor};
+    use anim_test_support::scenes::clip;
+
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let (document, objects) = clip::build(&repository).expect("contact clip");
+    let (owner, art, weighted) = clip::weighted_cloak_binding(&repository, &document)
+        .expect("mesh on trimmed cloak");
+    let mut torso_only = weighted.clone();
+    let torso = weighted.bindings[&art].bone;
+    let control = torso_only.skins.get_mut(&art).unwrap();
+    control.bones.retain(|entry| entry.bone == torso);
+    for vertex in &mut control.vertices {
+        vertex.influences.retain(|influence| influence.bone == torso);
+        vertex.influences[0].weight = 1.0;
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let store = anim_assets::AssetStore::new(directory.path());
+    for (hash, bytes) in objects {
+        let object = store.object_path(&hash);
+        std::fs::create_dir_all(object.parent().unwrap()).unwrap();
+        std::fs::write(object, bytes).unwrap();
+    }
+    let sid = clip::scene_id();
+    let mut processor = CommandProcessor::new(document);
+    let mut run =
+        |label: &str, binding: anim_project::schema::character::CharacterBinding| {
+            let command = registry::command_from_value(&serde_json::json!({
+                "type": "set_character_binding",
+                "scene_id": sid,
+                "owner": owner,
+                "binding": binding,
+            }))
+            .expect("character command JSON");
+            let envelope = CommandEnvelope::new(processor.document(), label, vec![command]);
+            processor.apply(envelope).expect("apply weighted cloak command");
+            let project = directory.path().join(format!("{label}.anim.json"));
+            std::fs::write(
+                &project,
+                anim_project::canonical_json(processor.document()).unwrap(),
+            )
+            .unwrap();
+            let reopened =
+                anim_project::load_document(&project).expect("reopen weighted cloak");
+            let saved = &reopened.scenes[&sid].characters[&owner].skins[&art];
+            let authored = &binding.skins[&art];
+            assert_eq!(saved.vertices, authored.vertices);
+            assert_eq!(saved.triangles, authored.triangles);
+            assert_eq!(saved.bones.len(), authored.bones.len());
+            for (saved, authored) in saved.bones.iter().zip(&authored.bones) {
+                assert_eq!(saved.bone, authored.bone);
+                for (actual, expected) in saved
+                    .inverse_bind
+                    .m
+                    .iter()
+                    .flatten()
+                    .zip(authored.inverse_bind.m.iter().flatten())
+                {
+                    assert!((actual - expected).abs() < 1e-12);
+                }
+            }
+            let output = directory.path().join(format!("{label}.mov"));
+            assert_export_adapter(&export_process(
+                &project,
+                &output,
+                "86..87",
+                ["640", "360"],
+                &[],
+            ));
+            let pixels = decode_frames_rgba(&output);
+            assert_eq!(pixels.len(), 640 * 360 * 4);
+            processor.undo().expect("undo weighted cloak edit");
+            assert!(processor.document().scenes[&sid].characters[&owner].skins.is_empty());
+            pixels
+        };
+    let weighted = run("weighted-cloak", weighted);
+    let torso_only = run("torso-only-cloak", torso_only);
+    let changed = weighted
+        .chunks_exact(4)
+        .zip(torso_only.chunks_exact(4))
+        .filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 25))
+        .count();
+    assert!(changed > 32, "changing the hem weights only moved {changed} pixels");
+    eprintln!("changing the cloak weights moved {changed} decoded pixels");
 }
 
 /// The artwork fixture with a full-face cel authored: `record` replaces the
@@ -1522,6 +1884,196 @@ fn strict_face_fixture(
     std::fs::write(&project, anim_project::canonical_json(&doc).expect("serialize"))
         .expect("save strict face doc");
     project
+}
+
+fn keyed_face_fade_fixture(
+    directory: &Path,
+) -> (std::path::PathBuf, anim_project::ProjectDocument) {
+    use anim_character::face::stage::FaceSolveStage;
+    use anim_core::{FramePos, Rational};
+    use anim_project::schema::face_override::{FaceCelBlend, FaceKey};
+
+    let project = strict_face_fixture(directory, FaceKey::simple(1, 0, 0));
+    let mut doc = anim_project::load_document(&project).unwrap();
+    authored_camera(
+        &mut doc,
+        189,
+        "fade close-up",
+        Rational::new(5, 1).unwrap(),
+        &[(0, [0.0, 0.0, -5.0])],
+    );
+    let mut stage = FaceSolveStage::from_face_data(&doc.face).unwrap();
+    let solution = stage.solve_with_framing(FramePos::zero(), 0.4, false, 0).unwrap();
+    assert_eq!(solution.lod, anim_character::face::FaceLod::L0);
+    let record = &mut doc.face.overrides[0];
+    record.key = solution.solved_key;
+    record.range.1 = FramePos::new(4, Rational::zero()).unwrap();
+    record.blend = FaceCelBlend::CrossFade { frames: Rational::new(1, 1).unwrap() };
+    doc.face.cels.entries.clear();
+    doc.face.cels.insert(record.key, record.cel.clone());
+    (project, doc)
+}
+
+#[test]
+fn face_fade_endpoints_render_base_and_replacement_with_export_range_parity() {
+    let directory = tempfile::tempdir().unwrap();
+    let (project, mut doc) = keyed_face_fade_fixture(directory.path());
+    let export = |doc: &anim_project::ProjectDocument, label, range| {
+        std::fs::write(&project, anim_project::canonical_json(doc).unwrap()).unwrap();
+        let out = directory.path().join(format!("{label}.mov"));
+        assert_export_adapter(&export_process(
+            &project,
+            &out,
+            range,
+            ["64", "48"],
+            &["--strict"],
+        ));
+        decode_frames_rgba(&out)
+    };
+    let full = export(&doc, "fade-full", "0..5");
+    let partial = export(&doc, "fade-part", "1..5");
+    doc.face.overrides.clear();
+    let base = export(&doc, "fade-base", "0..1");
+    let frame_bytes = 64 * 48 * 4;
+    assert_eq!(full.len(), 5 * frame_bytes);
+    assert_eq!(base.len(), frame_bytes);
+    assert_eq!(&full[frame_bytes..], partial);
+    assert_eq!(&full[..frame_bytes], base);
+    assert_eq!(&full[4 * frame_bytes..], base);
+    assert_ne!(
+        &full[frame_bytes..2 * frame_bytes],
+        base,
+        "the full-weight cel should replace the base"
+    );
+}
+
+#[test]
+fn face_fade_zero_weight_still_refuses_strict_selection_and_missing_art() {
+    use anim_project::schema::face_override::{CelRef, FaceKey, OverrideId};
+
+    let directory = tempfile::tempdir().unwrap();
+    let (project, doc) = keyed_face_fade_fixture(directory.path());
+    let out = directory.path().join("existing.mov");
+    let sentinel = b"previous export";
+    std::fs::write(&out, sentinel).unwrap();
+    let refuse = |doc: &anim_project::ProjectDocument, diagnostic| {
+        std::fs::write(&project, anim_project::canonical_json(doc).unwrap()).unwrap();
+        let (ok, error) = run_export_at_frames(&project, &out, "0..1", &["--strict"]);
+        assert!(!ok && error.contains(diagnostic), "{error}");
+        assert_eq!(std::fs::read(&out).unwrap(), sentinel);
+    };
+
+    let mut wrong_key = doc.clone();
+    let record = &mut wrong_key.face.overrides[0];
+    let invalid_key = FaceKey::simple(200, 0, 0);
+    assert_ne!(invalid_key, record.key);
+    wrong_key.face.cels.entries.clear();
+    record.key = invalid_key;
+    wrong_key.face.cels.insert(record.key, record.cel.clone());
+    refuse(&wrong_key, "missing L0 cel key blocks strict export");
+
+    let mut no_art = doc.clone();
+    let record = &mut no_art.face.overrides[0];
+    record.cel = CelRef("missing-fade-art.png".into());
+    no_art.face.cels.insert(record.key, record.cel.clone());
+    refuse(&no_art, "which no asset in the manifest carries");
+
+    let mut ambiguous = doc;
+    let mut tied = ambiguous.face.overrides[0].clone();
+    tied.id = OverrideId::from_u64(10);
+    ambiguous.face.insert_override(tied);
+    refuse(&ambiguous, "at priority-top");
+}
+
+#[test]
+fn face_fade_intermediate_pixels_match_linear_reference_and_range_export() {
+    use anim_assets::{AssetKind, AssetManifestEntry, AssetStore, ContentHash};
+    use anim_core::{AssetId, Rational};
+    use anim_project::schema::face_override::{CelRef, FaceCelBlend};
+
+    let directory = tempfile::tempdir().unwrap();
+    let (project, mut doc) = keyed_face_fade_fixture(directory.path());
+    let store = AssetStore::new(directory.path());
+    for (id, name, rgba) in
+        [(51, "fade-red.png", [255, 0, 0, 255]), (52, "fade-blue.png", [0, 0, 255, 255])]
+    {
+        let png = anim_test_support::png::png_rgba8(2, 2, &rgba.repeat(4));
+        let hash = ContentHash(*blake3::hash(&png).as_bytes());
+        let object = store.object_path(&hash);
+        std::fs::create_dir_all(object.parent().unwrap()).unwrap();
+        std::fs::write(object, &png).unwrap();
+        doc.assets
+            .insert(
+                AssetManifestEntry::new(
+                    AssetId::from_u128(id),
+                    hash,
+                    png.len() as u64,
+                    AssetKind::Image,
+                    1,
+                    vec![],
+                    name.into(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+    }
+    doc.scenes
+        .values_mut()
+        .next()
+        .unwrap()
+        .nodes
+        .get_mut(&doc.face.target_node.unwrap())
+        .unwrap()
+        .asset = Some(AssetId::from_u128(51));
+    doc.face.overrides[0].cel = CelRef("fade-blue.png".into());
+    doc.face.cels.insert(doc.face.overrides[0].key, doc.face.overrides[0].cel.clone());
+    doc.face.overrides[0].blend =
+        FaceCelBlend::CrossFade { frames: Rational::new(2, 1).unwrap() };
+    std::fs::write(&project, anim_project::canonical_json(&doc).unwrap()).unwrap();
+    let export = |label, range| {
+        let out = directory.path().join(format!("{label}.mov"));
+        assert_export_adapter(&export_process(
+            &project,
+            &out,
+            range,
+            ["64", "48"],
+            &["--strict"],
+        ));
+        decode_frames_rgba(&out)
+    };
+    let full = export("fade-mixed-full", "0..5");
+    let partial = export("fade-mixed-partial", "1..3");
+    const FRAME: usize = 64 * 48 * 4;
+    assert_eq!(full.len(), 5 * FRAME);
+    assert_eq!(&full[FRAME..3 * FRAME], partial);
+
+    // Independent lossless RGB reference: blend linear primaries, apply
+    // Reinhard once, then encode sRGB. Compare interior texels to allow for
+    // ProRes quantization and avoid sharp silhouette edges.
+    let encode = |linear: f64| {
+        let toned = linear / (1.0 + linear);
+        let srgb = if toned <= 0.0031308 {
+            12.92 * toned
+        } else {
+            1.055 * toned.powf(1.0 / 2.4) - 0.055
+        };
+        (srgb * 255.0).round() as u8
+    };
+    let mut max_error = 0;
+    for (frame, weight) in [0.0, 0.5, 1.0, 0.5, 0.0].into_iter().enumerate() {
+        let reference = [encode(1.0 - weight), 0, encode(weight), 255];
+        for (y, x) in (22..26).flat_map(|y| (30..34).map(move |x| (y, x))) {
+            let pixel = &full[frame * FRAME + (y * 64 + x) * 4..][..4];
+            let error =
+                pixel.iter().zip(reference).map(|(a, b)| a.abs_diff(b)).max().unwrap();
+            max_error = max_error.max(error);
+            assert!(
+                error <= 5,
+                "frame {frame} ({x}, {y}): {pixel:?} differs from {reference:?}"
+            );
+        }
+    }
+    eprintln!("face fade ProRes interior differs by at most {max_error} RGBA8 levels from the lossless reference");
 }
 
 #[test]
@@ -1747,11 +2299,13 @@ fn authored_camera(
     scene.authored_cameras.insert(
         id,
         AuthoredCamera {
+            plan: None,
             projection: ProjectionMode::Orthographic,
             ortho_height: height,
             near: 0.1,
             far: 100.0,
             close_up: false,
+            movement: None,
             keys: positions
                 .iter()
                 .map(|&(at, position)| CameraKey {
@@ -1816,6 +2370,54 @@ fn authored_pan_and_cut_reach_pixels_in_landscape_and_portrait() {
         assert!((centers[2] - centers[0] - expected).abs() <= 1.0, "{centers:?}");
         assert_eq!(centers[2], centers[3], "held shot moved");
     }
+}
+
+#[test]
+fn two_shot_range_matches_decoded_full_export() {
+    use anim_core::{FramePos, NodeId, Rational};
+    use anim_project::schema::camera::{ShotTransitionV1, ShotV1};
+    let directory = tempfile::tempdir().unwrap();
+    let project = artwork_fixture(directory.path());
+    let mut document = anim_project::load_document(&project).unwrap();
+    let height = Rational::new(4, 1).unwrap();
+    authored_camera(&mut document, 1, "outgoing", height, &[(0, [-0.7, 0.0, -5.0])]);
+    authored_camera(&mut document, 2, "incoming", height, &[(0, [0.7, 0.0, -5.0])]);
+    let shot = |id, start, end, transition_out| ShotV1 {
+        id: NodeId::from_u128(id).0,
+        camera: NodeId::from_u128(id),
+        start: FramePos::from_f64(start),
+        end: FramePos::from_f64(end),
+        priority: 0,
+        transition_out,
+        simulate_when_inactive: false,
+    };
+    document.scenes.values_mut().next().unwrap().shot_board.shots = vec![
+        shot(
+            1,
+            0.0,
+            4.0,
+            Some(ShotTransitionV1::CrossFade { duration: Rational::new(2, 1).unwrap() }),
+        ),
+        shot(2, 2.0, 6.0, None),
+    ];
+    std::fs::write(&project, anim_project::canonical_json(&document).unwrap()).unwrap();
+    let full = directory.path().join("full.mov");
+    let partial = directory.path().join("partial.mov");
+    for (destination, range) in [(&full, "0..6"), (&partial, "3..5")] {
+        let (ok, error) =
+            run_export_with_extent(&project, destination, range, ["96", "54"], &[]);
+        assert!(ok, "{error}");
+    }
+    let bytes_per_frame = 96 * 54 * 4;
+    let complete = decode_frames_rgba(&full);
+    let frames: Vec<_> = complete.chunks_exact(bytes_per_frame).collect();
+    assert_eq!(frames.len(), 6);
+    assert_ne!(frames[3], frames[2], "midpoint equals outgoing endpoint");
+    assert_ne!(frames[3], frames[4], "midpoint equals incoming endpoint");
+    assert_eq!(
+        decode_frames_rgba(&partial),
+        complete[3 * bytes_per_frame..5 * bytes_per_frame]
+    );
 }
 
 #[test]

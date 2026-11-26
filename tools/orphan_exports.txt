@@ -16,6 +16,13 @@
 #   * an entry HERE that no longer orphaned fails the gate, so the register must
 #     be pruned and can only shrink deliberately.
 #
+# Measured 2026-11-25 after Task 28 with: tools/verify_release.ps1 -DeadSurfaceReport
+#   declared pub items      3018
+#   consumed cross-crate    1489
+#   internal-only           1440
+#   orphans (this file)      89
+# Identity: 1489 + 1440 + 89 = 3018. Orphan-name diff: pruned
+# anim_camera::plan_query and anim_render::invalidate_history (now consumed in Tasks 25-27).
 # Measured 2026-11-24 after the Task 11 timeline truth fixes with: tools/verify_release.ps1 -DeadSurfaceReport
 #   declared pub items      2828
 #   consumed cross-crate    1332
@@ -405,7 +412,6 @@ anim_camera::bounds_center
 anim_camera::bounds_half_extents
 anim_camera::dry_run_at
 anim_camera::NOISE_QUANTUM
-anim_camera::plan_query
 anim_camera::resolve_dof
 anim_camera::resolved_position
 anim_character::applies_cels
@@ -454,7 +460,6 @@ anim_project::channel_by_name
 anim_project::cues_at
 anim_project::normal_at
 anim_render::bake_vfx_plan
-anim_render::invalidate_history
 anim_render::readback_source
 anim_render::reload_required_unknown
 anim_scene::ChainWarmup

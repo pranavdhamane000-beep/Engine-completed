@@ -74,8 +74,11 @@ pub struct DrawItem {
 /// `PreviousFrameState` bookkeeping, and the §15.8 sketch omits it).
 #[derive(Debug, Clone, PartialEq)]
 pub struct RenderFrame {
+    pub scene_id: anim_core::SceneId,
     pub revision: anim_core::Revision,
     pub tick: anim_sim::SimTick,
+    pub position: anim_core::FramePos,
+    pub camera_post: Option<crate::camera::CameraPostSample>,
     pub items: Vec<DrawItem>,
     pub prop_trails: BTreeMap<anim_core::NodeId, TrailGeometry>,
     pub meshes: BTreeMap<crate::skinning::MeshKey, crate::skinning::MeshGeometry>,
@@ -105,7 +108,8 @@ pub struct PreviousFrameState {
     /// Last-submitted scene-node world transforms (BTreeMap — the sort
     /// prohibition concerns OUTPUT ORDER; storage stays deterministic).
     pub previous_node_transforms: BTreeMap<anim_core::NodeId, Mat4>,
-    pub mesh_history: BTreeMap<crate::skinning::MeshKey, crate::skinning::MeshHistoryEntry>,
+    mesh_scope: Option<(anim_core::SceneId, anim_core::Revision, u64)>,
+    mesh_history: BTreeMap<crate::skinning::MeshKey, crate::skinning::MeshHistoryEntry>,
 }
 
 impl PreviousFrameState {
@@ -116,6 +120,7 @@ impl PreviousFrameState {
             viewport_aspect: 1.0,
             previous_camera_id: None,
             previous_node_transforms: BTreeMap::new(),
+            mesh_scope: None,
             mesh_history: BTreeMap::new(),
         }
     }
@@ -124,10 +129,21 @@ impl PreviousFrameState {
     /// camera pair and transforms, validates history for the NEXT
     /// extraction, and commits the cut serial for THIS frame's cut.
     /// Callers that invalidated for non-cut reasons (load, seek, resize,
-    /// …) must call `history.invalidate(reason)` BEFORE rendering.
+    /// …) must invalidate the renderer's history before extraction.
     pub fn record_successful_submission(
         &mut self,
         frame: &RenderFrame,
+        new_generation: u64,
+    ) {
+        self.record_rendered_items(frame, &frame.items, new_generation);
+    }
+
+    /// The dominant branch can have a different draw list while sharing
+    /// the original frame's pose and camera.
+    pub(crate) fn record_rendered_items(
+        &mut self,
+        frame: &RenderFrame,
+        items: &[DrawItem],
         new_generation: u64,
     ) {
         self.history.previous_view_proj = frame.camera.current_view_proj;
@@ -139,13 +155,19 @@ impl PreviousFrameState {
         }
         self.previous_camera_id = frame.camera_id;
         self.previous_node_transforms.clear();
-        for item in frame.items.iter().filter(|item| !frame.is_prop_trail(item)) {
+        for item in items.iter().filter(|item| !frame.is_prop_trail(item)) {
             self.previous_node_transforms.insert(item.entity, item.current_transform);
         }
         self.mesh_history.clear();
-        for (key, mesh) in &frame.meshes {
+        self.mesh_scope = Some((frame.scene_id, frame.revision, new_generation));
+        for item in items {
+            let key = crate::skinning::MeshKey {
+                entity: item.entity,
+                draw_index: item.draw_index,
+            };
+            let Some(mesh) = frame.meshes.get(&key) else { continue };
             self.mesh_history.insert(
-                *key,
+                key,
                 crate::skinning::MeshHistoryEntry {
                     topology_version: mesh.topology_version,
                     previous_positions: mesh
@@ -160,17 +182,26 @@ impl PreviousFrameState {
 
     pub fn previous_mesh(
         &self,
+        frame: &RenderFrame,
         key: crate::skinning::MeshKey,
         topology_version: u64,
         vertex_count: usize,
     ) -> Option<&crate::skinning::MeshHistoryEntry> {
+        if frame.cut
+            || !self.history.valid
+            || self.mesh_scope
+                != Some((frame.scene_id, frame.revision, self.history.target_generation))
+        {
+            return None;
+        }
         self.mesh_history.get(&key).filter(|entry| {
             entry.topology_version == topology_version
                 && entry.previous_positions.len() == vertex_count
         })
     }
 
-    pub fn invalidate_meshes(&mut self) {
+    pub(crate) fn invalidate_meshes(&mut self) {
+        self.mesh_scope = None;
         self.mesh_history.clear();
     }
 }
@@ -236,10 +267,27 @@ pub fn extract_frame_with_camera(
     authored: Option<&crate::camera::CameraView>,
     timeline_cut: bool,
 ) -> RenderResult<RenderFrame> {
-    // ---- 1. active camera (exactly one or none) ----
+    extract_frame_with_view(scene, sim, previous, quality, authored, None, timeline_cut)
+}
+
+/// Extract one shot view of a two-active-camera transition. `camera_node`
+/// names the shot's camera explicitly; without it the snapshot's single
+/// cut-resolved active camera is used (the legacy path). Callers that pass
+/// `camera_node` may leave more than one `EvaluatedCamera.active` true, because
+/// the shot board - not a cut marker - decided which two cameras are on screen.
+pub fn extract_frame_with_view(
+    scene: &SceneSnapshot,
+    sim: &anim_sim::state::SimulationFrame,
+    previous: &PreviousFrameState,
+    quality: RenderQuality,
+    authored: Option<&crate::camera::CameraView>,
+    camera_node: Option<anim_core::NodeId>,
+    timeline_cut: bool,
+) -> RenderResult<RenderFrame> {
+    // ---- 1. active camera (exactly one or none, unless a view is forced) ----
     let actives: Vec<&anim_scene::snapshot::EvaluatedCamera> =
         scene.cameras.iter().filter(|c| c.active).collect();
-    if actives.len() > 1 {
+    if actives.len() > 1 && camera_node.is_none() {
         return Err(RenderError::InvalidSnapshot(format!(
             "{} active cameras at once (cut resolution is single-shot)",
             actives.len()
@@ -252,7 +300,7 @@ pub fn extract_frame_with_camera(
     };
 
     // ---- 2. cut detection (identity change against the last valid frame) ----
-    let active_id = active.map(|c| c.id);
+    let active_id = camera_node.or_else(|| active.map(|c| c.id));
     let cut = previous.history.valid
         && (timeline_cut
             || (previous.previous_camera_id.is_some()
@@ -426,8 +474,16 @@ pub fn extract_frame_with_camera(
     sort_items_total(&mut items)?;
 
     Ok(RenderFrame {
+        scene_id: scene.scene_id,
         revision: scene.revision,
         tick: sim.tick,
+        position: scene.position,
+        camera_post: authored.and_then(crate::camera::CameraView::camera_post).map(
+            |mut sample| {
+                sample.optics.motion_history_valid &= previous.history.valid && !cut;
+                sample
+            },
+        ),
         items,
         prop_trails,
         meshes: BTreeMap::new(),
@@ -445,6 +501,63 @@ pub fn extract_frame_with_camera(
         cut,
         quality,
     })
+}
+
+/// Extract saved scene artwork, including rigid and weighted character bindings,
+/// from the same evaluated scene and simulation pose.
+pub fn extract_project_frame(
+    scene: &anim_project::SceneData,
+    snapshot: &SceneSnapshot,
+    sim: &anim_sim::state::SimulationFrame,
+    previous: &PreviousFrameState,
+    quality: RenderQuality,
+    camera: Option<&crate::camera::CameraView>,
+    timeline_cut: bool,
+) -> RenderResult<RenderFrame> {
+    extract_project_frame_for_view(
+        scene,
+        snapshot,
+        sim,
+        previous,
+        quality,
+        camera,
+        None,
+        timeline_cut,
+    )
+}
+
+/// `extract_project_frame` for an explicitly named shot camera. Two-shot
+/// transitions evaluate both cameras against the SAME solved world, one
+/// `PreviousFrameState` per view.
+#[allow(clippy::too_many_arguments)]
+pub fn extract_project_frame_for_view(
+    scene: &anim_project::SceneData,
+    snapshot: &SceneSnapshot,
+    sim: &anim_sim::state::SimulationFrame,
+    previous: &PreviousFrameState,
+    quality: RenderQuality,
+    camera: Option<&crate::camera::CameraView>,
+    camera_node: Option<anim_core::NodeId>,
+    timeline_cut: bool,
+) -> RenderResult<RenderFrame> {
+    let mut frame = extract_frame_with_view(
+        snapshot,
+        sim,
+        previous,
+        quality,
+        camera,
+        camera_node,
+        timeline_cut,
+    )?;
+    crate::draw_bones::apply_scene_character_pose(
+        &mut frame,
+        &scene.characters,
+        snapshot,
+        sim,
+        previous,
+        camera.is_some_and(|camera| camera.perspective),
+    )?;
+    Ok(frame)
 }
 
 /// Validate one evaluated node's finite inputs (transform, z, opacity).
@@ -1030,6 +1143,7 @@ mod tests {
             view: Mat4::IDENTITY,
             close_up: false,
             perspective: false,
+            optics: None,
         };
         let extract = |previous: &PreviousFrameState, x, tick, cut| {
             extract_frame_with_camera(

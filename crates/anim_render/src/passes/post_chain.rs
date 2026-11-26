@@ -125,6 +125,69 @@ pub fn resolve_render_post_settings(
     Ok(settings)
 }
 
+/// A typed shutter replaces the pinned blur when the camera owns that channel.
+pub(crate) struct CameraPostPlan {
+    pub focus: Option<(f32, f32)>, // aperture gain, positive focal distance
+    pub shutter_fraction: Option<f32>,
+    pub use_pinned_motion: bool,
+}
+
+impl CameraPostPlan {
+    pub fn geometry_needed(&self) -> bool {
+        self.focus.is_some() || self.shutter_fraction.is_some()
+    }
+}
+
+pub(crate) fn resolve_camera_post(
+    settings: PostSettings,
+    quality: crate::RenderQuality,
+    sample: Option<crate::CameraPostSample>,
+    history_valid: bool,
+) -> RenderResult<CameraPostPlan> {
+    use anim_core::camera_optics::CameraPostQuality;
+    let mut plan = CameraPostPlan {
+        focus: None,
+        shutter_fraction: None,
+        use_pinned_motion: settings.motion_blur_enabled,
+    };
+    let Some(sample) = sample else { return Ok(plan) };
+    let invalid = || RenderError::InvalidGraph("invalid typed camera optics".into());
+    if !sample.positive_depth_row.is_finite()
+        || sample.positive_depth_row.truncate().length_squared() <= f32::EPSILON
+    {
+        return Err(invalid());
+    }
+    let budget = quality.camera_post_quality();
+    if let Some(focus) = sample.optics.focus {
+        let (gain, distance) = (focus.aperture_gain as f32, focus.distance as f32);
+        if !gain.is_finite()
+            || !distance.is_finite()
+            || focus.aperture_gain < 0.0
+            || distance <= 0.0
+        {
+            return Err(invalid());
+        }
+        if gain > 0.0 && budget == CameraPostQuality::Full {
+            plan.focus = Some((gain, distance));
+        }
+    }
+    if let Some(degrees) = sample.optics.shutter_degrees {
+        if !(0.0..=360.0).contains(&degrees) {
+            return Err(invalid());
+        }
+        plan.use_pinned_motion = false;
+        if degrees > 0.0
+            && settings.motion_blur_enabled
+            && history_valid
+            && sample.optics.motion_history_valid
+            && budget != CameraPostQuality::Disabled
+        {
+            plan.shutter_fraction = Some((degrees / 360.0) as f32);
+        }
+    }
+    Ok(plan)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

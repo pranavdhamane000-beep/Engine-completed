@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Verify release readiness per spec section 20.12 and the WP11 gates.
 
@@ -2593,6 +2593,25 @@ try {
     }
 
     $null = Test-SceneManifests -Root $RepoRoot
+    $prodGateScript = Join-Path $PSScriptRoot "verify_level3_production.ps1"
+    $runnerForProd = Join-Path $TargetDir "release\anim_headless.exe"
+    if (-not (Test-Path $prodGateScript)) {
+        $null = Write-Fail "production gate script missing: $prodGateScript"
+    } elseif (-not (Test-Path $runnerForProd)) {
+        $null = Write-Fail "runner missing for production gate: $runnerForProd"
+    } else {
+        $prodOutDir = Join-Path ([IO.Path]::GetTempPath()) ("vr_level3_prod_" + [Guid]::NewGuid().ToString("N"))
+        $prodRun = Invoke-Logged -FilePath "powershell" -Arguments @(
+            "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $prodGateScript,
+            "-Runner", $runnerForProd,
+            "-OutputDirectory", $prodOutDir
+        )
+        if ($prodRun.Exit -ne 0) {
+            $null = Write-Fail "five-scene production gate failed (exit $($prodRun.Exit))"
+        } else {
+            $null = Write-Pass "five-scene production gate passed (report in $prodOutDir)"
+        }
+    }
     if ($AllowUnstagedBinaries) {
         # Routine flow: nothing is staged, so both checks point at -PackageDir
         # as it exists and every provenance problem becomes a NAMED waiver.

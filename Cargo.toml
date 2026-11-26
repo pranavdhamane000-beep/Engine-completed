@@ -19,6 +19,7 @@ members = [
     "crates/anim_vfx",
     "crates/anim_camera",
     "crates/anim_actions",
+    "crates/anim_playback",
 ]
 
 [workspace.package]

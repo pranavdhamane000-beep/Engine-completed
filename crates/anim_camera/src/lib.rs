@@ -13,6 +13,7 @@
 #![allow(clippy::multiple_crate_versions)]
 #![allow(clippy::indexing_slicing)]
 
+pub mod authored;
 pub mod choreography;
 pub mod component;
 pub mod continuity;
@@ -36,9 +37,11 @@ pub mod whip;
 pub use whip::{whip_pan, WhipPanSpec};
 
 pub use choreography::{
-    ActionAwareCameraPlanner, BeatTag, CameraSolution, ChoreographyConfig, ConflictRecord,
-    DistanceLevel, DryRunResult, FramingTarget, OverrideField, OverrideKeyframe,
-    OverrideValue, ReplanToken, RuleSource, SelectionReason, ShotSegment, SubjectSelection,
+    ActionAwareCameraPlanner, BeatTag, CameraPlanProposal, CameraSolution,
+    ChoreographyConfig, ConflictRecord, DistanceLevel, DryRunResult, FramingTarget,
+    OverrideField, OverrideKeyframe, OverrideValue, PlanCue, PlanCueKind, PlanDiagnostic,
+    PlanInput, PlanSample, PlanSubject, ReplanToken, RuleSource, SelectionReason,
+    ShotSegment, SubjectSelection,
 };
 pub use component::CameraComponent;
 pub use component::CameraPose;

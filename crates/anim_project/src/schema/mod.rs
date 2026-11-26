@@ -155,8 +155,9 @@ pub fn validate_document(doc: &ProjectDocument) -> Result<(), ProjectError> {
                     "authored camera {node_id}: expected a camera node in the scene"
                 )));
             }
-            camera.validate()?;
+            camera.validate_for_scene(scene)?;
         }
+        scene.shot_board.validate(scene)?;
         // Saved character rigs (blueprint task 03): one tree of scene pivots
         // per owner, no pivot shared with another rig, and no pivot used as a
         // spring endpoint. Per-binding rules live on `CharacterBinding`.

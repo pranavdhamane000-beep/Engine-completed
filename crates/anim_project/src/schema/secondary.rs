@@ -46,7 +46,24 @@ pub enum ColliderShape {
 }
 
 impl ColliderShape {
-    /// The signed distance from a point to the shape (negative = inside).
+    /// Camera clearance requires well-defined world-space shapes.
+    pub fn valid_camera_geometry(&self) -> bool {
+        let finite = |p: &[f32; 2]| p.iter().all(|value| value.is_finite());
+        let positive = |value: f32| value.is_finite() && value > 0.0;
+        match *self {
+            Self::Sphere { center, radius } => finite(&center) && positive(radius),
+            Self::Capsule { a, b, radius } => finite(&a) && finite(&b) && positive(radius),
+            Self::Plane { normal, distance } => {
+                finite(&normal) && normal != [0.0; 2] && distance.is_finite()
+            }
+            Self::Ellipsoid { center, radii } => {
+                finite(&center) && radii.into_iter().all(positive)
+            }
+        }
+    }
+
+    /// Negative values are inside. Ellipsoids report normalized distance
+    /// and a non-unit plane normal scales the result. Neither is world clearance.
     pub fn signed_distance(&self, point: [f32; 2]) -> f32 {
         match self {
             ColliderShape::Sphere { center, radius } => {

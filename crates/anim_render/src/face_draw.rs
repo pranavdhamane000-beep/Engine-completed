@@ -1,21 +1,97 @@
 //! Apply authored face-cel replacements to an extracted frame.
-use crate::draw_list::RenderFrame;
+use crate::device::FrameRenderRecipe;
+use crate::draw_list::{DrawItem, RenderFrame};
 use crate::error::{RenderError, RenderResult};
+use anim_core::{AssetId, Rational};
 use anim_scene::face_state::PublishedCelOverride;
 
-/// Replace full-face artwork or overlay a partial cel while culling bound nodes.
-/// Cross-fades are not yet supported.
+/// Prepare the base and replacement draw lists using the same deformed frame.
+/// A zero-weight endpoint still validates the replacement's bindings.
+pub fn face_render_recipe<'a>(
+    frame: &'a RenderFrame,
+    cel: &PublishedCelOverride,
+    parts: &[anim_project::schema::face_data::FacePartBinding],
+) -> RenderResult<FrameRenderRecipe<'a>> {
+    let plan = plan_face_draw(frame, cel, parts)?;
+    if cel.weight.is_zero() {
+        return Ok(FrameRenderRecipe::single(frame));
+    }
+    let mut replacement = frame.items.clone();
+    plan.apply(&mut replacement);
+    FrameRenderRecipe::blend(frame, replacement, cel.weight)
+}
+
+/// The face replacement as owned data instead of a borrowed recipe.
+///
+/// Task 24's two-shot recipe nests a per-view face blend inside a camera
+/// transition, so the caller has to hand both views' draw lists to the renderer
+/// together. A zero-weight endpoint still validates the replacement's bindings
+/// and returns an empty list with weight zero (the renderer then draws the base
+/// view once).
+pub fn face_render_parts(
+    frame: &RenderFrame,
+    cel: &PublishedCelOverride,
+    parts: &[anim_project::schema::face_data::FacePartBinding],
+) -> RenderResult<(Vec<DrawItem>, Rational)> {
+    let plan = plan_face_draw(frame, cel, parts)?;
+    let mut replacement = frame.items.clone();
+    if !cel.weight.is_zero() {
+        plan.apply(&mut replacement);
+    }
+    Ok((replacement, cel.weight))
+}
+
+/// Apply a face cel endpoint directly to a draw list. Intermediate samples
+/// go through the GPU render recipe so their alpha blends in linear light.
 pub fn apply_face_cel(
     frame: &mut RenderFrame,
     cel: &PublishedCelOverride,
     parts: &[anim_project::schema::face_data::FacePartBinding],
 ) -> RenderResult<()> {
-    use anim_project::schema::face_override::{DeformMask, FaceCelBlend, FaceCelLayer};
-    if cel.blend != FaceCelBlend::Replace {
+    if cel.weight.num() != cel.weight.den() && !cel.weight.is_zero() {
         return Err(RenderError::InvalidSnapshot(
-            "face cel cross-fade is not implemented".into(),
+            "intermediate face fade requires a render recipe".into(),
         ));
     }
+    let plan = plan_face_draw(frame, cel, parts)?;
+    if !cel.weight.is_zero() {
+        plan.apply(&mut frame.items);
+    }
+    Ok(())
+}
+
+enum FaceDrawPlan {
+    Replace { target: usize, asset: AssetId },
+    Overlay { target: usize, asset: AssetId, draw_index: u32, removed: Vec<usize> },
+}
+
+impl FaceDrawPlan {
+    fn apply(self, items: &mut Vec<DrawItem>) {
+        match self {
+            Self::Replace { target, asset } => items[target].asset = Some(asset),
+            Self::Overlay { target, asset, draw_index, removed } => {
+                let mut item = items[target];
+                item.asset = Some(asset);
+                item.draw_index = draw_index;
+                let mut insert_at = target + 1;
+                for index in removed.into_iter().rev() {
+                    items.remove(index);
+                    if index < insert_at {
+                        insert_at -= 1;
+                    }
+                }
+                items.insert(insert_at, item);
+            }
+        }
+    }
+}
+
+fn plan_face_draw(
+    frame: &RenderFrame,
+    cel: &PublishedCelOverride,
+    parts: &[anim_project::schema::face_data::FacePartBinding],
+) -> RenderResult<FaceDrawPlan> {
+    use anim_project::schema::face_override::{DeformMask, FaceCelLayer};
     if !parts.is_empty()
         || cel.layer != FaceCelLayer::Full
         || cel.cull_mask != DeformMask::ALL
@@ -79,27 +155,24 @@ pub fn apply_face_cel(
                 )));
             }
         }
-        let mut overlay = frame.items[target];
-        overlay.asset = Some(cel.asset);
-        overlay.draw_index = overlay.draw_index.checked_add(1).ok_or_else(|| {
-            RenderError::InvalidSnapshot("face draw index overflow".into())
-        })?;
-        let mut insert_at = target + 1;
-        for index in (0..frame.items.len()).rev() {
-            let masked = !frame.is_prop_trail(&frame.items[index])
-                && parts.iter().any(|part| {
-                    part.node == frame.items[index].entity
-                        && cel.cull_mask.contains(part.mask_bit.into())
-                });
-            if masked {
-                frame.items.remove(index);
-                if index < insert_at {
-                    insert_at -= 1;
-                }
-            }
-        }
-        frame.items.insert(insert_at, overlay);
-        return Ok(());
+        let draw_index =
+            frame.items[target].draw_index.checked_add(1).ok_or_else(|| {
+                RenderError::InvalidSnapshot("face draw index overflow".into())
+            })?;
+        let removed = frame
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| {
+                (!frame.is_prop_trail(item)
+                    && parts.iter().any(|part| {
+                        part.node == item.entity
+                            && cel.cull_mask.contains(part.mask_bit.into())
+                    }))
+                .then_some(index)
+            })
+            .collect();
+        return Ok(FaceDrawPlan::Overlay { target, asset: cel.asset, draw_index, removed });
     }
     let mut matches = frame
         .items
@@ -118,6 +191,5 @@ pub fn apply_face_cel(
             cel.target
         )));
     }
-    frame.items[index].asset = Some(cel.asset);
-    Ok(())
+    Ok(FaceDrawPlan::Replace { target: index, asset: cel.asset })
 }

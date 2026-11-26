@@ -1,0 +1,9 @@
+{
+  "approved_by": null,
+  "approved_utc": null,
+  "notes": "Contact acceptance complete (15 bones, 26 art bindings, 10 heel/toe spans). Independent production gate & human visual sign-off pending.",
+  "representative_art": false,
+  "scene_id": "Level3WalkJumpLanding",
+  "schema_version": 1,
+  "status": "pending_human_review"
+}

@@ -14,13 +14,13 @@
 //! here would produce a strictness flag that never refuses anything real.
 
 use anim_assets::{AssetKind, AssetManifest, AssetManifestEntry, ContentHash};
-use anim_core::{AssetId, FramePos, NodeId};
+use anim_core::{AssetId, FramePos, NodeId, Rational};
 use anim_project::schema::face_data::FaceData;
 use anim_project::schema::face_override::{
     CelRef, DeformMask, FaceCelBlend, FaceCelLayer, FaceCelOverride, FaceKey, OverrideId,
 };
 use anim_scene::face_cel_override::{select_covering, CelOverrideError};
-use anim_scene::face_state::{publish_face_cel, CelAssetIndex};
+use anim_scene::face_state::{publish_face_cel, publish_keyed_face_cel, CelAssetIndex};
 
 fn frame(t: f64) -> FramePos {
     FramePos::from_f64(t)
@@ -181,12 +181,97 @@ fn a_covering_override_publishes_its_asset_and_its_mask() {
     );
     assert_eq!(published.layer, FaceCelLayer::Mouth);
     assert_eq!(published.at, frame(15.0));
+    assert_eq!(published.weight, Rational::new(1, 1).unwrap());
 
     // And outside the range there is nothing to publish - not an error.
     assert!(
         publish_face_cel(&face, &index, frame(21.0)).expect("no candidate").is_none(),
         "frame 21 is outside the authored range"
     );
+}
+
+#[test]
+fn fade_range_is_exact() {
+    let r = |num, den| Rational::new(num, den).unwrap();
+    let mut fade = record(1, 10.0, 18.0, "closeup_mouth", (1, 1, 0), 7);
+    fade.blend = FaceCelBlend::CrossFade { frames: r(2, 1) };
+    let index = index_with(&[(41, AssetKind::Image, "closeup_mouth")]);
+    let face = face_with(Some(node(7)), std::slice::from_ref(&fade));
+    let check = |face: &FaceData, at, expected| {
+        let legacy = publish_face_cel(face, &index, at).unwrap().unwrap();
+        let keyed = publish_keyed_face_cel(face, &index, at, fade.key).unwrap().unwrap();
+        assert_eq!(legacy, keyed);
+        assert_eq!(keyed.at, at);
+        assert_eq!(keyed.weight, expected, "sample {at:?}");
+    };
+    // The first call seeks to a subframe without visiting the start or prior
+    // samples. The ramp is two project frames, independent of seconds or FPS.
+    let direct = FramePos::new(11, r(1, 2)).unwrap();
+    check(&face, direct, r(3, 4));
+    let half_units = [0, 1, 2, 2, 2, 2, 2, 1, 0];
+    for (i, weight) in half_units.into_iter().enumerate() {
+        check(&face, FramePos::new(10 + i as i64, Rational::zero()).unwrap(), r(weight, 2));
+    }
+    check(&face, direct, r(3, 4));
+    assert!(publish_face_cel(&face, &index, frame(18.5)).unwrap().is_none());
+
+    let mut short = fade.clone();
+    short.range =
+        (FramePos::new(20, r(1, 4)).unwrap(), FramePos::new(21, r(1, 4)).unwrap());
+    let short = face_with(Some(node(7)), &[short]);
+    check(&short, FramePos::new(20, r(3, 4)).unwrap(), r(1, 4));
+
+    let mut replace = fade.clone();
+    replace.range = (direct, direct);
+    replace.blend = FaceCelBlend::Replace;
+    check(&face_with(Some(node(7)), &[replace]), direct, r(1, 1));
+}
+
+#[test]
+fn fade_distinguishes_subframes_beyond_floating_point_precision() {
+    let whole = 1i64 << 54;
+    let denominator = i128::MAX;
+    let at = |frame, top| {
+        FramePos::new(frame, Rational::new(top, denominator).unwrap()).unwrap()
+    };
+    let mut fade = record(1, 0.0, 1.0, "closeup_mouth", (1, 1, 0), 7);
+    fade.range = (at(whole, 1), at(whole + 4, 1));
+    fade.blend = FaceCelBlend::CrossFade { frames: Rational::new(3, denominator).unwrap() };
+    let face = face_with(Some(node(7)), &[fade]);
+    let index = index_with(&[(41, AssetKind::Image, "closeup_mouth")]);
+    assert!(publish_face_cel(&face, &index, at(whole, 0)).unwrap().is_none());
+    let published = publish_face_cel(&face, &index, at(whole, 2)).unwrap().unwrap();
+    assert_eq!(published.weight, Rational::new(1, 3).unwrap());
+    assert!(publish_face_cel(&face, &index, at(whole + 4, 2)).unwrap().is_none());
+}
+
+#[test]
+fn fade_start_still_selects_by_priority_and_refuses_missing_or_ambiguous_cels() {
+    let mut fade = record(1, 10.0, 18.0, "missing_cel", (1, 1, 0), 7);
+    fade.blend = FaceCelBlend::CrossFade { frames: Rational::new(2, 1).unwrap() };
+    let lower = record(2, 10.0, 18.0, "valid_cel", (2, 1, 0), 1);
+    let index = index_with(&[(41, AssetKind::Image, "valid_cel")]);
+    let at = frame(10.0);
+    let choose = |face: &FaceData| {
+        [
+            publish_face_cel(face, &index, at),
+            publish_keyed_face_cel(face, &index, at, fade.key),
+        ]
+    };
+    for result in choose(&face_with(Some(node(7)), &[fade.clone(), lower])) {
+        assert!(matches!(
+            result,
+            Err(CelOverrideError::CelUnresolved { record: OverrideId(1), .. })
+        ));
+    }
+    let mut tied = fade.clone();
+    tied.id = OverrideId(3);
+    for result in choose(&face_with(Some(node(7)), &[fade.clone(), tied])) {
+        assert_eq!(
+            result,
+            Err(CelOverrideError::Ambiguous { at, ids: vec![fade.id, OverrideId(3)] })
+        );
+    }
 }
 
 #[test]

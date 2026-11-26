@@ -9,6 +9,7 @@ use std::ops::Range;
 #[derive(Debug, Clone, PartialEq)]
 pub struct CpuSkinnedMesh {
     pub positions: Vec<[f64; 2]>,
+    pub depths: Vec<f64>,
     pub uvs: Vec<[f64; 2]>,
     pub indices: Vec<u32>,
 }
@@ -54,10 +55,12 @@ pub struct MeshHistoryEntry {
 pub fn mesh_geometry(
     skin: &SkinBindingV1,
     solved: &BTreeMap<NodeId, [f64; 6]>,
+    authored_depths: &BTreeMap<NodeId, f64>,
     previous: Option<&MeshHistoryEntry>,
     z: f32,
+    depth_scale: f32,
 ) -> RenderResult<MeshGeometry> {
-    let cpu = skin_mesh(skin, solved)?;
+    let cpu = skin_mesh(skin, solved, authored_depths)?;
     let topology_version = topology_version(skin);
     let previous_positions = previous
         .filter(|entry| {
@@ -68,16 +71,25 @@ pub fn mesh_geometry(
         .unwrap_or_else(|| {
             cpu.positions
                 .iter()
-                .map(|position| [position[0] as f32, position[1] as f32, z])
+                .zip(cpu.depths.iter())
+                .map(|(position, depth)| {
+                    [
+                        position[0] as f32,
+                        position[1] as f32,
+                        z - *depth as f32 * depth_scale,
+                    ]
+                })
                 .collect()
         });
     let vertices = cpu
         .positions
         .iter()
+        .zip(cpu.depths.iter())
         .zip(cpu.uvs.iter())
         .zip(previous_positions.iter())
-        .map(|((position, uv), previous)| {
-            let current = [position[0] as f32, position[1] as f32, z];
+        .map(|(((position, depth), uv), previous)| {
+            let current =
+                [position[0] as f32, position[1] as f32, z - *depth as f32 * depth_scale];
             if !current
                 .into_iter()
                 .chain(previous.iter().copied())
@@ -99,20 +111,48 @@ pub fn mesh_geometry(
 }
 
 pub fn topology_version(skin: &SkinBindingV1) -> u64 {
-    let mut hash = 0xcbf29ce484222325u64;
-    for byte in (skin.vertices.len() as u64).to_le_bytes() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    for triangle in &skin.triangles {
-        for index in triangle {
-            for byte in index.to_le_bytes() {
-                hash ^= u64::from(byte);
-                hash = hash.wrapping_mul(0x100000001b3);
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&skin.version.to_le_bytes());
+    for matrix in [&skin.rest_owner, &skin.rest_art] {
+        for row in matrix.m {
+            for value in row {
+                bytes.extend_from_slice(&value.to_bits().to_le_bytes());
             }
         }
     }
-    hash
+    bytes.extend_from_slice(&(skin.bones.len() as u64).to_le_bytes());
+    for bone in &skin.bones {
+        bytes.extend_from_slice(&bone.bone.0.as_u128().to_le_bytes());
+        for row in bone.inverse_bind.m {
+            for value in row {
+                bytes.extend_from_slice(&value.to_bits().to_le_bytes());
+            }
+        }
+    }
+    bytes.extend_from_slice(&(skin.vertices.len() as u64).to_le_bytes());
+    for vertex in &skin.vertices {
+        for value in vertex.bind {
+            bytes.extend_from_slice(&value.to_bits().to_le_bytes());
+        }
+        for value in vertex.uv {
+            bytes.extend_from_slice(&value.to_bits().to_le_bytes());
+        }
+        bytes.extend_from_slice(&(vertex.influences.len() as u64).to_le_bytes());
+        for influence in &vertex.influences {
+            bytes.extend_from_slice(&influence.bone.0.as_u128().to_le_bytes());
+            bytes.extend_from_slice(&influence.weight.to_bits().to_le_bytes());
+        }
+    }
+    bytes.extend_from_slice(&(skin.triangles.len() as u64).to_le_bytes());
+    for triangle in &skin.triangles {
+        for index in triangle {
+            bytes.extend_from_slice(&index.to_le_bytes());
+        }
+    }
+    let hash = anim_core::domain_hash("anim_render/skin_topology_v1", &bytes);
+    u64::from_le_bytes([
+        hash[0], hash[1], hash[2], hash[3], hash[4], hash[5], hash[6], hash[7],
+    ])
 }
 
 #[derive(Debug, Clone)]
@@ -125,7 +165,7 @@ pub struct MeshRange {
 pub struct PackedMeshes {
     pub vertices: Vec<MeshVertex>,
     pub indices: Vec<u32>,
-    pub ranges: BTreeMap<usize, MeshRange>,
+    pub ranges: BTreeMap<MeshKey, MeshRange>,
 }
 
 impl PackedMeshes {
@@ -133,15 +173,19 @@ impl PackedMeshes {
         frame: &crate::draw_list::RenderFrame,
         max_buffer_size: u64,
     ) -> RenderResult<Self> {
+        Self::build_for_items(frame, &frame.items, max_buffer_size)
+    }
+
+    pub(crate) fn build_for_items(
+        frame: &crate::draw_list::RenderFrame,
+        items: &[crate::draw_list::DrawItem],
+        max_buffer_size: u64,
+    ) -> RenderResult<Self> {
         let mut packed =
             Self { vertices: Vec::new(), indices: Vec::new(), ranges: BTreeMap::new() };
-        for (slot, item) in frame.items.iter().enumerate() {
-            let Some(mesh) = frame
-                .meshes
-                .get(&MeshKey { entity: item.entity, draw_index: item.draw_index })
-            else {
-                continue;
-            };
+        for item in items {
+            let key = MeshKey { entity: item.entity, draw_index: item.draw_index };
+            let Some(mesh) = frame.meshes.get(&key) else { continue };
             if item.material_pass != crate::graph::MATERIAL_ORDERED_2D
                 || !matches!(
                     item.alpha_mode,
@@ -150,6 +194,14 @@ impl PackedMeshes {
             {
                 return Err(RenderError::InvalidSnapshot(
                     "weighted skin must be an ordered textured draw".into(),
+                ));
+            }
+            if mesh.vertices.is_empty()
+                || mesh.indices.is_empty()
+                || !mesh.indices.len().is_multiple_of(3)
+            {
+                return Err(RenderError::InvalidSnapshot(
+                    "weighted skin needs complete triangles".into(),
                 ));
             }
             let base = u32::try_from(packed.vertices.len()).map_err(|_| mesh_oom())?;
@@ -185,7 +237,7 @@ impl PackedMeshes {
                 packed.indices.push(base + index);
             }
             packed.ranges.insert(
-                slot,
+                key,
                 MeshRange { vertices: base..vertex_end, indices: index_start..index_end },
             );
         }
@@ -219,23 +271,21 @@ pub struct GpuMeshBuffers {
     pub vertices: wgpu::Buffer,
     pub indices: wgpu::Buffer,
     record: crate::memory::resource::ResourceId,
+    uploaded_indices: Vec<u32>,
 }
 
 impl GpuMeshBuffers {
-    pub fn upload(
+    pub(crate) fn prepare(
         buffers: &mut Option<Self>,
         packed: &PackedMeshes,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
         memory: &mut crate::MemoryManager,
     ) -> RenderResult<()> {
         if packed.ranges.is_empty() {
             return Ok(());
         }
-        let vertices = bytemuck::cast_slice(&packed.vertices);
-        let indices = bytemuck::cast_slice(&packed.indices);
-        let vertex_bytes = vertices.len() as u64;
-        let index_bytes = indices.len() as u64;
+        let vertex_bytes = std::mem::size_of_val(packed.vertices.as_slice()) as u64;
+        let index_bytes = std::mem::size_of_val(packed.indices.as_slice()) as u64;
         if buffers.as_ref().is_none_or(|buffers| {
             buffers.vertices.size() < vertex_bytes || buffers.indices.size() < index_bytes
         }) {
@@ -253,8 +303,18 @@ impl GpuMeshBuffers {
             let vertex_capacity = capacity(vertex_bytes, previous.0);
             let index_capacity = capacity(index_bytes, previous.1);
             let total = vertex_capacity.checked_add(index_capacity).ok_or_else(mesh_oom)?;
+            // Normally render_scene has already waited for the previous frame.
+            // If its completion poll failed, settle that submission before we
+            // retire its buffers. The old allocation is still charged below.
+            let submitted = memory.submitted_high();
+            if buffers.is_some() && memory.completed_high() < submitted {
+                device.poll(wgpu::PollType::wait_indefinitely()).map_err(|error| {
+                    RenderError::InvalidSnapshot(format!("mesh buffer retirement: {error}"))
+                })?;
+                memory.on_completed(submitted);
+            }
             let permit = memory
-                .preflight_allocation(total, crate::ResourcePriority::CurrentFrame)
+                .preflight_owned_allocation(total, crate::ResourcePriority::CurrentFrame)
                 .map_err(|error| error.to_render_error())?;
             let allocate = |label, size, usage| {
                 device.create_buffer(&wgpu::BufferDescriptor {
@@ -278,7 +338,6 @@ impl GpuMeshBuffers {
             if let Some(error) = pollster::block_on(device.pop_error_scope()) {
                 return Err(RenderError::OutOfMemory(error.to_string()));
             }
-            permit.commit();
             let record = memory
                 .register_resource(crate::memory::resource::ResourceRecord {
                     id: crate::memory::resource::ResourceId::PLACEHOLDER,
@@ -289,42 +348,60 @@ impl GpuMeshBuffers {
                     last_used_serial: 0,
                     last_used_frame: 0,
                     resident: true,
-                    locked: false,
+                    locked: true,
                     reload_state: crate::memory::resource::ReloadState::Resident,
                 })
                 .map_err(|error| error.to_render_error())?;
+            permit.commit();
             if let Some(old) = buffers.replace(Self {
                 vertices: gpu_vertices,
                 indices: gpu_indices,
                 record,
+                uploaded_indices: Vec::new(),
             }) {
-                memory.release_resource(old.record);
+                memory.retire_completed_resource(old.record);
             }
         }
-        let buffers = buffers.as_ref().ok_or_else(mesh_oom)?;
-        queue.write_buffer(&buffers.vertices, 0, vertices);
-        queue.write_buffer(&buffers.indices, 0, indices);
         Ok(())
+    }
+
+    /// Enqueue geometry uploads immediately before the draw submission, after
+    /// every fallible encoding step. A refused frame leaves no pending mesh writes.
+    pub(crate) fn write(&mut self, packed: &PackedMeshes, queue: &wgpu::Queue) {
+        if packed.ranges.is_empty() {
+            return;
+        }
+        queue.write_buffer(&self.vertices, 0, bytemuck::cast_slice(&packed.vertices));
+        if self.uploaded_indices != packed.indices {
+            queue.write_buffer(&self.indices, 0, bytemuck::cast_slice(&packed.indices));
+            self.uploaded_indices.clone_from(&packed.indices);
+        }
     }
 }
 
 pub fn skin_mesh(
     skin: &SkinBindingV1,
     solved: &BTreeMap<NodeId, [f64; 6]>,
+    authored_depths: &BTreeMap<NodeId, f64>,
 ) -> RenderResult<CpuSkinnedMesh> {
     let mut positions = Vec::with_capacity(skin.vertices.len());
+    let mut depths = Vec::with_capacity(skin.vertices.len());
     let mut uvs = Vec::with_capacity(skin.vertices.len());
     let inverse_binds: BTreeMap<_, _> =
         skin.bones.iter().map(|entry| (entry.bone, entry.inverse_bind.m)).collect();
     for (vertex_index, vertex) in skin.vertices.iter().enumerate() {
         let total: f64 = vertex.influences.iter().map(|influence| influence.weight).sum();
-        if !total.is_finite() || total <= 0.0 {
+        if !total.is_finite()
+            || (total - 1.0).abs() > anim_project::schema::skin::WEIGHT_SUM_TOLERANCE
+        {
             return Err(RenderError::InvalidSnapshot(format!(
-                "skin vertex {vertex_index} has invalid weight sum {total}"
+                "skin vertex {vertex_index} has invalid weight sum {total}; expected 1 ± {}",
+                anim_project::schema::skin::WEIGHT_SUM_TOLERANCE
             )));
         }
         let mut x = 0.0;
         let mut y = 0.0;
+        let mut depth = 0.0;
         for influence in &vertex.influences {
             let affine = solved.get(&influence.bone).ok_or_else(|| {
                 RenderError::InvalidSnapshot(format!(
@@ -338,23 +415,32 @@ pub fn skin_mesh(
                     influence.bone
                 ))
             })?;
+            let authored_depth =
+                authored_depths.get(&influence.bone).copied().ok_or_else(|| {
+                    RenderError::InvalidSnapshot(format!(
+                    "skin vertex {vertex_index} references bone {} without authored depth",
+                    influence.bone
+                ))
+                })?;
             let bound = apply(*inverse_bind, [vertex.bind[0], vertex.bind[1]]);
             let world = apply(affine_matrix(*affine), bound);
             let weight = influence.weight / total;
             x += world[0] * weight;
             y += world[1] * weight;
+            depth += (affine[5] - authored_depth) * weight;
         }
-        if !x.is_finite() || !y.is_finite() {
+        if !x.is_finite() || !y.is_finite() || !depth.is_finite() {
             return Err(RenderError::InvalidSnapshot(format!(
-                "skin vertex {vertex_index} produced a non-finite position"
+                "skin vertex {vertex_index} produced a non-finite position or depth"
             )));
         }
         positions.push([x, y]);
+        depths.push(depth);
         uvs.push(vertex.uv);
     }
     let indices =
         skin.triangles.iter().flat_map(|triangle| triangle.iter().copied()).collect();
-    Ok(CpuSkinnedMesh { positions, uvs, indices })
+    Ok(CpuSkinnedMesh { positions, depths, uvs, indices })
 }
 
 pub fn affine_matrix([rotation, sx, sy, tx, ty, _depth]: [f64; 6]) -> [[f64; 3]; 3] {

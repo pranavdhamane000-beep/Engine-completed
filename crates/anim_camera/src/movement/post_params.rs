@@ -4,7 +4,26 @@
 //! *after* pose resolution, from the final pose, the focus subject and the
 //! event context. They are consumed by WP06's post chain.
 
+use anim_core::camera_optics::{CameraFocus, CameraOptics};
 use glam::DVec3;
+
+impl super::MovementFrame {
+    /// Publish only optics owned by enabled authored movement layers.
+    pub fn camera_optics(&self, layers: super::LayerMask) -> Option<CameraOptics> {
+        use super::LayerMask as L;
+        let shutter = layers.intersects(L::LENS | L::POST_PARAMS | L::WHIP_PAN);
+        let focus = layers.intersects(L::LENS | L::POST_PARAMS | L::RACK_FOCUS);
+        (shutter || focus).then(|| CameraOptics {
+            shutter_degrees: shutter.then_some(self.motion_blur_shutter_deg),
+            focus: focus.then(|| CameraFocus {
+                distance: self.dof_focal_distance,
+                // Four pixels per aperture unit at the standard 35 mm lens.
+                aperture_gain: 4.0 * self.dof_aperture * (self.focal_length / 35.0),
+            }),
+            motion_history_valid: !self.history_invalidated,
+        })
+    }
+}
 
 /// Depth-of-field parameters for the post chain.
 #[derive(Debug, Clone, Copy, PartialEq)]

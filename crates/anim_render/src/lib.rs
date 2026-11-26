@@ -37,8 +37,13 @@ pub mod texture;
 pub mod trail;
 
 pub use alpha::AlphaMode;
-pub use camera::{CameraMatrices, HistoryInvalidation, HistoryState};
-pub use device::{InternalTarget, RenderedScene, Renderer};
+pub use camera::{
+    CameraForward, CameraMatrices, CameraPostSample, HistoryInvalidation, HistoryState,
+};
+pub use device::{
+    FrameRenderRecipe, InternalTarget, RenderedScene, Renderer, SceneTransition,
+    SceneTransitionKind, SecondShot,
+};
 pub use draw_list::{
     extract_frame, sort_items_total, DrawItem, PreviousFrameState, RenderFrame,
 };
@@ -84,7 +89,19 @@ pub use passes::stylized::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RenderQuality {
     Preview,
+    PreviewWithEffects(anim_core::camera_optics::CameraPostQuality),
     Export,
+}
+
+impl RenderQuality {
+    pub fn camera_post_quality(self) -> anim_core::camera_optics::CameraPostQuality {
+        match self {
+            Self::PreviewWithEffects(effects) => effects,
+            Self::Preview | Self::Export => {
+                anim_core::camera_optics::CameraPostQuality::Full
+            }
+        }
+    }
 }
 
 /// Configuration handed to `create_renderer` (§15.9; consumed by the

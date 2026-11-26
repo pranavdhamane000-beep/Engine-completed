@@ -15,7 +15,9 @@
 use anim_render::device::wgsl_source::{
     compose, composed_shader_source, GeneratedBlock, MainShader,
 };
-use anim_render::device::{CameraBlock, OutputParamsBytes, PostParamsBytes};
+use anim_render::device::{
+    CameraBlock, CameraGeometryBytes, OutputParamsBytes, PostParamsBytes,
+};
 use anim_render::instance::wgsl_gen::{corner_table_text, emit_struct, WgslMember, WgslTy};
 use anim_render::instance::{InstanceData, QUAD_VERTICES};
 use std::mem::{offset_of, size_of};
@@ -133,8 +135,9 @@ fn corner_values(label: &str, src: &str, name: &str) -> Vec<[f32; 4]> {
 /// each substituted layout block contributes one.
 fn generated_marker_count(shader: MainShader) -> usize {
     match shader {
-        MainShader::Scene | MainShader::Ordered2D | MainShader::Transparent => 4,
-        MainShader::Post | MainShader::Output => 2,
+        MainShader::Scene | MainShader::Transparent => 4,
+        MainShader::Ordered2D => 5,
+        MainShader::Face | MainShader::Post | MainShader::Output => 2,
     }
 }
 
@@ -144,6 +147,7 @@ fn every_composed_shader_substitutes_every_generated_block() {
         MainShader::Scene,
         MainShader::Ordered2D,
         MainShader::Transparent,
+        MainShader::Face,
         MainShader::Post,
         MainShader::Output,
     ] {
@@ -538,5 +542,27 @@ fn control_the_parser_reports_offsets_from_the_composed_source() {
         vec![("previous".to_string(), 0u32), ("current".to_string(), 64)],
         "the parser reported the ORIGINAL offsets for reordered fields - it is \
          not reading the composed text"
+    );
+}
+
+#[test]
+fn camera_geometry_uniform_matches_the_rust_layout() {
+    let module = parse("camera geometry", &composed_shader_source(MainShader::Ordered2D));
+    let wgsl = struct_of("camera geometry", &module, "CameraGeometry");
+    let members = wgsl
+        .members
+        .iter()
+        .map(|(name, offset)| (name.as_str(), *offset))
+        .collect::<Vec<_>>();
+    assert_layout(
+        "camera geometry",
+        size_of::<CameraGeometryBytes>(),
+        &[
+            ("previous", offset_of!(CameraGeometryBytes, previous)),
+            ("positive_depth", offset_of!(CameraGeometryBytes, positive_depth)),
+            ("history", offset_of!(CameraGeometryBytes, history)),
+        ],
+        &wgsl,
+        &members,
     );
 }

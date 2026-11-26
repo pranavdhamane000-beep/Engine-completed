@@ -84,6 +84,17 @@ pub(crate) struct ContactOnset<'a> {
     pub participant: ParticipantId,
     pub at: FramePos,
     pub marker: &'a WireContactMarker,
+    pub occurrence: anim_core::EventOccurrenceId,
+}
+
+/// Read-only timing and bound scene actors for an effective combat beat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CombatBeat {
+    pub id: u128,
+    pub at: FramePos,
+    pub until: FramePos,
+    pub actor: NodeId,
+    pub target: Option<NodeId>,
 }
 
 fn fail(err: impl std::fmt::Display) -> SimError {
@@ -120,6 +131,60 @@ fn action(kind: &WireWeaponAction) -> WeaponAction {
 }
 
 impl CompiledCombat {
+    pub(crate) fn beats(&self) -> SimResult<Vec<CombatBeat>> {
+        let mut beats = Vec::new();
+        for (&sequence, timeline) in &self.timelines {
+            for action in &timeline.intervals {
+                let mut id = [0; 32];
+                id[..16].copy_from_slice(sequence.as_bytes());
+                id[16..].copy_from_slice(action.action.0.as_bytes());
+                let digest = anim_core::domain_hash("anim_sim.combat_action_beat.v1", &id);
+                beats.push(CombatBeat {
+                    id: u128::from_be_bytes(
+                        digest[..16].try_into().expect("digest prefix"),
+                    ),
+                    at: action.start,
+                    until: action.end,
+                    actor: self.data.participants[&action.participant.0].entity,
+                    target: None,
+                });
+            }
+            // A contact remains relevant to choreography without an audio or
+            // effect cue. Resolve its actor from the same effective intervals
+            // that own the timeline's cue and reaction triggers.
+            for contact in self.data.sequences[&sequence].contacts.values() {
+                let Some(owner) = timeline.intervals.iter().find(|action| {
+                    action.weapon.0 == contact.attacker.weapon
+                        && action.start <= contact.at
+                        && (contact.at < action.end
+                            || action.start == action.end && action.start == contact.at)
+                }) else {
+                    continue;
+                };
+                let mut id = [0; 32];
+                id[..16].copy_from_slice(sequence.as_bytes());
+                id[16..].copy_from_slice(contact.id.as_bytes());
+                let digest = anim_core::domain_hash("anim_sim.combat_contact_beat.v1", &id);
+                let fractional_end =
+                    contact.at.subframe().checked_add(contact.duration).map_err(fail)?;
+                beats.push(CombatBeat {
+                    id: u128::from_be_bytes(
+                        digest[..16].try_into().expect("digest prefix"),
+                    ),
+                    at: contact.at,
+                    until: FramePos::new(contact.at.frame(), fractional_end)
+                        .map_err(fail)?,
+                    actor: self.data.participants[&owner.participant.0].entity,
+                    target: Some(
+                        self.data.participants[&contact.target.participant].entity,
+                    ),
+                });
+            }
+        }
+        beats.sort_by_key(|beat| (beat.at, beat.id));
+        Ok(beats)
+    }
+
     pub(crate) fn compile(
         scene: &anim_project::SceneData,
         rate: FrameRate,
@@ -233,6 +298,7 @@ impl CompiledCombat {
                     participant: timeline.interval(trigger.action)?.participant,
                     at: trigger.at,
                     marker,
+                    occurrence: trigger.occurrence_id,
                 })
             })
         })
@@ -427,7 +493,7 @@ fn point(pose: &WorldTransform, xy: DVec2) -> DVec2 {
 }
 
 impl PropFrame {
-    pub(crate) fn contact_point(&self, xy: [f64; 2]) -> [f32; 3] {
+    pub fn contact_point(&self, xy: [f64; 2]) -> [f32; 3] {
         let [rotation, sx, sy, x, y, depth] = self.affine;
         let (s, c) = rotation.sin_cos();
         let local_x = sx * xy[0];

@@ -1,0 +1,9 @@
+{
+  "approved_by": null,
+  "approved_utc": null,
+  "notes": "Representative weapon attack scene with grip, trail, spark emitter, and contact audio cue.",
+  "representative_art": true,
+  "scene_id": "Level3BasicWeaponAttack",
+  "schema_version": 1,
+  "status": "pending_human_review"
+}

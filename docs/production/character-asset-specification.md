@@ -1,0 +1,340 @@
+# Character Asset Specification
+
+- **Revision:** 2
+- **Date:** 2026-11-27
+- **Engine baseline:** `7bc2aca`
+- **Scope:** Character-pack authoring, validation and export for `animation_engine`. Engine features marked **Missing** or **Partial** in §9 are requirements, not current capabilities.
+
+The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are normative.
+
+---
+
+## 1. Directory and Asset-Pack Structure
+
+Each character is a self-contained pack. A pack-level manifest catalogs the rigs; every rig owns its own canvas, hierarchy, pivots, swaps and key cels because different views may use different dimensions and part breakdowns.
+
+```text
+character_name/
+├── pack.json                       # Character id, default rig, rig catalog, mirror policy
+├── reference/
+│   ├── turnaround_sheet.png        # Front / 3-4 / side / rear proportions and colors
+│   ├── expression_sheet.png        # Neutral, blink, glare and dialogue expressions
+│   └── pivot_guide.png             # Every joint dot and bone chain for each rig
+│
+├── rigs/
+│   ├── side_combat/                # PRIMARY fighting, running, jumping and kicking rig
+│   │   ├── master_spec.json        # Rig canvas, root, ground, hierarchy, z-stack, limits
+│   │   ├── parts/                  # Base articulated RGBA PNGs
+│   │   ├── cloth_hair/             # Cloak, vest flaps, ponytail and headband tails
+│   │   ├── swaps/
+│   │   │   ├── hands_near/         # relaxed, fist, open_palm, weapon_grip, sign_a, sign_b
+│   │   │   ├── hands_far/
+│   │   │   ├── feet_near/          # flat, heel_contact, toe_off, air_pointed
+│   │   │   ├── feet_far/
+│   │   │   ├── eyes/               # neutral, blink_half, closed, glare, sharingan
+│   │   │   └── mouths/             # neutral, clenched, talk_a, talk_e, talk_o
+│   │   ├── key_cels/               # Extreme foreshortened limb or whole-pose replacements
+│   │   └── trim_table.json         # Alpha bounds and master-canvas registration
+│   │
+│   ├── front_walk/                 # Walking toward or away from camera
+│   ├── rear_3q/                    # 3/4 rear running and over-shoulder shots
+│   └── closeup_bust/               # Native high-resolution head, neck, shoulders and collar
+│
+└── exports/                        # Generated project documents and manifests; never hand-edited
+```
+
+### 1.1 `pack.json`
+
+| Field | Rule |
+|---|---|
+| `schema_version` | Integer; currently `1`. Unknown fields are rejected. |
+| `character_id` | Stable string or UUID; never a display name. |
+| `default_rig` | Must name an entry in `rigs`. |
+| `rigs` | Unique `rig_id`, relative path, view name and facing direction. |
+| `mirror_policy` | `mirror_ok`, `require_left_variant`, or `require_right_variant`. |
+| `reference` | Relative paths to the turnaround and expression sheets. |
+
+### 1.2 Per-rig `master_spec.json`
+
+| Field | Rule |
+|---|---|
+| `schema_version` | Integer; currently `1`. |
+| `rig_id` | Must agree with `pack.json`. |
+| `canvas` | `[width, height]` in master pixels; shared by every part in this rig. |
+| `root_origin_px` | Canvas anchor used for whole-character travel. |
+| `ground_y_px` | Sole baseline in the neutral pose; not necessarily `root_origin_px[1]`. |
+| `rotation_sign` | `+1` or `-1`; converts artist-handed rotation into scene rotation. |
+| `parts` | Unique part name, parent part, `pivot_px`, ascending `z`, optional swap group. |
+| `joint_limits` | Per-joint minimum and maximum rotation used by the bend QA sweep. |
+| `key_cels` | Optional replacement records with target part or `whole_character`, asset path and half-open frame range. |
+
+The pack manifest and rig manifests are authoring-side contracts. The importer/exporter MUST map them into `ProjectDocument`, `CharacterBinding`, `NodeData`, asset manifests and face data; the current engine does not consume `pack.json` or `master_spec.json` directly.
+
+---
+
+## 2. Canvas, Resolution and Alpha Standards
+
+* **One canvas per rig:** Every master in a rig MUST use that rig's virtual canvas. `closeup_bust` MAY use a different native size, such as `1024 × 1024`, without changing the side-combat canvas.
+* **Alpha trimming:** Keep untrimmed masters for editing, then alpha-trim into `trim_table.json` before atlas packing. Trimming is required because the current project-wide atlas is limited to `4096 × 4096`.
+* **Ground and root:** Place the neutral soles on `ground_y_px`. Store `root_origin_px` separately and derive the root-to-ground offset during import; never assume the two are identical.
+* **Format:** `8-bit RGBA PNG`, sRGB color, **straight alpha only**. Premultiplied PNGs are rejected until the importer can unpremultiply them losslessly enough for the renderer contract.
+* **Alpha hygiene:** No white/gray matte fringe, color contamination under zero-alpha pixels, baked ground shadows or ground lines. Contact shadow is a separate `contact_shadow` node.
+* **Line weight:** Keep a consistent master-pixel outline, typically `3–4 px` at `1024 × 1536`. Record intentional exceptions for close-ups or weapons.
+* **Filtering:** The current atlas sampler is nearest-neighbour. Author close-ups at their intended native scale or accept visible pixel stepping; do not assume higher resolution alone smooths zoomed edges.
+
+---
+
+## 3. Neutral Rest Pose Rules
+
+Do not author a stiff front-facing hands-at-sides pose for `side_combat`.
+
+1. **Separated limbs:** Arms angle outward about `25°–35°` with elbows softly bent about `10°–15°`. Legs use a `15°–20°` V-stance with knees bent about `5°–10°`. Limbs MUST NOT cross or touch each other, except for the intentional joint-cap overlap required by §5.
+2. **Combat view:** Torso and head use a readable 3/4-to-side profile facing `+X`. Mirroring with `scale_x = -1` is allowed only when `mirror_policy` permits it. Scars, eye covers, asymmetric equipment and handed accessories require an explicit opposite-facing variant.
+3. **Hands and feet:** Author a neutral relaxed hand and flat foot. Fists, weapon grips, signs, heel contacts, toe-offs and pointed-air feet are aligned swap cels, not finger or foot deformation.
+4. **Weight and silhouette:** The rest pose must read at 25% preview scale. Avoid equal-width arms and legs merged into one silhouette; leave negative space between torso, limbs and cloth.
+
+---
+
+## 4. Part Breakdown and Z-Order Stack
+
+Split each rig into rigid core parts plus layered cloth, hair and face parts. Render order is bottom-to-top with ascending `z`.
+
+| Order | Part name | Parent joint | Drawing rule |
+|---:|---|---|---|
+| 0 | `contact_shadow` | `character_root` | Separate soft contact shadow; never baked into body art. |
+| 1 | `outer_cloak_far` / `jacket_tail_far` | `upper_torso` | Far cloak behind far arm and legs. |
+| 2 | `hand_far` | `forearm_far` | Swappable hand cel. |
+| 3 | `forearm_far` | `upper_arm_far` | Rounded elbow cap. |
+| 4 | `upper_arm_far` | `upper_torso` | Rounded shoulder cap behind torso. |
+| 5 | `foot_far` | `shin_far` | Swappable foot cel. |
+| 6 | `shin_far` | `thigh_far` | Rounded knee cap and bandages. |
+| 7 | `thigh_far` | `pelvis` | Rounded hip cap under pelvis. |
+| 8 | `pelvis` | `upper_torso` | Complete hips, waistband and crotch behind thighs. |
+| 9 | `upper_torso` | `character_root` | Chest, vest and ribs; no shoulders, sleeves or lower pants. |
+| 10 | `head_base` | `head_neck` | Neck, skull, jaw, ears and headband; no swappable eyes or mouth. |
+| 11 | `hair_back` / `ponytail` | `head_neck` | Separate follow-through layer. |
+| 12 | `eyes` / `brows` / `mouth` | `head_base` | Aligned face swaps. |
+| 13 | `collar` / `vest_flap_front` | `upper_torso` | In front of the neck base so the head tucks into the collar. |
+| 14 | `foot_near` | `shin_near` | Swappable foot cel. |
+| 15 | `shin_near` | `thigh_near` | Rounded knee cap and bandages. |
+| 16 | `thigh_near` | `pelvis` | Rounded hip cap, pouch and straps. |
+| 17 | `outer_cloak_near` | `upper_torso` | Front cloak over pelvis and near thigh. |
+| 18 | `hand_near` | `forearm_near` | Swappable hand cel. |
+| 19 | `forearm_near` | `upper_arm_near` | Rounded elbow cap and sleeve cuff. |
+| 20 | `upper_arm_near` | `upper_torso` | Rounded shoulder cap and sleeve. |
+
+If a costume requires the near cloak between the legs and torso, author a separate named z-preset in `master_spec.json`. Do not leave its order optional at import time.
+
+---
+
+## 5. Joint Overlap and Ball-and-Socket Painting
+
+For every neck, shoulder, elbow, wrist, hip, knee and ankle joint:
+
+1. **Pivot:** Place `pivot_px` at the anatomical rotation center.
+2. **Overlap:** Extend both parent and child past the pivot by at least `0.5 × limb_thickness` in a rounded dome centered on the pivot. For unequal limb widths, use the narrower width for the minimum cap radius.
+3. **Bend range:** Artwork must remain filled through the authored joint limits, up to `135°` where the joint permits it. The QA sweep in §8 tests those limits, not an arbitrary ±120° range.
+4. **Outline:** Keep the dark outline on the outer arc. Taper or tuck the inner-crease outline under the parent so a straight limb does not show a dark seam.
+5. **Underpaint:** Paint the chest, pelvis, neck and other areas behind a limb completely. Never leave holes to be filled by the moving arm or leg.
+
+**Measured joint gate:** Composite parent and child at their authored `z`, sample every `5°` and both limits, and require zero transparent pixels inside the inner 80% of the pivot disk. No transparent hole larger than one pixel or unintended silhouette notch deeper than one pixel is allowed.
+
+---
+
+## 6. Pivot, Offset and Export Data Contract
+
+### 6.1 Coordinate system
+
+Authoring coordinates use a top-left origin, `+X` right and `+Y` down. Pivots, trim rectangles and contact points are master-canvas pixels. Runtime translations, socket offsets and contact pins are world units.
+
+For reference viewport height `H`, view height `VIEW_HEIGHT_WORLD`, shot scale `CLIP_SCALE` and quad extent `2.0`:
+
+```text
+UNITS_PER_PIXEL = VIEW_HEIGHT_WORLD / H
+
+joint_translation = (child_pivot - parent_pivot)
+                     * UNITS_PER_PIXEL * CLIP_SCALE
+
+trim_center = [trim_x + trim_w / 2, trim_y + trim_h / 2]
+art_translation = (trim_center - pivot)
+                   * UNITS_PER_PIXEL * CLIP_SCALE
+
+art_scale = [trim_w, trim_h] * UNITS_PER_PIXEL * CLIP_SCALE / 2.0
+
+contact_local = (contact_px - pivot_px)
+                * UNITS_PER_PIXEL * CLIP_SCALE
+```
+
+Apply `rotation_sign` when converting authored joint rotation. A negative `scale_x` mirrors art and its registration together.
+
+### 6.2 Required part data
+
+Every `trim_table.json` row MUST contain:
+
+* `part`: unique within the rig.
+* `source`: untrimmed master path.
+* `canvas`: master dimensions.
+* `trim`: `[x, y, width, height]` alpha bounds.
+* `pivot`: master-canvas rotation center.
+* `offset_px`: `trim_center - pivot`; verified, not trusted blindly.
+* `scale_units`: pixel-to-world size before shot scale and quad-extent correction.
+
+Every `master_spec.json` part MUST also contain `parent`, `z`, optional `swap_group`, and the joint limits used by QA.
+
+### 6.3 Engine mapping
+
+| Authoring data | Engine destination |
+|---|---|
+| Character and rig ids | `CharacterBinding.rig_id`, owner/root nodes and rig catalog |
+| Parent, pivot and joint limits | Scene hierarchy, `CharacterBone`, IK chains |
+| Trim, offset and scale | Artwork `NodeData` transform tracks |
+| Image asset | Asset manifest and `NodeData.asset` |
+| `z` | Scene layer order; see the depth warning below |
+| Heel/toe contact pixels | `SocketSpec.local` and `ContactSpan.pin` in world units |
+| Face swaps | Existing `FaceData` cel library and overrides |
+| Body/key cels | General cel table when §9.1 is implemented; otherwise mutually exclusive visible sibling nodes |
+
+**Depth warning:** The current scene `z` value controls both painter order and perspective depth. Until §9.5 separates these channels, do not animate `z` for toward/away locomotion in a layered character; doing so can reorder limbs.
+
+### 6.4 Import validation
+
+The importer MUST reject unknown schema fields, duplicate names, missing parents, non-finite values, zero/negative trim dimensions, pivots outside the master canvas, missing swap assets, duplicate swap membership and contradictory key-cel ranges. Save/reopen MUST preserve stable asset and node identities.
+
+---
+
+## 7. Swap Cels, Timing and Extreme Poses
+
+### 7.1 Hybrid motion target
+
+Aim for roughly **80% rigged motion and 20% replacement cels per shot**, measured as replacement frames divided by shot frames. This is a production target, not a pass/fail gate.
+
+* Rigged: walking, running, idle breathing, subtle turns, blocking, transitions and ordinary impacts.
+* Replacement: swappable hands/feet/faces and poses whose foreshortening cannot be sold by rigid parts.
+
+### 7.2 Swap registration
+
+* Hand and foot swaps use the same wrist/ankle pivot as their base cel.
+* Face swaps align to the same face anchors and use the existing face-cel path.
+* Every swap group has exactly one visible member at any evaluated frame. Use complementary half-open ranges `[start, end)`.
+* A swap that changes dimensions carries its own trim-derived transform; swapping only the texture is not sufficient.
+
+### 7.3 Extreme pose cels
+
+Use a limb or whole-character replacement only when the rig cannot produce a readable silhouette. The replacement record MUST name its target, asset and exact range. Normal parts are hidden only for that range; contact shadow, physics-owned cloth and required simulation contacts continue unless the shot explicitly disables them.
+
+Avoid whole-pose translation as a substitute for articulation. Keep cutouts separate and preserve the character's root, ground relationship and screen direction across the handoff.
+
+### 7.4 Anime timing guidance at 24 fps
+
+| Beat | Typical duration |
+|---|---:|
+| Anticipation | 3–6 frames |
+| Snap into impact | 1–2 frames |
+| Impact hold | 2–4 frames |
+| Settle and recovery | 4–8 frames |
+| Cloth/hair follow-through | 2–4 frames behind the body |
+| Blink closed hold | 2–3 frames, optionally one half-blink frame |
+
+Use `Step` for holds and hard snaps. Use `Smooth` for arcs and settles. Bezier easing is optional shaping, not a prerequisite for snappy timing.
+
+---
+
+## 8. Pre-Export Asset QA Checklist
+
+| # | Check | Pass condition | Owner |
+|---:|---|---|---|
+| 1 | Alpha and edge | Straight-alpha PNGs; magenta and navy composites show no gray/white fringe or zero-alpha color contamination. | Character artist |
+| 2 | Overlap and bleed | Torso and pelvis contain no sleeve, hand or thigh pixels; underpainted regions are complete. | Character artist |
+| 3 | Joint sweep | Every `5°` plus both authored limits; 135° where allowed; inner pivot disk remains filled; no hole/notch over one pixel. | Technical animator |
+| 4 | Hierarchy and registration | Offsets equal the formulas in §6; zero translation is allowed only for documented coincident pivots; identity pose matches the master composite. | Technical animator |
+| 5 | Atlas capacity | Run the real `pack_atlas` over every image in the export/project set, including inactive angles, swaps and key cels. Width and height MUST be ≤4096. | Render engineer |
+| 6 | Framing | Measure neutral and apex alpha bounds. Standing headroom ≥10% of viewport height; jump-apex clearance ≥5%. Low-angle crops require shot approval. | Technical animator |
+| 7 | Swap exclusivity | Exactly one member per swap group per frame; all ranges are complementary; no missing asset or double-visible frame. | Character artist + technical animator |
+| 8 | Import round-trip | Save/reopen preserves ids, pivots, trims, contacts and asset references; repeated builds are byte-identical. | Tools/render engineer |
+| 9 | Visual review | Named reviewer approves turnaround, neutral, five key action poses, joint bends, expressions and close-up at 100% and 200%. | Art director or producer |
+
+Technical QA does not certify anime-quality. The visual review in check 9 is mandatory before production approval.
+
+---
+
+## 9. Engine Status and Required Upgrades
+
+### 9.0 Verified status at the engine baseline
+
+| Capability | Status |
+|---|---|
+| Textured artwork atlas | Implemented; one project-wide `4096 × 4096` shelf atlas |
+| General `PROPERTY_CEL` consumer | Partial; evaluated into `BasicPose.cel`, not carried into draw items |
+| Face-cel replacement and culling | Implemented as a dedicated project-level face path |
+| Property easing | `Linear`, `Step`, `Smooth`; no Bezier payload |
+| Character skinning | Weighted 2D linear-blend implemented; no FFD or morph targets |
+| Perspective projection and depth | Implemented |
+| Multi-angle rig switching | Missing; one `CharacterBinding` hierarchy per character owner |
+
+### 9.1 General per-part cel swapping — Missing consumer
+
+**Current gap:** Hands, feet and key cels still require mutually exclusive visible sibling nodes. Face cels already have a separate implementation and MUST NOT be described as missing.
+
+**Required upgrade:**
+
+* Add a stable cel table to an art node: name/index → `AssetId` plus per-cel local transform delta.
+* Resolve the selected cel during evaluation and carry both asset and transform into `EvaluatedNode`/`DrawItem`.
+* Validate unknown indices, missing assets, duplicate visibility and invalid ranges as typed errors.
+* Reuse face-cel selection/culling semantics where they apply instead of creating a second conflicting policy.
+
+**Acceptance:** One node swaps differently sized cels at exact rational keys while registration stays within one master pixel; a missing cel fails export; exactly one cel draws; existing face-cel and visible-track fixtures remain unchanged.
+
+### 9.2 Atlas capacity — Confirmed limitation
+
+**Current gap:** `load_project_atlas` is defined in `anim_render::texture` and called by export. It packs every image in the project into one atlas.
+
+**Required upgrade:** Choose one deterministic design:
+
+* per-shot/per-frame atlas paging with a stable layout key, or
+* multiple atlas bindings/texture arrays with an `atlas_index` per instance.
+
+**Acceptance:** A project exceeding one atlas exports correctly; active frames never reference a missing UV; seek and load order do not change pixels; inactive assets are not packed when paging; atlas bytes appear in memory reporting.
+
+### 9.3 Bezier/custom easing — Optional enhancement
+
+`Step` already performs anticipation holds and hard snaps. Add Bezier only if authored curves need more shaping.
+
+If implemented, define finite handles, `0 ≤ x1,x2 ≤ 1`, an overshoot policy, deterministic cubic solving after exact rational interval math, serialization/versioning and property-specific range validation.
+
+**Acceptance:** Endpoints are exact, repeated evaluation is deterministic, invalid handles fail validation, and existing `Linear`/`Step`/`Smooth` outputs remain byte-identical.
+
+### 9.4 Bend-preserving deformation and morphs — Partial
+
+**Current gap:** Weighted linear-blend skinning exists, but sharp bends can pinch width and collapse the silhouette. Perspective projection already exists; the missing feature is deformation, not projection.
+
+**Required upgrade:** Choose a piecewise 2D bend, FFD lattice or mesh-pose morph implementation. “Dual-quaternion-style 2D bend” is not an acceptance criterion.
+
+**Acceptance:** At `90°` and `135°`, joint width stays within ±10% of rest, no triangle flips, CPU/GPU positions agree within `1e-4`, UV registration is preserved and previous-frame geometry matches the displayed topology.
+
+### 9.5 Multi-angle rig switching — Missing; perspective scaling already exists
+
+**Current gap:** A character has one static bone/art hierarchy. Perspective cameras already provide depth scaling.
+
+**Required upgrade:**
+
+* Add a rig-variant catalog and an explicit selection property or cut-time selector.
+* Preserve character world position and facing across a switch; reset or reacquire IK contacts and invalidate motion history intentionally.
+* Resolve the incoming rig's assets before the first visible frame.
+* Separate `layer_order` from physical `depth` before using Z-driven locomotion on layered characters.
+
+**Acceptance:** Root position is unchanged within `1e-6` world units across the switch; no stale part draws; the first new-rig frame matches its standalone reference within two screen pixels; seeking is deterministic; near/far perspective scaling is visibly proportional to depth.
+
+### Recommended implementation order
+
+1. Pack validator/importer, straight-alpha enforcement and the §8 QA gates.
+2. General cel swapping with shared face-cel semantics.
+3. Multi-angle rig switching and layer/depth separation.
+4. Atlas paging or multiple bindings when measured asset sets exceed one atlas.
+5. Optional Bezier shaping, then FFD/morph deformation after the rig/cel workflow is stable.
+
+---
+
+## Revision History
+
+* **v1:** Initial character-pack and engine-upgrade draft.
+* **v2 (2026-11-27):** Added per-rig manifests and importer mapping; made alpha and coordinate contracts explicit; corrected face-cel, skinning and perspective status; replaced approximate QA with measured gates; added timing, visual-review and deterministic acceptance criteria.

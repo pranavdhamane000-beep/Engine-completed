@@ -52,7 +52,8 @@ character_name/
 | `default_rig` | Must name an entry in `rigs`. |
 | `rigs` | Unique `rig_id`, relative path, view name and facing direction. |
 | `mirror_policy` | `mirror_ok`, `require_left_variant`, or `require_right_variant`. |
-| `reference` | Relative paths to the turnaround and expression sheets. |
+| `alpha_mode` | MUST be `straight`; the validator rejects premultiplied declarations. |
+| `reference` | `turnaround` and `expression` paths relative to the pack root. |
 
 ### 1.2 Per-rig `master_spec.json`
 
@@ -64,9 +65,13 @@ character_name/
 | `root_origin_px` | Canvas anchor used for whole-character travel. |
 | `ground_y_px` | Sole baseline in the neutral pose; not necessarily `root_origin_px[1]`. |
 | `rotation_sign` | `+1` or `-1`; converts artist-handed rotation into scene rotation. |
-| `parts` | Unique part name, parent part, `pivot_px`, ascending `z`, optional swap group. |
-| `joint_limits` | Per-joint minimum and maximum rotation used by the bend QA sweep. |
-| `key_cels` | Optional replacement records with target part or `whole_character`, asset path and half-open frame range. |
+| `reference_viewport` | `[width, height]` used by the framing gate; must match the trim table. |
+| `reference_clip_scale` | Positive whole-character scale for the reference shot. |
+| `reference_ground_offset_px` | Signed screen-pixel distance from viewport center to the ground line. |
+| `reference_jump_lift_screen_px` | Non-negative apex lift used by the 5% clearance gate. |
+| `parts` | Unique part name, required `parent` (`character_root` for top-level art), `pivot_px`, ascending `z`, optional swap group, `neutral`, and `articulated`. |
+| `joint_limits` | `min_deg`/`max_deg` per part, within `[-180, 180]`, used by the bend QA sweep. |
+| `key_cels` | `target`, `asset`, `start_frame` and `end_frame`; half-open `[start, end)` ranges. |
 
 The pack manifest and rig manifests are authoring-side contracts. The importer/exporter MUST map them into `ProjectDocument`, `CharacterBinding`, `NodeData`, asset manifests and face data; the current engine does not consume `pack.json` or `master_spec.json` directly.
 
@@ -169,17 +174,21 @@ Apply `rotation_sign` when converting authored joint rotation. A negative `scale
 
 ### 6.2 Required part data
 
-Every `trim_table.json` row MUST contain:
+Every `trim_table.json` MUST declare `schema_version`, `rig_id`, `canvas`, `viewport`, `view_height_world`, `units_per_pixel` and `parts`. Paths are relative to the pack root and may not contain parent-directory escapes.
+
+Every row MUST contain:
 
 * `part`: unique within the rig.
 * `source`: untrimmed master path.
+* `asset`: trimmed sRGB RGBA8 export path.
 * `canvas`: master dimensions.
 * `trim`: `[x, y, width, height]` alpha bounds.
 * `pivot`: master-canvas rotation center.
+* `opaque_pixels`: count of pixels with nonzero alpha.
 * `offset_px`: `trim_center - pivot`; verified, not trusted blindly.
 * `scale_units`: pixel-to-world size before shot scale and quad-extent correction.
 
-Every `master_spec.json` part MUST also contain `parent`, `z`, optional `swap_group`, and the joint limits used by QA.
+Every `master_spec.json` part MUST also contain `parent`, `z`, optional `swap_group`, `neutral`, and `articulated`. `neutral` selects the base artwork used by the framing gate; `articulated` child parts require a matching joint limit.
 
 ### 6.3 Engine mapping
 
@@ -254,6 +263,15 @@ Use `Step` for holds and hard snaps. Use `Smooth` for arcs and settles. Bezier e
 | 9 | Visual review | Named reviewer approves turnaround, neutral, five key action poses, joint bends, expressions and close-up at 100% and 200%. | Art director or producer |
 
 Technical QA does not certify anime-quality. The visual review in check 9 is mandatory before production approval.
+
+### 8.1 Read-only validator usage
+
+```powershell
+cargo run -p anim_headless --bin anim_headless -- validate-character-pack --pack .\path\to\character_pack
+cargo run -p anim_headless --bin anim_headless -- validate-character-pack --trim-table .\benchmarks\scenes\level3_walk_jump_landing\trim_table.json --root .
+```
+
+The first command performs full pack validation. The second is a migration check for existing trim tables and certifies asset integrity only; hierarchy, joint, swap, key-cel, reference and framing checks are reported as skipped. Semantic validation failures print deterministic JSON; malformed JSON, unreadable files and escaping paths exit with a typed CLI error instead. The command writes no files.
 
 ---
 
@@ -338,3 +356,4 @@ If implemented, define finite handles, `0 ≤ x1,x2 ≤ 1`, an overshoot policy,
 
 * **v1:** Initial character-pack and engine-upgrade draft.
 * **v2 (2026-11-27):** Added per-rig manifests and importer mapping; made alpha and coordinate contracts explicit; corrected face-cel, skinning and perspective status; replaced approximate QA with measured gates; added timing, visual-review and deterministic acceptance criteria.
+* **v2.1 (2026-11-27):** Added the read-only `validate-character-pack` CLI, exact manifest fields, sRGB export requirements, legacy trim-table mode and measured Itachi atlas evidence.

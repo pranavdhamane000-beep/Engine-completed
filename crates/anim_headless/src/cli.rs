@@ -112,6 +112,20 @@ pub enum Command {
         #[arg(short, long)]
         out: PathBuf,
     },
+    /// Validate a character pack or legacy trim table without writing files
+    ValidateCharacterPack {
+        /// Pack directory containing pack.json
+        #[arg(long, conflicts_with = "trim_table")]
+        pack: Option<PathBuf>,
+
+        /// Existing trim_table.json for migration validation
+        #[arg(long, conflicts_with = "pack")]
+        trim_table: Option<PathBuf>,
+
+        /// Repository root used to resolve legacy source paths
+        #[arg(long)]
+        root: Option<PathBuf>,
+    },
 }
 
 impl Cli {
@@ -161,8 +175,39 @@ impl Cli {
                 readback_slots,
                 out,
             } => run_determinism(scene, frames, cadence, audio_chunk, readback_slots, out),
+            Command::ValidateCharacterPack { pack, trim_table, root } => {
+                run_validate_character_pack(pack, trim_table, root)
+            }
         }
     }
+}
+
+fn run_validate_character_pack(
+    pack: Option<PathBuf>,
+    trim_table: Option<PathBuf>,
+    root: Option<PathBuf>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let report = match (pack, trim_table, root) {
+        (Some(pack), None, None) => crate::character_pack::validate_pack(&pack)?,
+        (None, Some(trim_table), Some(root)) => {
+            crate::character_pack::validate_legacy_trim_table(&trim_table, &root)?
+        }
+        _ => {
+            return Err(anyhow::anyhow!(
+                "provide exactly one of --pack or --trim-table (with --root)"
+            )
+            .into())
+        }
+    };
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    if !report.passed() {
+        return Err(anyhow::anyhow!(
+            "character-pack validation failed with {} error(s)",
+            report.error_count()
+        )
+        .into());
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -305,7 +350,6 @@ fn run_export(
 /// meet is now `anim_playback::SolverFaceOracle`: that crate sits above the
 /// solver, so the mapping (and its single refusal predicate) has one home. This
 /// driver constructs it; it no longer carries a private copy.
-
 fn parse_frame_range(
     s: &str,
 ) -> Result<anim_core::time::FrameRange, Box<dyn std::error::Error>> {

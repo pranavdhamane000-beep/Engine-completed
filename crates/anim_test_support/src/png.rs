@@ -86,17 +86,31 @@ pub fn png_rgba8(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
     chunk(&mut out, b"IHDR", &ihdr);
 
     // zlib stream: two header bytes for a stored/no-checksum-variant stream,
-    // then one STORED block carrying `raw` verbatim, then adler32 of `raw`.
+    // then one or more STORED blocks carrying `raw` verbatim, then adler32.
     let mut idat = vec![0x78, 0x01];
-    let len = raw.len() as u16;
-    idat.push(0x01); // BFINAL=1, BTYPE=00 (stored)
-    idat.extend_from_slice(&len.to_le_bytes());
-    idat.extend_from_slice(&(!len).to_le_bytes());
-    idat.extend_from_slice(&raw);
+    let mut offset = 0usize;
+    while offset < raw.len() {
+        let len = (raw.len() - offset).min(u16::MAX as usize) as u16;
+        let final_block = u8::from(offset + len as usize == raw.len());
+        idat.push(final_block); // BFINAL, BTYPE=00 (stored)
+        idat.extend_from_slice(&len.to_le_bytes());
+        idat.extend_from_slice(&(!len).to_le_bytes());
+        idat.extend_from_slice(&raw[offset..offset + len as usize]);
+        offset += len as usize;
+    }
     idat.extend_from_slice(&adler32(&raw).to_be_bytes());
     chunk(&mut out, b"IDAT", &idat);
 
     chunk(&mut out, b"IEND", b"");
+    out
+}
+
+/// Encode RGBA8 with the sRGB chunk required by production export assets.
+pub fn png_rgba8_srgb(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
+    let plain = png_rgba8(width, height, pixels);
+    let mut out = plain[..33].to_vec();
+    chunk(&mut out, b"sRGB", &[0]);
+    out.extend_from_slice(&plain[33..]);
     out
 }
 
@@ -149,6 +163,27 @@ mod tests {
         }
         assert_eq!(distinct.len(), 4, "test card collapsed to {distinct:?} colours");
         assert!(decoded.has_alpha, "an RGBA PNG must report an alpha channel");
+    }
+
+    #[test]
+    fn writer_splits_large_images_into_multiple_stored_blocks() {
+        let width = 64;
+        let height = 128;
+        let pixels = vec![7u8; width as usize * height as usize * 4];
+        let encoded = png_rgba8(width, height, &pixels);
+        let decoded =
+            anim_assets::image::decode_png_rgba8(&encoded).expect("decode large PNG");
+        assert_eq!(decoded.rgba, pixels);
+    }
+
+    #[test]
+    fn srgb_writer_round_trips_and_emits_the_required_chunk() {
+        let (w, h, pixels) = test_card();
+        let encoded = png_rgba8_srgb(w, h, &pixels);
+        let decoded =
+            anim_assets::image::decode_png_rgba8(&encoded).expect("decode sRGB PNG");
+        assert_eq!(decoded.rgba, pixels);
+        assert!(encoded.windows(4).any(|kind| kind == b"sRGB"));
     }
 
     #[test]

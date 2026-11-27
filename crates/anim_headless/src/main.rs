@@ -1,4 +1,5 @@
 mod camera;
+mod character_pack;
 mod cli;
 mod determinism;
 use clap::Parser;

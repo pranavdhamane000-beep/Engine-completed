@@ -398,8 +398,9 @@ Directories:
 
 ### anim_headless
 - `Cargo.toml`
-- `src/main.rs` — binary `anim_headless` (declares `mod cli; mod determinism;`)
-- `src/cli.rs` — clap schema + the §20.7 `determinism` subcommand wiring
+- `src/main.rs` — binary `anim_headless` (declares `camera`, `character_pack`, `cli` and `determinism`)
+- `src/cli.rs` — clap schema + export, §20.7 determinism and read-only character-pack validation wiring
+- `src/character_pack.rs` — strict pack/trim schemas, PNG/alpha/registration checks, joint/swap/framing gates and real atlas validation
 - `src/determinism.rs` — the spec §20.7 runner as it now is: loads the document,
   steps `anim_sim`, digests `anim_scene` events and mixes through `anim_audio`
   (task #12, ADR-0023 §9). No `src/lib.rs` exists in this crate; the index said one
@@ -421,6 +422,7 @@ Directories:
 - `src/golden.rs`
 - `src/gpu_memory.rs`
 - `src/lib.rs`
+- `src/png.rs` — deterministic test PNG writers, including production-style sRGB RGBA8
 - `src/scenes.rs`
 - `src/scenes/clip.rs` — E4-a clip builder: RIG_STACK, MotionKeys, foot_windows, CharacterBinding, write_fixture
 - `src/scenes/clip.rs` (Task 09 additions): `build_character_binding`, `seed_from_worlds`, foot sockets, TwoBone IK chains, ground contact spans
@@ -479,6 +481,7 @@ Directories:
 - `timing_isolation.rs` (7 tests)
 
 ### anim_headless/tests/
+- `character_pack.rs` — full-pack CLI pass, deterministic report, schema/semantic negative controls and real Itachi trim/atlas validation
 - `determinism.rs` (2 tests)
 - `export_pipeline.rs` (31 tests: 30 passed / 1 ignored regeneration test)
 - `rig_pixel.rs` (decoded rigid-attachment pixel proof)

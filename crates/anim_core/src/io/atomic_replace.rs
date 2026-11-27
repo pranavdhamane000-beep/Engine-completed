@@ -76,6 +76,56 @@ pub fn write_file_atomically_reported(
     }
 }
 
+/// Atomic publication that refuses an existing destination at commit time.
+pub fn write_file_atomically_no_replace_reported(
+    dest: &Path,
+    payload: &[u8],
+) -> Result<CommittedFile, CoreError> {
+    #[cfg(windows)]
+    {
+        crate::io::windows::replace_file_no_replace_reported(dest, payload)
+    }
+    #[cfg(not(windows))]
+    {
+        let file_name = dest
+            .file_name()
+            .ok_or_else(|| CoreError::Io("destination has no file name".into()))?;
+        let tmp = dest.with_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
+        let write = (|| -> Result<(), CoreError> {
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp)
+                .map_err(|e| io_err("temp create_new", e))?;
+            file.write_all(payload).map_err(|e| io_err("temp write", e))?;
+            file.flush().map_err(|e| io_err("temp flush", e))?;
+            file.sync_all().map_err(|e| io_err("temp sync", e))
+        })();
+        if let Err(error) = write {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(error);
+        }
+        if let Err(error) = std::fs::hard_link(&tmp, dest) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(io_err("no-replace commit", error));
+        }
+        let _ = std::fs::remove_file(&tmp);
+        let _ = file_name;
+        let verified = std::fs::read(dest)
+            .map_err(|e| io_err("reopen after commit", e))
+            .and_then(|bytes| {
+                (bytes == payload).then_some(()).ok_or_else(|| {
+                    CoreError::Io("reopen-verify failed: destination bytes differ".into())
+                })
+            });
+        let durability_warning = flush_directory(dest).err().map(|error| error.to_string());
+        Ok(CommittedFile {
+            backup: None,
+            durability_warning: verified.err().map(|error| error.to_string()),
+        })
+    }
+}
+
 /// Best-effort directory flush through a backup-semantics handle. Returns
 /// Err(text) when the platform does not support it — callers surface this
 /// as a durability warning (spec 12.7 "report unsupported durability").
@@ -121,6 +171,18 @@ fn replace_by_rename(dest: &Path, payload: &[u8]) -> Result<(), CoreError> {
 #[cfg(not(windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_replace_refuses_existing_and_publishes_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("project.json");
+        std::fs::write(&dest, b"old-state").unwrap();
+        assert!(write_file_atomically_no_replace_reported(&dest, b"new-state").is_err());
+        assert_eq!(std::fs::read(&dest).unwrap(), b"old-state");
+        let missing = dir.path().join("missing.json");
+        write_file_atomically_no_replace_reported(&missing, b"first-state").unwrap();
+        assert_eq!(std::fs::read(&missing).unwrap(), b"first-state");
+    }
 
     #[test]
     fn round_trip_replaces_completely() {

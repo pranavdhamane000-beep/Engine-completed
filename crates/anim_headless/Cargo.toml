@@ -33,6 +33,7 @@ clap = { version = "4", features = ["derive"] }
 blake3.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 windows.workspace = true
 
 [[bin]]
@@ -47,7 +48,6 @@ path = "src/export.rs"
 anim_commands = { path = "../anim_commands" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-tempfile = { workspace = true }
 uuid = { workspace = true }
 # The runner's tests build fixtures with the SAME helper the acceptance gate
 # uses, so a fixture format change cannot pass here and break there.

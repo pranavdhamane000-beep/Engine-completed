@@ -12,7 +12,7 @@
 use crate::error::{SceneError, SceneResult};
 use crate::properties::evaluate_property;
 use anim_core::{FramePos, NodeId, Rational};
-use anim_project::{NodeData, PropertyValue, SceneData};
+use anim_project::{CelLocalDelta, NodeData, PropertyValue, SceneData};
 
 /// Row-major 2D affine matrix `[[f64; 3]; 3]` (spec §13.8): the bottom row
 /// is always [0, 0, 1]; points are `world * column_vector`.
@@ -37,16 +37,11 @@ pub fn mat_apply(m: &Mat3, x: f64, y: f64) -> (f64, f64) {
     (m[0][0] * x + m[0][1] * y + m[0][2], m[1][0] * x + m[1][1] * y + m[1][2])
 }
 
-pub const PROPERTY_TRANSLATION_X: &str = "translation_x";
-pub const PROPERTY_TRANSLATION_Y: &str = "translation_y";
-pub const PROPERTY_ROTATION: &str = "rotation";
-pub const PROPERTY_SCALE_X: &str = "scale_x";
-pub const PROPERTY_SCALE_Y: &str = "scale_y";
-pub const PROPERTY_Z: &str = "z";
-pub const PROPERTY_OPACITY: &str = "opacity";
-pub const PROPERTY_VISIBLE: &str = "visible";
-pub use anim_project::property::PROPERTY_CAMERA;
-pub const PROPERTY_CAMERA_ZOOM: &str = "camera_zoom";
+pub use anim_project::property::{
+    PROPERTY_CAMERA, PROPERTY_CAMERA_ZOOM, PROPERTY_OPACITY, PROPERTY_ROTATION,
+    PROPERTY_SCALE_X, PROPERTY_SCALE_Y, PROPERTY_TRANSLATION_X, PROPERTY_TRANSLATION_Y,
+    PROPERTY_VISIBLE, PROPERTY_Z,
+};
 
 /// A canonical float property read from the node's track (defaults per
 /// ADR-0008 when the name is ABSENT from the node).
@@ -104,12 +99,23 @@ pub(crate) fn is_camera(node: &NodeData) -> bool {
 }
 
 /// Local transform = T * R * S (translate, rotate, scale composition).
-pub(crate) fn local_transform(node: &NodeData, t: &Rational) -> SceneResult<Mat3> {
-    let tx = float_property(node, PROPERTY_TRANSLATION_X, 0.0, t)?;
-    let ty = float_property(node, PROPERTY_TRANSLATION_Y, 0.0, t)?;
-    let rot = float_property(node, PROPERTY_ROTATION, 0.0, t)?;
-    let sx = float_property(node, PROPERTY_SCALE_X, 1.0, t)?;
-    let sy = float_property(node, PROPERTY_SCALE_Y, 1.0, t)?;
+pub(crate) fn local_transform(
+    node: &NodeData,
+    t: &Rational,
+    cel_delta: Option<&CelLocalDelta>,
+) -> SceneResult<Mat3> {
+    let mut tx = float_property(node, PROPERTY_TRANSLATION_X, 0.0, t)?;
+    let mut ty = float_property(node, PROPERTY_TRANSLATION_Y, 0.0, t)?;
+    let mut rot = float_property(node, PROPERTY_ROTATION, 0.0, t)?;
+    let mut sx = float_property(node, PROPERTY_SCALE_X, 1.0, t)?;
+    let mut sy = float_property(node, PROPERTY_SCALE_Y, 1.0, t)?;
+    if let Some(delta) = cel_delta {
+        tx += delta.translation_x;
+        ty += delta.translation_y;
+        rot += delta.rotation;
+        sx *= delta.scale_x;
+        sy *= delta.scale_y;
+    }
     let (sin, cos) = rot.sin_cos();
     let m = [[cos * sx, -sin * sy, tx], [sin * sx, cos * sy, ty], [0.0, 0.0, 1.0]];
     require_finite_mat(&m, &node.name, "local")?;
@@ -183,8 +189,12 @@ pub(crate) struct LocalPose {
     pub visible: bool,
 }
 
-pub(crate) fn local_pose(node: &NodeData, t: &Rational) -> SceneResult<LocalPose> {
-    let transform = local_transform(node, t)?;
+pub(crate) fn local_pose(
+    node: &NodeData,
+    t: &Rational,
+    cel_delta: Option<&CelLocalDelta>,
+) -> SceneResult<LocalPose> {
+    let transform = local_transform(node, t, cel_delta)?;
     let z = float_property(node, PROPERTY_Z, 0.0, t)?;
     // Authored opacity must lie in [0, 1]. The pre-fix clamp rewrote
     // out-of-range values here, so draw_list.rs's InvalidOpacity

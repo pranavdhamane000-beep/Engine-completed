@@ -59,7 +59,7 @@ fn write_minimal_pack(root: &Path) {
     write_json(
         &root.join("pack.json"),
         &json!({
-            "schema_version": 1,
+            "schema_version": 2,
             "character_id": "cli_test_character",
             "default_rig": "side_combat",
             "rigs": [{"rig_id": "side_combat", "path": "rigs/side_combat", "view": "side", "facing": "+x"}],
@@ -71,7 +71,7 @@ fn write_minimal_pack(root: &Path) {
     write_json(
         &root.join("rigs/side_combat/master_spec.json"),
         &json!({
-            "schema_version": 1,
+            "schema_version": 2,
             "rig_id": "side_combat",
             "canvas": [64, 128],
             "root_origin_px": [32, 128],
@@ -81,7 +81,7 @@ fn write_minimal_pack(root: &Path) {
             "reference_clip_scale": 0.5,
             "reference_ground_offset_px": 5,
             "reference_jump_lift_screen_px": 2,
-            "parts": [{"name": "upper_torso", "parent": "character_root", "pivot_px": [32, 64], "z": 1, "swap_group": null, "neutral": true, "articulated": true}],
+            "parts": [{"name": "upper_torso", "parent": "character_root", "pivot_px": [32, 64], "length_px": 16, "z": 1, "swap_group": null, "neutral": true, "articulated": true, "persistent": false}],
             "joint_limits": {"upper_torso": {"min_deg": -30, "max_deg": 30}},
             "key_cels": [],
         }),

@@ -83,6 +83,7 @@ const LOOKUP_CALLS: &[&str] = &[
     "bool_property(",
     "override_or(",
     "override_bool_or(",
+    "override_int_or(",
     "layer_override_value(",
     "evaluate_property(",
     ".properties.get(",
@@ -166,6 +167,7 @@ fn literal_wire_names(src: &str) -> Vec<(usize, &'static str)> {
 /// behavioural pin this list must keep matching.
 #[test]
 fn scene_property_wire_names_are_pinned() {
+    use anim_scene::animation::PROPERTY_CEL;
     use anim_scene::hierarchy::{
         PROPERTY_CAMERA, PROPERTY_CAMERA_ZOOM, PROPERTY_OPACITY, PROPERTY_ROTATION,
         PROPERTY_SCALE_X, PROPERTY_SCALE_Y, PROPERTY_TRANSLATION_X, PROPERTY_TRANSLATION_Y,
@@ -181,6 +183,7 @@ fn scene_property_wire_names_are_pinned() {
     assert_eq!(PROPERTY_VISIBLE, "visible");
     assert_eq!(PROPERTY_CAMERA, "camera");
     assert_eq!(PROPERTY_CAMERA_ZOOM, "camera_zoom");
+    assert_eq!(PROPERTY_CEL, "cel");
     // And the pin list stays in sync with the crate's own declarations, so a
     // new property cannot escape this file.
     let declared = [
@@ -194,6 +197,7 @@ fn scene_property_wire_names_are_pinned() {
         PROPERTY_VISIBLE,
         PROPERTY_CAMERA,
         PROPERTY_CAMERA_ZOOM,
+        PROPERTY_CEL,
     ];
     for value in declared {
         assert!(

@@ -59,7 +59,7 @@ pub(crate) fn layer_override_value(
 /// Basic pose/cel selection (spec §13.5 step 5): a sprite-cel index is the
 /// evaluated Int property `cel` (absent → 0). Rotation+scale make the
 /// "basic pose" used by hierarchy composition.
-pub const PROPERTY_CEL: &str = "cel";
+pub use anim_project::property::PROPERTY_CEL;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BasicPose {

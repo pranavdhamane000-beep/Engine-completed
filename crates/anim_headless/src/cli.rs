@@ -4,7 +4,7 @@
 //! pipeline with proper exit codes.
 
 use clap::{Parser, Subcommand};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Parser, Debug)]
 #[command(name = "anim_export", version, about = "Headless animation export")]
@@ -126,6 +126,40 @@ pub enum Command {
         #[arg(long)]
         root: Option<PathBuf>,
     },
+    /// Import a character pack into a project and content-addressed asset store
+    ImportCharacterPack {
+        /// Pack directory containing pack.json
+        #[arg(long)]
+        pack: PathBuf,
+
+        /// Destination project document
+        #[arg(long)]
+        output: PathBuf,
+
+        /// Asset store root; must be the output document's parent
+        #[arg(long)]
+        asset_root: PathBuf,
+
+        /// Project frame rate in num/den form
+        #[arg(long, default_value = "24/1")]
+        fps: String,
+
+        /// Rig id to import; defaults to the pack default
+        #[arg(long)]
+        rig: Option<String>,
+
+        /// Whole-character scale override
+        #[arg(long)]
+        clip_scale: Option<f64>,
+
+        /// Imported scene name override
+        #[arg(long)]
+        scene_name: Option<String>,
+
+        /// Replace an existing destination after assets are committed
+        #[arg(long)]
+        overwrite: bool,
+    },
 }
 
 impl Cli {
@@ -178,6 +212,18 @@ impl Cli {
             Command::ValidateCharacterPack { pack, trim_table, root } => {
                 run_validate_character_pack(pack, trim_table, root)
             }
+            Command::ImportCharacterPack {
+                pack,
+                output,
+                asset_root,
+                fps,
+                rig,
+                clip_scale,
+                scene_name,
+                overwrite,
+            } => run_import_character_pack(
+                pack, output, asset_root, fps, rig, clip_scale, scene_name, overwrite,
+            ),
         }
     }
 }
@@ -208,6 +254,197 @@ fn run_validate_character_pack(
         .into());
     }
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_import_character_pack(
+    pack: PathBuf,
+    output: PathBuf,
+    asset_root: PathBuf,
+    fps: String,
+    rig: Option<String>,
+    clip_scale: Option<f64>,
+    scene_name: Option<String>,
+    overwrite: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let overwritten = output.exists();
+    if overwritten && !overwrite {
+        return Err(anyhow::anyhow!(
+            "destination '{}' already exists; pass --overwrite to replace it",
+            output.display()
+        )
+        .into());
+    }
+    let output_parent = output
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if normalized_path(output_parent)? != normalized_path(&asset_root)? {
+        return Err(anyhow::anyhow!(
+            "--asset-root must be the output document's parent directory"
+        )
+        .into());
+    }
+    let loaded = crate::character_pack::load_character_pack(&pack, rig.as_deref())?;
+    let output_absolute = normalized_path(&output)?;
+    if loaded.input_paths.contains(&output_absolute) {
+        return Err(anyhow::anyhow!(
+            "output document would overwrite a character-pack input"
+        )
+        .into());
+    }
+    if is_asset_object_path(&output_absolute) {
+        return Err(
+            anyhow::anyhow!("output document must not be inside assets/objects").into()
+        );
+    }
+    let frame_rate = parse_frame_rate(&fps)?;
+    let options = anim_project::CharacterPackImportOptions {
+        project_id: anim_project::character_pack_project_id(
+            &loaded.manifest.character_id,
+            &loaded.rig.rig_id,
+        ),
+        scene_id: anim_project::character_pack_scene_id(
+            &loaded.manifest.character_id,
+            &loaded.rig.rig_id,
+        ),
+        frame_rate,
+        rig_id: Some(loaded.rig.rig_id.clone()),
+        clip_scale,
+        scene_name,
+    };
+    let build = anim_project::import_character_pack(
+        &loaded.manifest,
+        &loaded.rig,
+        &loaded.master,
+        &loaded.trim,
+        &loaded.asset_bytes,
+        options.clone(),
+    )?;
+
+    let store = anim_assets::AssetStore::new(&asset_root);
+    if !output_parent.as_os_str().is_empty() {
+        std::fs::create_dir_all(output_parent)?;
+    }
+    store.ensure_layout()?;
+    let canonical_output_parent = std::fs::canonicalize(output_parent)?;
+    if canonical_output_parent != std::fs::canonicalize(&asset_root)? {
+        return Err(anyhow::anyhow!(
+            "--asset-root and output parent resolve to different directories"
+        )
+        .into());
+    }
+    let canonical_output = canonical_output_parent.join(
+        output
+            .file_name()
+            .ok_or_else(|| anyhow::anyhow!("output document has no file name"))?,
+    );
+    if is_asset_object_path(&canonical_output) {
+        return Err(
+            anyhow::anyhow!("output document must not be inside assets/objects").into()
+        );
+    }
+    let objects: std::collections::BTreeMap<[u8; 32], &Vec<u8>> =
+        build.objects.iter().map(|(hash, bytes)| (hash.0, bytes)).collect();
+    let mut atlas_images = Vec::with_capacity(build.document.assets.records.len());
+    for entry in build.document.assets.records.values() {
+        let bytes = objects.get(&entry.content_hash.0).ok_or_else(|| {
+            anyhow::anyhow!(
+                "import build is missing object {}",
+                entry.content_hash.to_hex()
+            )
+        })?;
+        let image = anim_assets::image::decode_png_rgba8(bytes)?;
+        atlas_images.push((
+            entry.asset_id,
+            anim_render::texture::RgbaImage {
+                width: image.width,
+                height: image.height,
+                pixels: image.rgba,
+            },
+        ));
+    }
+    let atlas = anim_render::texture::pack_atlas(&atlas_images)?;
+    for entry in build.document.assets.records.values() {
+        let bytes = objects.get(&entry.content_hash.0).ok_or_else(|| {
+            anyhow::anyhow!(
+                "import build is missing object {}",
+                entry.content_hash.to_hex()
+            )
+        })?;
+        let imported = anim_assets::import(
+            &store,
+            entry.asset_id,
+            entry.display_name.clone(),
+            anim_assets::AssetKind::Image,
+            entry.importer_version,
+            bytes.as_slice(),
+        )?;
+        if imported.asset_id != entry.asset_id
+            || imported.content_hash != entry.content_hash
+            || imported.byte_length != entry.byte_length
+        {
+            return Err(anyhow::anyhow!(
+                "persisted asset {} does not match the imported manifest",
+                entry.asset_id
+            )
+            .into());
+        }
+    }
+    let ids: Vec<_> = build.document.assets.records.keys().copied().collect();
+    anim_assets::AssetResolver::new(&store, &build.document.assets).verify_all(&ids)?;
+
+    if let Some(parent) = output.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let saved = if overwrite {
+        anim_project::save_atomic(&build.document, &output)?
+    } else {
+        anim_project::save_atomic_no_replace(&build.document, &output)?
+    };
+    let scene = build
+        .document
+        .scenes
+        .get(&options.scene_id)
+        .ok_or_else(|| anyhow::anyhow!("imported scene is missing"))?;
+    let report = serde_json::json!({
+        "status": "pass",
+        "character_id": loaded.manifest.character_id,
+        "rig_id": loaded.rig.rig_id,
+        "project_id": options.project_id.to_string(),
+        "scene_id": options.scene_id.to_string(),
+        "scene_name": scene.name,
+        "document_hash": build.document_hash.full_hex(),
+        "assets": build.document.assets.records.len(),
+        "objects": build.objects.len(),
+        "atlas": {"width": atlas.width, "height": atlas.height},
+        "skipped_variants": build.skipped_variants,
+        "output": output.display().to_string(),
+        "asset_root": asset_root.display().to_string(),
+        "overwritten": overwritten,
+        "durability_warning": saved.durability_warning,
+    });
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
+fn normalized_path(path: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    if path.exists() {
+        Ok(path.canonicalize()?)
+    } else {
+        Ok(std::path::absolute(path)?)
+    }
+}
+
+fn is_asset_object_path(path: &Path) -> bool {
+    let components: Vec<_> =
+        path.components().map(|component| component.as_os_str()).collect();
+    components.windows(2).any(|pair| {
+        pair[0].to_string_lossy().eq_ignore_ascii_case("assets")
+            && pair[1].to_string_lossy().eq_ignore_ascii_case("objects")
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

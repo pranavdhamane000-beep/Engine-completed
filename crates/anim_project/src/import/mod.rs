@@ -7,12 +7,17 @@
 //! so the evaluation path never re-runs an importer.
 
 pub mod animvis;
+pub mod character_pack;
 pub mod pcm_envelope;
 pub mod phonetic_text;
 pub mod viseme_csv;
 
 pub use animvis::{
     cues_from_table, import_animvis, viseme_by_name, viseme_name, VISEME_SET,
+};
+pub use character_pack::{
+    character_pack_project_id, character_pack_scene_id, import_character_pack,
+    CharacterPackBuild, CharacterPackImportOptions,
 };
 pub use pcm_envelope::{envelope_from_pcm, is_flat_envelope, DEFAULT_ENVELOPE_FLOOR};
 pub use phonetic_text::{

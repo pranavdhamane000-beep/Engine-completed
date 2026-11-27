@@ -69,11 +69,14 @@ Directories:
 - `src/save.rs`
 - `src/scene.rs`
 - `src/import/animvis.rs`
+- `src/import/character_pack.rs` — pure deterministic one-rig pack importer returning ProjectDocument, asset objects, binding and key-cel tracks
 - `src/import/mod.rs`
 - `src/import/pcm_envelope.rs`
 - `src/import/phonetic_text.rs`
 - `src/import/viseme_csv.rs`
 - `src/schema/actions.rs`
+- `src/schema/character_pack.rs` — shared strict authoring-pack, rig, part, joint, key-cel and trim DTOs
+- `src/schema/cel.rs` — general per-art-node cel tables, local transform deltas and validation
 - `src/schema/dialogue.rs`
 - `src/schema/expression_library.rs`
 - `src/schema/face_blink.rs`
@@ -399,7 +402,7 @@ Directories:
 ### anim_headless
 - `Cargo.toml`
 - `src/main.rs` — binary `anim_headless` (declares `camera`, `character_pack`, `cli` and `determinism`)
-- `src/cli.rs` — clap schema + export, §20.7 determinism and read-only character-pack validation wiring
+- `src/cli.rs` — clap schema + export, §20.7 determinism, read-only character-pack validation and asset-first persistence import wiring
 - `src/character_pack.rs` — strict pack/trim schemas, PNG/alpha/registration checks, joint/swap/framing gates and real atlas validation
 - `src/determinism.rs` — the spec §20.7 runner as it now is: loads the document,
   steps `anim_sim`, digests `anim_scene` events and mixes through `anim_audio`
@@ -454,10 +457,12 @@ Directories:
 - `skin_reference.rs` (11 tests)
 - `extract_pipeline_truth.rs` (production extraction, motion and weighted-mesh history)
 - `face_fade.rs` (GPU full and masked face blends, allocation and non-color ownership)
+- `cel_swapping.rs` (selected asset/transform reach one draw item; face-cel coexistence)
 - `support/weighted_mesh.rs` (RTX mesh growth refusal, 120-frame reuse, seek/resize, and layer-order tests)
 
 ### anim_scene/tests/
 - `evaluation.rs` (9 tests)
+- `cel_swapping.rs` (Step selection, local delta/parent composition, legacy behavior and missing-index refusal)
 
 ### anim_sim/tests/
 - `cross_process.rs` (1 test)
@@ -482,6 +487,7 @@ Directories:
 
 ### anim_headless/tests/
 - `character_pack.rs` — full-pack CLI pass, deterministic report, schema/semantic negative controls and real Itachi trim/atlas validation
+- `character_pack_import.rs` — persistence CLI success, deterministic repeat, overwrite protection and failure-before-document-publication controls
 - `determinism.rs` (2 tests)
 - `export_pipeline.rs` (31 tests: 30 passed / 1 ignored regeneration test)
 - `rig_pixel.rs` (decoded rigid-attachment pixel proof)

@@ -14,7 +14,7 @@
 //!   6. events owned by the frame interval + canonical occurrence ids
 //!   7. freeze into Arc slices + canonical hash availability
 
-use crate::animation::{basic_pose, layer_override_value, BasicPose};
+use crate::animation::{basic_pose, layer_override_value, PROPERTY_CEL};
 use crate::camera::evaluate_cameras;
 use crate::error::{SceneError, SceneResult};
 use crate::events::{events_for_frame_impl, occurrences_in_frame};
@@ -49,6 +49,8 @@ impl SceneEvaluator {
         validate_scene(scene)?;
         validate_event_defs(document, scene)?;
         crate::camera::validate_camera_roles(scene)?;
+        anim_project::validate_cel_tables(scene, &document.assets)
+            .map_err(|error| SceneError::InvalidPropertyKeys(error.to_string()))?;
 
         // exact time of THIS position (never accumulated across frames)
         let t = time_of(position, document.frame_rate)?;
@@ -64,7 +66,6 @@ impl SceneEvaluator {
         let mut worlds: BTreeMap<anim_core::NodeId, crate::hierarchy::Mat3> =
             BTreeMap::new();
         let mut nodes_out: Vec<EvaluatedNode> = Vec::with_capacity(order.len());
-        let mut poses: BTreeMap<anim_core::NodeId, BasicPose> = BTreeMap::new();
 
         for id in order {
             // "traversal proved existence" held by construction, but a
@@ -75,7 +76,9 @@ impl SceneEvaluator {
                     "node {id} vanished between traversal and evaluation"
                 ))
             })?;
-            let pose: LocalPose = local_pose(node, &t)?;
+            let basic = basic_pose(node, &t)?;
+            let (asset, cel_delta) = resolve_cel(scene, id, node, basic.cel, &t)?;
+            let pose: LocalPose = local_pose(node, &t, cel_delta)?;
             let local = pose.transform;
             let world = match node.parent {
                 Some(parent) => {
@@ -86,7 +89,6 @@ impl SceneEvaluator {
             };
             crate::hierarchy::require_finite_mat(&world, &node.name, "world")?;
             worlds.insert(id, world);
-            poses.insert(id, basic_pose(node, &t)?);
 
             // 3. layer override: a track with the highest layer may REPLACE
             //    z/opacity/visible at this position (ADR-0008 MVP blend).
@@ -111,7 +113,7 @@ impl SceneEvaluator {
                 z,
                 opacity,
                 visible,
-                asset: node.asset,
+                asset,
             });
         }
 
@@ -211,6 +213,24 @@ pub fn events_for_frame(
     events_for_frame_impl(document, scene_id, frame).map(|v| v.into())
 }
 
+fn resolve_cel<'a>(
+    scene: &'a anim_project::SceneData,
+    id: anim_core::NodeId,
+    node: &anim_project::NodeData,
+    base_index: i64,
+    t: &Rational,
+) -> SceneResult<(Option<anim_core::AssetId>, Option<&'a anim_project::CelLocalDelta>)> {
+    let Some(table) = scene.cel_tables.get(&id) else {
+        return Ok((node.asset, None));
+    };
+    let index = override_int_or(scene, id, PROPERTY_CEL, base_index, t)?;
+    let entry = table
+        .entries
+        .get(&index)
+        .ok_or_else(|| SceneError::UnknownCel { node: node.name.clone(), index })?;
+    Ok((Some(entry.asset), Some(&entry.delta)))
+}
+
 /// Layer override plumbing shared by z/opacity/visible reads.
 fn override_or(
     scene: &anim_project::SceneData,
@@ -244,6 +264,22 @@ fn override_bool_or(
         Some(anim_project::PropertyValue::Bool(b)) => Ok(b),
         Some(other) => Err(SceneError::InvalidPropertyKeys(format!(
             "layer override '{property}': expected Bool, found {other:?}"
+        ))),
+        None => Ok(fallback),
+    }
+}
+
+fn override_int_or(
+    scene: &anim_project::SceneData,
+    id: anim_core::NodeId,
+    property: &str,
+    fallback: i64,
+    t: &Rational,
+) -> SceneResult<i64> {
+    match layer_override_value(scene, id, property, t)? {
+        Some(anim_project::PropertyValue::Int(value)) => Ok(value),
+        Some(other) => Err(SceneError::InvalidPropertyKeys(format!(
+            "layer override '{property}': expected Int, found {other:?}"
         ))),
         None => Ok(fallback),
     }

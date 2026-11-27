@@ -70,6 +70,31 @@ pub fn save_atomic(
     })
 }
 
+/// Atomic save that refuses an existing destination at commit time.
+pub fn save_atomic_no_replace(
+    document: &ProjectDocument,
+    destination: &Path,
+) -> ProjectResult<SaveReport> {
+    let canonical = canonical_json(document)?;
+    let hash = {
+        let mut hasher = anim_assets::hash::StreamingHasher::new();
+        for chunk in canonical.chunks(anim_assets::store::STREAM_CHUNK) {
+            hasher.update(chunk);
+        }
+        hasher.finalize()
+    };
+    let committed =
+        anim_core::io::write_file_atomically_no_replace_reported(destination, &canonical)
+            .map_err(|e| ProjectError::Persistence(format!("save commit: {e}")))?;
+    Ok(SaveReport {
+        destination: destination.to_path_buf(),
+        backup: committed.backup,
+        revision: document.revision,
+        document_hash: hash.full_hex(),
+        durability_warning: committed.durability_warning,
+    })
+}
+
 /// Autosave envelope: wall-clock metadata lives OUTSIDE the authoritative
 /// document (spec 12.8 — the document carries no editor/session state),
 /// wrapping an unmodified `ProjectDocument`.

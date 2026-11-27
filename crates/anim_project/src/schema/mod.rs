@@ -13,7 +13,9 @@ use std::path::Path;
 pub mod actions;
 pub mod annotations;
 pub mod camera;
+pub mod cel;
 pub mod character;
+pub mod character_pack;
 pub mod combat;
 pub mod dialogue;
 pub mod expression_library;
@@ -38,6 +40,7 @@ pub use actions::{
     ConflictResolution, CorrectionKind, MechanicInstance, MechanicKeyValue, ParamValue,
     RootKey,
 };
+pub use cel::{validate_cel_tables, CelEntry, CelLocalDelta, CelTable};
 pub use character::{
     ArtBinding, BoneRest, CharacterBinding, CharacterBone, ContactPin, ContactSpan,
     IkChainSpec, IkTargetKey, MechanicOwner, SocketLocal, SocketSpec, WireFaceSocketKind,
@@ -121,6 +124,7 @@ pub fn validate_document(doc: &ProjectDocument) -> Result<(), ProjectError> {
             return Err(ProjectError::Validation("scene id must not be nil".into()));
         }
         scene.validate_node_parents()?;
+        validate_cel_tables(scene, &doc.assets)?;
         scene.validate_event_definitions(&doc.assets)?;
         scene.validate_simulation_inputs()?;
         for (node_id, node) in &scene.nodes {

@@ -32,6 +32,19 @@ impl PropertyValue {
 /// Scene node role flag for camera cut resolution and authored tracks.
 pub const PROPERTY_CAMERA: &str = "camera";
 
+/// Integer sprite-cel selector for nodes with a scene cel table.
+pub const PROPERTY_CEL: &str = "cel";
+
+pub const PROPERTY_TRANSLATION_X: &str = "translation_x";
+pub const PROPERTY_TRANSLATION_Y: &str = "translation_y";
+pub const PROPERTY_ROTATION: &str = "rotation";
+pub const PROPERTY_SCALE_X: &str = "scale_x";
+pub const PROPERTY_SCALE_Y: &str = "scale_y";
+pub const PROPERTY_Z: &str = "z";
+pub const PROPERTY_OPACITY: &str = "opacity";
+pub const PROPERTY_VISIBLE: &str = "visible";
+pub const PROPERTY_CAMERA_ZOOM: &str = "camera_zoom";
+
 /// Boolean node flag for spawn events at the emitter's evaluated world position.
 pub const PROPERTY_EVENT_EMITTER: &str = "event_emitter";
 

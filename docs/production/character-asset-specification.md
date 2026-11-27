@@ -47,7 +47,7 @@ character_name/
 
 | Field | Rule |
 |---|---|
-| `schema_version` | Integer; currently `1`. Unknown fields are rejected. |
+| `schema_version` | Integer; currently `2`. Unknown fields are rejected. |
 | `character_id` | Stable string or UUID; never a display name. |
 | `default_rig` | Must name an entry in `rigs`. |
 | `rigs` | Unique `rig_id`, relative path, view name and facing direction. |
@@ -59,7 +59,7 @@ character_name/
 
 | Field | Rule |
 |---|---|
-| `schema_version` | Integer; currently `1`. |
+| `schema_version` | Integer; currently `2`. |
 | `rig_id` | Must agree with `pack.json`. |
 | `canvas` | `[width, height]` in master pixels; shared by every part in this rig. |
 | `root_origin_px` | Canvas anchor used for whole-character travel. |
@@ -69,11 +69,11 @@ character_name/
 | `reference_clip_scale` | Positive whole-character scale for the reference shot. |
 | `reference_ground_offset_px` | Signed screen-pixel distance from viewport center to the ground line. |
 | `reference_jump_lift_screen_px` | Non-negative apex lift used by the 5% clearance gate. |
-| `parts` | Unique part name, required `parent` (`character_root` for top-level art), `pivot_px`, ascending `z`, optional swap group, `neutral`, and `articulated`. |
+| `parts` | Unique part name, required `parent` (`character_root` for top-level art), `pivot_px`, explicit `length_px`, ascending `z`, optional swap group, `neutral`, `articulated`, and `persistent`. |
 | `joint_limits` | `min_deg`/`max_deg` per part, within `[-180, 180]`, used by the bend QA sweep. |
 | `key_cels` | `target`, `asset`, `start_frame` and `end_frame`; half-open `[start, end)` ranges. |
 
-The pack manifest and rig manifests are authoring-side contracts. The importer/exporter MUST map them into `ProjectDocument`, `CharacterBinding`, `NodeData`, asset manifests and face data; the current engine does not consume `pack.json` or `master_spec.json` directly.
+The pack manifest and rig manifests are authoring-side contracts. The pure importer now consumes their shared Rust DTOs and returns a validated `ProjectDocument` plus content-addressed asset objects. It imports one selected rig, the neutral member of each swap group, and dimension-compatible key cels; it does not yet persist raw pack metadata, map face swaps, invent IK/contact spans, switch multiple rigs, or write files.
 
 ---
 
@@ -142,7 +142,7 @@ For every neck, shoulder, elbow, wrist, hip, knee and ankle joint:
 4. **Outline:** Keep the dark outline on the outer arc. Taper or tuck the inner-crease outline under the parent so a straight limb does not show a dark seam.
 5. **Underpaint:** Paint the chest, pelvis, neck and other areas behind a limb completely. Never leave holes to be filled by the moving arm or leg.
 
-**Measured joint gate:** Composite parent and child at their authored `z`, sample every `5°` and both limits, and require zero transparent pixels inside the inner 80% of the pivot disk. No transparent hole larger than one pixel or unintended silhouette notch deeper than one pixel is allowed.
+**Measured joint gate:** Composite parent and child at their authored `z`, sample every `5°` and both limits, and require zero transparent pixels inside the inner 80% of the pivot disk. No transparent hole larger than one pixel or unintended silhouette notch deeper than one pixel is allowed. The validator refuses a joint that exceeds 16,384 disk samples or 2,000,000 total sweep checks instead of silently weakening the test.
 
 ---
 
@@ -188,7 +188,7 @@ Every row MUST contain:
 * `offset_px`: `trim_center - pivot`; verified, not trusted blindly.
 * `scale_units`: pixel-to-world size before shot scale and quad-extent correction.
 
-Every `master_spec.json` part MUST also contain `parent`, `z`, optional `swap_group`, `neutral`, and `articulated`. `neutral` selects the base artwork used by the framing gate; `articulated` child parts require a matching joint limit.
+Every `master_spec.json` part MUST also contain `parent`, `length_px`, `z`, optional `swap_group`, `neutral`, `articulated`, and `persistent`. Articulated parts require positive `length_px`; decorative parts may use zero. `neutral` selects the base artwork used by the framing gate; `persistent` parts such as contact shadows remain visible through whole-character key cels.
 
 ### 6.3 Engine mapping
 
@@ -200,14 +200,22 @@ Every `master_spec.json` part MUST also contain `parent`, `z`, optional `swap_gr
 | Image asset | Asset manifest and `NodeData.asset` |
 | `z` | Scene layer order; see the depth warning below |
 | Heel/toe contact pixels | `SocketSpec.local` and `ContactSpan.pin` in world units |
-| Face swaps | Existing `FaceData` cel library and overrides |
-| Body/key cels | General cel table when §9.1 is implemented; otherwise mutually exclusive visible sibling nodes |
+| Close-up face overrides | Existing `FaceData` cel library and overrides |
+| Simple eyes/brows/mouth art swaps | General `SceneData.cel_tables` on the face-part art node |
+| Body swaps | `SceneData.cel_tables` with one selected asset and local transform delta |
+| Timed key cels | Mutually exclusive visible sibling nodes with half-open ranges |
 
 **Depth warning:** The current scene `z` value controls both painter order and perspective depth. Until §9.5 separates these channels, do not animate `z` for toward/away locomotion in a layered character; doing so can reorder limbs.
 
 ### 6.4 Import validation
 
-The importer MUST reject unknown schema fields, duplicate names, missing parents, non-finite values, zero/negative trim dimensions, pivots outside the master canvas, missing swap assets, duplicate swap membership and contradictory key-cel ranges. Save/reopen MUST preserve stable asset and node identities.
+The importer MUST reject unknown schema fields, duplicate names, missing parents, non-finite values, zero/negative trim dimensions, pivots outside the master canvas, missing swap assets, duplicate swap membership, contradictory key-cel ranges, hierarchies deeper than 128 parts, and non-positive or underflowed units-per-pixel. Save/reopen MUST preserve stable asset and node identities.
+
+### 6.5 Pure importer boundary
+
+`anim_project::import_character_pack` accepts the parsed manifest, selected rig, master spec, trim table, asset-byte map and explicit project/scene/frame-rate options. It returns `CharacterPackBuild` containing the validated document, deduplicated asset objects, document hash, owner/root node ids and any skipped variants. Swap-group variants are no longer skipped: they become entries in the neutral art node's cel table.
+
+The importer uses deterministic semantic ids, preserves authored `z`, converts degrees/radians with `rotation_sign`, creates a synthetic fixed root plus one joint per canonical part, and authors `Step` visibility tracks for key cels. Whole-character key cels use the master canvas; part key cels must match the exact named target variant's trim dimensions and are registered with that variant's pivot. The `import-character-pack` CLI is the persistence adapter: `--asset-root` must be the output document's parent so normal consumers can resolve the store. It validates a temporary mirror of one byte snapshot covering every rig, packs the imported manifest with its real deterministic asset ids, commits and verifies immutable asset objects, then publishes the document with atomic no-replace semantics unless `--overwrite` was explicitly supplied.
 
 ---
 
@@ -223,9 +231,9 @@ Aim for roughly **80% rigged motion and 20% replacement cels per shot**, measure
 ### 7.2 Swap registration
 
 * Hand and foot swaps use the same wrist/ankle pivot as their base cel.
-* Face swaps align to the same face anchors and use the existing face-cel path.
-* Every swap group has exactly one visible member at any evaluated frame. Use complementary half-open ranges `[start, end)`.
-* A swap that changes dimensions carries its own trim-derived transform; swapping only the texture is not sufficient.
+* Close-up face overrides align to the same face anchors and use the existing face-cel path; simple eye/brow/mouth art swaps may use general cel tables.
+* Every swap group resolves to exactly one selected cel at any evaluated frame. General body swaps use integer `cel` keys with `Step` easing; timed whole/part key cels use complementary half-open ranges `[start, end)`.
+* A swap that changes dimensions carries its own trim-derived translation and scale delta; swapping only the texture is not sufficient.
 
 ### 7.3 Extreme pose cels
 
@@ -269,9 +277,10 @@ Technical QA does not certify anime-quality. The visual review in check 9 is man
 ```powershell
 cargo run -p anim_headless --bin anim_headless -- validate-character-pack --pack .\path\to\character_pack
 cargo run -p anim_headless --bin anim_headless -- validate-character-pack --trim-table .\benchmarks\scenes\level3_walk_jump_landing\trim_table.json --root .
+cargo run -p anim_headless --bin anim_headless -- import-character-pack --pack .\path\to\character_pack --output .\imported\project.anim.json --asset-root .\imported
 ```
 
-The first command performs full pack validation. The second is a migration check for existing trim tables and certifies asset integrity only; hierarchy, joint, swap, key-cel, reference and framing checks are reported as skipped. Semantic validation failures print deterministic JSON; malformed JSON, unreadable files and escaping paths exit with a typed CLI error instead. The command writes no files.
+The first command performs full pack validation. The second is a migration check for existing trim tables and certifies asset integrity only; hierarchy, joint, swap, key-cel, reference and framing checks are reported as skipped. The third validates and imports one rig, writes content-addressed assets, verifies them, and only then atomically saves the project; `--overwrite` is required to replace an existing document. Semantic validation failures print deterministic JSON; malformed JSON, unreadable files and escaping paths exit with a typed CLI error instead. Validation writes no files.
 
 ---
 
@@ -282,25 +291,23 @@ The first command performs full pack validation. The second is a migration check
 | Capability | Status |
 |---|---|
 | Textured artwork atlas | Implemented; one project-wide `4096 × 4096` shelf atlas |
-| General `PROPERTY_CEL` consumer | Partial; evaluated into `BasicPose.cel`, not carried into draw items |
+| Character-pack importer | Implemented as a pure one-rig builder plus `import-character-pack` persistence CLI; multi-rig catalog remains open |
+| General `PROPERTY_CEL` consumer | Implemented; scene cel tables resolve asset and local transform deltas into `EvaluatedNode`/`DrawItem` |
 | Face-cel replacement and culling | Implemented as a dedicated project-level face path |
 | Property easing | `Linear`, `Step`, `Smooth`; no Bezier payload |
 | Character skinning | Weighted 2D linear-blend implemented; no FFD or morph targets |
 | Perspective projection and depth | Implemented |
 | Multi-angle rig switching | Missing; one `CharacterBinding` hierarchy per character owner |
 
-### 9.1 General per-part cel swapping — Missing consumer
+### 9.1 General per-part cel swapping — Implemented
 
-**Current gap:** Hands, feet and key cels still require mutually exclusive visible sibling nodes. Face cels already have a separate implementation and MUST NOT be described as missing.
+`SceneData.cel_tables` maps an art `NodeId` to stable integer entries. Index 0 MUST match the node's base asset with an identity delta. Other entries carry an image `AssetId`, optional unique name, and finite local translation/rotation/scale delta. The node's integer `cel` property selects the entry; distinct cel keys require `Step` easing.
 
-**Required upgrade:**
+Evaluation composes the selected delta in parameter space before hierarchy/world composition, then writes the resolved asset and transform into the existing `EvaluatedNode` fields. `DrawItem` therefore receives one selected artwork item without sibling duplication. Face cels run later and may replace the asset while retaining the general cel transform.
 
-* Add a stable cel table to an art node: name/index → `AssetId` plus per-cel local transform delta.
-* Resolve the selected cel during evaluation and carry both asset and transform into `EvaluatedNode`/`DrawItem`.
-* Validate unknown indices, missing assets, duplicate visibility and invalid ranges as typed errors.
-* Reuse face-cel selection/culling semantics where they apply instead of creating a second conflicting policy.
+Validation refuses missing nodes/assets, missing index 0, negative/unknown indices, non-image assets, duplicate names, nonfinite/zero-scale deltas, non-Integer/non-Step selection, and table-backed skinned art. Timed key cels remain visible sibling nodes in this slice. Simulation-body/prop transforms still replace scene transforms, so cel deltas on those driven nodes are not supported; the current ordered-2D path does not consume velocity, so cel switches do not yet invalidate velocity history.
 
-**Acceptance:** One node swaps differently sized cels at exact rational keys while registration stays within one master pixel; a missing cel fails export; exactly one cel draws; existing face-cel and visible-track fixtures remain unchanged.
+**Acceptance:** Exact rational Step keys swap both asset and differently sized transform; parent rotation/scale composes correctly; one item draws; missing indices fail; table-free documents keep their previous bytes and snapshot digests; existing face-cel and visible-sibling fixtures remain unchanged.
 
 ### 9.2 Atlas capacity — Confirmed limitation
 
@@ -344,8 +351,8 @@ If implemented, define finite handles, `0 ≤ x1,x2 ≤ 1`, an overshoot policy,
 
 ### Recommended implementation order
 
-1. Pack validator/importer, straight-alpha enforcement and the §8 QA gates.
-2. General cel swapping with shared face-cel semantics.
+1. **Complete:** read-only validator, pure one-rig importer, persistence CLI, straight-alpha enforcement and the §8 QA gates.
+2. **Complete:** general cel swapping with shared face-cel ordering and deterministic transform deltas.
 3. Multi-angle rig switching and layer/depth separation.
 4. Atlas paging or multiple bindings when measured asset sets exceed one atlas.
 5. Optional Bezier shaping, then FFD/morph deformation after the rig/cel workflow is stable.
@@ -357,3 +364,6 @@ If implemented, define finite handles, `0 ≤ x1,x2 ≤ 1`, an overshoot policy,
 * **v1:** Initial character-pack and engine-upgrade draft.
 * **v2 (2026-11-27):** Added per-rig manifests and importer mapping; made alpha and coordinate contracts explicit; corrected face-cel, skinning and perspective status; replaced approximate QA with measured gates; added timing, visual-review and deterministic acceptance criteria.
 * **v2.1 (2026-11-27):** Added the read-only `validate-character-pack` CLI, exact manifest fields, sRGB export requirements, legacy trim-table mode and measured Itachi atlas evidence.
+* **v2.2 (2026-11-27):** Added shared pack DTOs and the pure deterministic one-rig importer with assets, joints, art, binding, neutral swap selection and key-cel visibility tracks. Bumped pack/master schema to v2 for explicit bone lengths and persistent-part semantics.
+* **v2.3 (2026-11-27):** Added the `import-character-pack` persistence CLI with deterministic ids, asset-first transactional writes, verification, overwrite protection and atomic project save.
+* **v2.4 (2026-11-27):** Implemented general scene cel tables, Step-only asset/transform resolution, importer swap-group tables, validation, and face-cel coexistence.

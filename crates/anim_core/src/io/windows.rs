@@ -182,6 +182,61 @@ pub fn replace_file_reported(
     })
 }
 
+/// Atomic first-publication write: the commit fails if the destination appears
+/// after the caller's early existence check.
+pub fn replace_file_no_replace_reported(
+    dest: &Path,
+    payload: &[u8],
+) -> Result<crate::io::atomic_replace::CommittedFile, CoreError> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
+
+    let file_name = dest
+        .file_name()
+        .ok_or_else(|| CoreError::Io("destination has no file name".into()))?;
+    let parent = dest.parent().unwrap_or_else(|| Path::new("."));
+    let unique = uuid::Uuid::new_v4().hyphenated().to_string();
+    let name = file_name.to_string_lossy();
+    let tmp = parent.join(format!("{name}.{unique}.tmp"));
+
+    let phase1 = (|| -> Result<(), CoreError> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .map_err(|e| io_err("temp create_new", e))?;
+        file.write_all(payload).map_err(|e| io_err("temp write", e))?;
+        file.flush().map_err(|e| io_err("temp flush", e))?;
+        file.sync_all().map_err(|e| io_err("temp sync", e))
+    })();
+    if let Err(error) = phase1 {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error);
+    }
+
+    let commit = unsafe {
+        MoveFileExW(
+            PCWSTR(wide(&tmp).as_ptr()),
+            PCWSTR(wide(dest).as_ptr()),
+            MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if let Err(error) = commit {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(CoreError::Io(format!("no-replace save commit: {error}")));
+    }
+    let verified = std::fs::read(dest)
+        .map_err(|e| io_err("reopen after commit", e))
+        .and_then(|bytes| {
+            (bytes == payload).then_some(()).ok_or_else(|| {
+                CoreError::Io("reopen-verify failed: destination bytes differ".into())
+            })
+        });
+    verified?;
+    let durability_warning = crate::io::atomic_replace::flush_directory(dest).err();
+    Ok(crate::io::atomic_replace::CommittedFile { backup: None, durability_warning })
+}
+
 /// Attempt to flush the parent DIRECTORY through a backup-semantics handle.
 /// Windows does not support FlushFileBuffers on directory handles; that
 /// failure is returned as a durability warning, never swallowed silently.
@@ -240,6 +295,20 @@ mod tests {
             .filter(|e| e.path().extension().map(|x| x == "tmp").unwrap_or(false))
             .collect();
         assert!(leftovers.is_empty(), "leftovers: {leftovers:?}");
+    }
+
+    #[test]
+    fn no_replace_commit_refuses_existing_and_publishes_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("project.anim");
+        std::fs::write(&dest, b"old-state").unwrap();
+        let error = replace_file_no_replace_reported(&dest, b"new-state").unwrap_err();
+        assert!(error.to_string().contains("no-replace save commit"));
+        assert_eq!(std::fs::read(&dest).unwrap(), b"old-state");
+
+        let missing = dir.path().join("missing.anim");
+        replace_file_no_replace_reported(&missing, b"first-state").unwrap();
+        assert_eq!(std::fs::read(&missing).unwrap(), b"first-state");
     }
 
     #[test]

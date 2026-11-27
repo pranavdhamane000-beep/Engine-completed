@@ -110,6 +110,10 @@ pub struct SceneData {
     /// no schema-version bump). Omitted when empty.
     #[serde(default, skip_serializing_if = "CombatData::is_empty")]
     pub combat: crate::schema::combat::CombatData,
+    /// General per-art-node sprite cel tables. Empty maps are omitted so
+    /// pre-cel documents retain byte-identical canonical serialization.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub cel_tables: BTreeMap<NodeId, crate::schema::cel::CelTable>,
 }
 
 /// What an event occurrence MEANS downstream (kept in the authoritative
@@ -238,6 +242,7 @@ impl SceneData {
             annotations: crate::schema::annotations::TimingAnnotations::new(),
             characters: BTreeMap::new(),
             combat: crate::schema::combat::CombatData::new(),
+            cel_tables: BTreeMap::new(),
         }
     }
 

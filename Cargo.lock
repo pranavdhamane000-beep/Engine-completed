@@ -377,6 +377,7 @@ dependencies = [
  "anim_assets",
  "anim_core",
  "blake3",
+ "image",
  "serde",
  "serde_json",
  "tempfile",

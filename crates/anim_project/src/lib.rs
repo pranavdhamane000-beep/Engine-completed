@@ -28,8 +28,10 @@ pub use anim_core::{
 
 pub use document::{ProjectDocument, PROJECT_SCHEMA_VERSION};
 pub use import::{
-    cues_from_table, envelope_from_pcm, import_animvis, viseme_by_name, viseme_name,
-    visemes_from_csv, visemes_from_phonetic_text, ImportError, VISEME_SET,
+    character_pack_project_id, character_pack_scene_id, cues_from_table, envelope_from_pcm,
+    import_animvis, import_character_pack, viseme_by_name, viseme_name, visemes_from_csv,
+    visemes_from_phonetic_text, CharacterPackBuild, CharacterPackImportOptions,
+    ImportError, VISEME_SET,
 };
 pub use migrate::migrate_document;
 pub use property::{Easing, PropertyKey, PropertyTrack, PropertyValue};
@@ -37,13 +39,14 @@ pub use recovery::{
     scan_recovery, select_recovery, RecoveryCandidate, RecoveryDecision, RecoveryKind,
 };
 pub use save::{
-    autosave_path_for, load_autosave, save_atomic, save_atomic_staged, save_autosave,
-    SaveReport, SaveStage, AUTOSAVE_SUFFIX,
+    autosave_path_for, load_autosave, save_atomic, save_atomic_no_replace,
+    save_atomic_staged, save_autosave, SaveReport, SaveStage, AUTOSAVE_SUFFIX,
 };
 pub use scene::{
     EventDefinition, EventKind, MarkerKind, NodeData, SceneCounts, SceneData, SceneMarker,
     TrackData,
 };
+pub use schema::cel::{validate_cel_tables, CelEntry, CelLocalDelta, CelTable};
 pub use schema::dialogue::{
     CueSource, DialogueLine, DialogueScript, StableId, VisemeCue, VisemeId,
     DIALOGUE_VERSION,

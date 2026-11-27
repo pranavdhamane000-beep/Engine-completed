@@ -14,6 +14,8 @@ pub enum SceneError {
     DuplicateNode(String),
     #[error("invalid property keys: {0}")]
     InvalidPropertyKeys(String),
+    #[error("node '{node}' selects unknown cel index {index}")]
+    UnknownCel { node: String, index: i64 },
     #[error("invalid easing for property '{0}' at {1}")]
     InvalidEasing(String, String),
     #[error("time overflow: {0}")]

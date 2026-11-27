@@ -1,116 +1,26 @@
-use anim_assets::image::decode_png_rgba8;
+use anim_assets::image::{
+    alpha_stats as shared_alpha_stats, decode_png_rgba8, inspect_png_rgba8,
+};
 use anim_core::id::AssetId;
 use anim_render::texture::{pack_atlas, RgbaImage};
-use anyhow::{ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-const PACK_SCHEMA_VERSION: u32 = 1;
-const TRIM_SCHEMA_VERSION: u32 = 1;
 const ATLAS_LIMIT: u32 = 4096;
 const TOLERANCE: f64 = 1e-6;
+const MAX_JOINT_DISK_SAMPLES: usize = 16_384;
+const MAX_JOINT_SWEEP_CHECKS: usize = 2_000_000;
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PackManifest {
-    schema_version: u32,
-    character_id: String,
-    default_rig: String,
-    rigs: Vec<RigEntry>,
-    mirror_policy: String,
-    alpha_mode: String,
-    reference: ReferencePaths,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ReferencePaths {
-    turnaround: String,
-    expression: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RigEntry {
-    rig_id: String,
-    path: String,
-    view: String,
-    facing: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct MasterSpec {
-    schema_version: u32,
-    rig_id: String,
-    canvas: [u32; 2],
-    root_origin_px: [f64; 2],
-    ground_y_px: f64,
-    rotation_sign: i8,
-    reference_viewport: [u32; 2],
-    reference_clip_scale: f64,
-    reference_ground_offset_px: f64,
-    reference_jump_lift_screen_px: f64,
-    parts: Vec<MasterPart>,
-    joint_limits: BTreeMap<String, JointLimit>,
-    key_cels: Vec<KeyCel>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct MasterPart {
-    name: String,
-    parent: String,
-    pivot_px: [f64; 2],
-    z: i32,
-    swap_group: Option<String>,
-    neutral: bool,
-    articulated: bool,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct JointLimit {
-    min_deg: f64,
-    max_deg: f64,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct KeyCel {
-    target: String,
-    asset: String,
-    start_frame: u32,
-    end_frame: u32,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TrimTable {
-    schema_version: u32,
-    rig_id: String,
-    canvas: [u32; 2],
-    viewport: [u32; 2],
-    view_height_world: f64,
-    units_per_pixel: f64,
-    parts: Vec<TrimRow>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TrimRow {
-    part: String,
-    source: String,
-    asset: String,
-    canvas: [u32; 2],
-    trim: [u32; 4],
-    pivot: [f64; 2],
-    opaque_pixels: u64,
-    offset_px: [f64; 2],
-    scale_units: [f64; 2],
-}
+use anim_project::schema::character_pack::{
+    canonical_asset_path, canonical_character_pack_part_names, validate_character_pack_rig,
+    CharacterPackManifest, CharacterPackMasterSpec, CharacterPackPart,
+    CharacterPackReference, CharacterPackRig, CharacterPackTrimRow, CharacterPackTrimTable,
+    CHARACTER_PACK_SCHEMA_VERSION as PACK_SCHEMA_VERSION,
+    CHARACTER_PACK_TRIM_SCHEMA_VERSION as TRIM_SCHEMA_VERSION,
+};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -149,8 +59,8 @@ struct RowData {
     scale_units: [f64; 2],
 }
 
-impl From<&TrimRow> for RowData {
-    fn from(row: &TrimRow) -> Self {
+impl From<&CharacterPackTrimRow> for RowData {
+    fn from(row: &CharacterPackTrimRow) -> Self {
         Self {
             part: row.part.clone(),
             canvas: row.canvas,
@@ -267,6 +177,7 @@ struct Validation {
     checks: BTreeMap<String, CheckReport>,
     errors: Vec<String>,
     images: Vec<PackedImage>,
+    asset_paths: BTreeSet<String>,
     rigs: Vec<RigReport>,
 }
 
@@ -279,6 +190,7 @@ impl Validation {
             checks: BTreeMap::new(),
             errors: Vec::new(),
             images: Vec::new(),
+            asset_paths: BTreeSet::new(),
             rigs: Vec::new(),
         }
     }
@@ -374,7 +286,8 @@ impl Validation {
 pub fn validate_pack(pack: &Path) -> Result<ValidationReport> {
     let root = pack.canonicalize().context("canonicalize character pack")?;
     ensure!(root.is_dir(), "character pack path is not a directory: {}", pack.display());
-    let manifest: PackManifest = read_json(&root.join("pack.json"))?;
+    let manifest_path = resolve_relative(&root, "pack.json")?;
+    let manifest: CharacterPackManifest = read_json(&manifest_path)?;
     let mut validation =
         Validation::new("pack", "full_pack", Some(manifest.character_id.clone()));
 
@@ -385,15 +298,113 @@ pub fn validate_pack(pack: &Path) -> Result<ValidationReport> {
     rigs.sort_by(|a, b| a.rig_id.cmp(&b.rig_id));
     for entry in rigs {
         let rig_dir = resolve_relative(&root, &entry.path)?;
-        let master: MasterSpec = read_json(&rig_dir.join("master_spec.json"))?;
-        let trim: TrimTable = read_json(&rig_dir.join("trim_table.json"))?;
-        validate_rig(&mut validation, &root, &entry, &master, &trim)?;
+        ensure!(rig_dir.is_dir(), "rig path '{}' is not a directory", entry.path);
+        let master_relative = format!("{}/master_spec.json", entry.path.replace('\\', "/"));
+        let trim_relative = format!("{}/trim_table.json", entry.path.replace('\\', "/"));
+        let master: CharacterPackMasterSpec =
+            read_json(&resolve_relative(&root, &master_relative)?)?;
+        let trim: CharacterPackTrimTable =
+            read_json(&resolve_relative(&root, &trim_relative)?)?;
+        validate_rig(&mut validation, &root, &manifest, &entry, &master, &trim)?;
     }
 
     if validation.rigs.is_empty() {
         validation.fail("pack_schema", "pack contains no rigs");
     }
     Ok(validation.finish())
+}
+
+pub(crate) struct LoadedCharacterPack {
+    pub manifest: CharacterPackManifest,
+    pub rig: CharacterPackRig,
+    pub master: CharacterPackMasterSpec,
+    pub trim: CharacterPackTrimTable,
+    pub asset_bytes: BTreeMap<String, Vec<u8>>,
+    pub input_paths: BTreeSet<PathBuf>,
+}
+
+pub(crate) fn load_character_pack(
+    pack: &Path,
+    rig_id: Option<&str>,
+) -> Result<LoadedCharacterPack> {
+    let root = pack.canonicalize().context("canonicalize character pack")?;
+    let mut snapshot: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut input_paths = BTreeSet::new();
+    let manifest_bytes =
+        read_snapshot_file(&root, "pack.json", &mut snapshot, &mut input_paths)?;
+    let manifest: CharacterPackManifest =
+        serde_json::from_slice(&manifest_bytes).context("parse character-pack manifest")?;
+    for path in [&manifest.reference.turnaround, &manifest.reference.expression] {
+        read_snapshot_file(&root, path, &mut snapshot, &mut input_paths)?;
+    }
+
+    let mut rig_data = BTreeMap::new();
+    let mut asset_bytes = BTreeMap::new();
+    for entry in &manifest.rigs {
+        let master_relative = format!("{}/master_spec.json", entry.path.replace('\\', "/"));
+        let trim_relative = format!("{}/trim_table.json", entry.path.replace('\\', "/"));
+        let master_bytes =
+            read_snapshot_file(&root, &master_relative, &mut snapshot, &mut input_paths)?;
+        let trim_bytes =
+            read_snapshot_file(&root, &trim_relative, &mut snapshot, &mut input_paths)?;
+        let master: CharacterPackMasterSpec =
+            serde_json::from_slice(&master_bytes).context("parse master_spec.json")?;
+        let trim: CharacterPackTrimTable =
+            serde_json::from_slice(&trim_bytes).context("parse trim_table.json")?;
+        for row in &trim.parts {
+            read_snapshot_file(&root, &row.source, &mut snapshot, &mut input_paths)?;
+            let bytes =
+                read_snapshot_file(&root, &row.asset, &mut snapshot, &mut input_paths)?;
+            asset_bytes.entry(row.asset.clone()).or_insert(bytes);
+        }
+        for cel in &master.key_cels {
+            let bytes =
+                read_snapshot_file(&root, &cel.asset, &mut snapshot, &mut input_paths)?;
+            asset_bytes.entry(cel.asset.clone()).or_insert(bytes);
+        }
+        rig_data.insert(entry.rig_id.clone(), (entry.clone(), master, trim));
+    }
+
+    let selected = rig_id.unwrap_or(&manifest.default_rig);
+    let (rig, master, trim) = rig_data
+        .get(selected)
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("rig '{selected}' is absent from pack manifest"))?;
+
+    let temporary =
+        tempfile::tempdir().context("create character-pack validation snapshot")?;
+    for (relative, bytes) in &snapshot {
+        let destination = temporary.path().join(relative);
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent)
+                .with_context(|| format!("create snapshot directory for '{relative}'"))?;
+        }
+        fs::write(&destination, bytes)
+            .with_context(|| format!("write snapshot file '{relative}'"))?;
+    }
+    let report = validate_pack(temporary.path())?;
+    if !report.passed() {
+        bail!("character-pack validation failed: {}", report.errors.join("; "));
+    }
+    Ok(LoadedCharacterPack { manifest, rig, master, trim, asset_bytes, input_paths })
+}
+
+fn read_snapshot_file(
+    root: &Path,
+    relative: &str,
+    snapshot: &mut BTreeMap<String, Vec<u8>>,
+    input_paths: &mut BTreeSet<PathBuf>,
+) -> Result<Vec<u8>> {
+    let path = resolve_relative(root, relative)?;
+    input_paths.insert(path.clone());
+    let key = canonical_asset_path(relative)?;
+    if let Some(bytes) = snapshot.get(&key) {
+        return Ok(bytes.clone());
+    }
+    let bytes = fs::read(&path)
+        .with_context(|| format!("read character-pack file '{relative}'"))?;
+    snapshot.insert(key, bytes.clone());
+    Ok(bytes)
 }
 
 pub fn validate_legacy_trim_table(
@@ -488,7 +499,7 @@ pub fn validate_legacy_trim_table(
     Ok(validation.finish())
 }
 
-fn validate_manifest(validation: &mut Validation, manifest: &PackManifest) {
+fn validate_manifest(validation: &mut Validation, manifest: &CharacterPackManifest) {
     if manifest.schema_version != PACK_SCHEMA_VERSION {
         validation.fail(
             "pack_schema",
@@ -542,7 +553,7 @@ fn validate_manifest(validation: &mut Validation, manifest: &PackManifest) {
 fn validate_references(
     validation: &mut Validation,
     root: &Path,
-    reference: &ReferencePaths,
+    reference: &CharacterPackReference,
 ) {
     for (label, relative) in
         [("turnaround", &reference.turnaround), ("expression", &reference.expression)]
@@ -576,12 +587,16 @@ fn validate_references(
 fn validate_rig(
     validation: &mut Validation,
     root: &Path,
-    entry: &RigEntry,
-    master: &MasterSpec,
-    trim: &TrimTable,
+    manifest: &CharacterPackManifest,
+    entry: &CharacterPackRig,
+    master: &CharacterPackMasterSpec,
+    trim: &CharacterPackTrimTable,
 ) -> Result<()> {
     let before_errors = validation.errors.len();
     let images_before = validation.images.len();
+    if let Err(error) = validate_character_pack_rig(manifest, entry, master, trim) {
+        validation.fail("rig_schema", error.to_string());
+    }
     if master.schema_version != PACK_SCHEMA_VERSION
         || trim.schema_version != TRIM_SCHEMA_VERSION
     {
@@ -657,7 +672,7 @@ fn validate_rig(
     };
     validate_metrics(validation, &metrics);
 
-    let mut master_parts: BTreeMap<String, &MasterPart> = BTreeMap::new();
+    let mut master_parts: BTreeMap<String, &CharacterPackPart> = BTreeMap::new();
     for part in &master.parts {
         if part.name.trim().is_empty()
             || master_parts.insert(part.name.clone(), part).is_some()
@@ -684,7 +699,7 @@ fn validate_rig(
     validate_joint_limits(validation, entry, master, &master_parts);
     validate_swaps(validation, entry, master, &master_parts);
 
-    let mut trim_parts: BTreeMap<String, &TrimRow> = BTreeMap::new();
+    let mut trim_parts: BTreeMap<String, &CharacterPackTrimRow> = BTreeMap::new();
     for row in &trim.parts {
         if row.part.trim().is_empty() || trim_parts.insert(row.part.clone(), row).is_some()
         {
@@ -705,12 +720,13 @@ fn validate_rig(
     }
 
     let mut decoded = Vec::new();
-    let mut rows: Vec<&TrimRow> = trim.parts.iter().collect();
+    let mut rows: Vec<&CharacterPackTrimRow> = trim.parts.iter().collect();
     rows.sort_by(|a, b| a.part.cmp(&b.part));
     for row in rows {
         let Some(master_part) = master_parts.get(&row.part) else { continue };
         let source = resolve_relative(root, &row.source)?;
         let asset = resolve_relative(root, &row.asset)?;
+        let errors_before_row = validation.errors.len();
         if let Some(part) = validate_row(
             validation,
             &RowData::from(row),
@@ -721,21 +737,26 @@ fn validate_rig(
             &row.asset,
             Some(master_part.pivot_px),
         ) {
-            decoded.push(DecodedPart {
-                name: row.part.clone(),
-                image: part.image.clone(),
-                trim: part.trim,
-                pivot: part.pivot,
-            });
-            validation.images.push(PackedImage {
-                name: format!("{}/{}", entry.rig_id, row.part),
-                image: part.image,
-            });
+            if validation.errors.len() == errors_before_row {
+                decoded.push(DecodedPart {
+                    name: row.part.clone(),
+                    image: part.image.clone(),
+                    trim: part.trim,
+                    pivot: part.pivot,
+                });
+            }
+            let asset_key = canonical_asset_path(&row.asset)?;
+            if validation.asset_paths.insert(asset_key) {
+                validation.images.push(PackedImage {
+                    name: format!("{}/{}", entry.rig_id, row.part),
+                    image: part.image,
+                });
+            }
         }
     }
 
     validate_joint_sweep(validation, entry, master, &master_parts, &decoded);
-    validate_key_cels(validation, root, entry, master, &master_parts)?;
+    validate_key_cels(validation, root, entry, master, trim)?;
     validate_framing(validation, entry, master, trim);
 
     validation.rigs.push(RigReport {
@@ -767,7 +788,10 @@ fn validate_metrics(validation: &mut Validation, metrics: &TrimMetrics) {
         return;
     }
     let expected = metrics.view_height_world / metrics.viewport[1] as f64;
-    if (metrics.units_per_pixel - expected).abs() > TOLERANCE {
+    if !finite(expected) || expected <= 0.0 {
+        validation
+            .fail("trim_schema", "computed units-per-pixel must be strictly positive");
+    } else if (metrics.units_per_pixel - expected).abs() > expected * TOLERANCE {
         validation.fail(
             "trim_schema",
             format!(
@@ -918,12 +942,12 @@ fn validate_row(
 
 fn validate_hierarchy(
     validation: &mut Validation,
-    entry: &RigEntry,
-    master: &MasterSpec,
-    parts: &BTreeMap<String, &MasterPart>,
+    entry: &CharacterPackRig,
+    master: &CharacterPackMasterSpec,
+    parts: &BTreeMap<String, &CharacterPackPart>,
 ) {
     let before_errors = validation.errors.len();
-    let mut zs = BTreeSet::new();
+    let mut z_slots: BTreeMap<i32, String> = BTreeMap::new();
     for pair in master.parts.windows(2) {
         if pair[0].z > pair[1].z {
             validation.fail(
@@ -933,14 +957,22 @@ fn validate_hierarchy(
         }
     }
     for part in &master.parts {
-        if !zs.insert(part.z) {
-            validation.fail(
-                "hierarchy",
-                format!(
-                    "rig '{}' part '{}' duplicates z {}",
-                    entry.rig_id, part.name, part.z
-                ),
-            );
+        let slot = part
+            .swap_group
+            .as_ref()
+            .map_or_else(|| format!("part:{}", part.name), |group| format!("swap:{group}"));
+        if let Some(existing) = z_slots.get(&part.z) {
+            if existing != &slot {
+                validation.fail(
+                    "hierarchy",
+                    format!(
+                        "rig '{}' z {} is shared by different slots",
+                        entry.rig_id, part.z
+                    ),
+                );
+            }
+        } else {
+            z_slots.insert(part.z, slot);
         }
         if part.parent != "character_root" && !parts.contains_key(&part.parent) {
             validation.fail(
@@ -952,49 +984,19 @@ fn validate_hierarchy(
             );
         }
     }
-    let mut states: BTreeMap<String, u8> = BTreeMap::new();
-    for name in parts.keys() {
-        if visit_parent(name, parts, &mut states) {
-            validation.fail(
-                "hierarchy",
-                format!("rig '{}' hierarchy contains a cycle at '{}'", entry.rig_id, name),
-            );
-        }
-    }
     if validation.errors.len() == before_errors {
         validation.pass(
             "hierarchy",
-            format!("rig '{}' hierarchy and z order are valid", entry.rig_id),
+            format!("rig '{}' hierarchy and z slots are valid", entry.rig_id),
         );
     }
 }
 
-fn visit_parent(
-    name: &str,
-    parts: &BTreeMap<String, &MasterPart>,
-    states: &mut BTreeMap<String, u8>,
-) -> bool {
-    if states.get(name).copied().unwrap_or(0) == 1 {
-        return true;
-    }
-    if states.get(name).copied().unwrap_or(0) == 2 {
-        return false;
-    }
-    states.insert(name.to_string(), 1);
-    if let Some(parent) = parts.get(name).map(|part| part.parent.as_str()) {
-        if parent != "character_root" && visit_parent(parent, parts, states) {
-            return true;
-        }
-    }
-    states.insert(name.to_string(), 2);
-    false
-}
-
 fn validate_joint_limits(
     validation: &mut Validation,
-    entry: &RigEntry,
-    master: &MasterSpec,
-    parts: &BTreeMap<String, &MasterPart>,
+    entry: &CharacterPackRig,
+    master: &CharacterPackMasterSpec,
+    parts: &BTreeMap<String, &CharacterPackPart>,
 ) {
     let before_errors = validation.errors.len();
     if master.joint_limits.is_empty() {
@@ -1045,12 +1047,12 @@ fn validate_joint_limits(
 
 fn validate_swaps(
     validation: &mut Validation,
-    entry: &RigEntry,
-    master: &MasterSpec,
-    parts: &BTreeMap<String, &MasterPart>,
+    entry: &CharacterPackRig,
+    master: &CharacterPackMasterSpec,
+    parts: &BTreeMap<String, &CharacterPackPart>,
 ) {
     let before_errors = validation.errors.len();
-    let mut groups: BTreeMap<String, Vec<&MasterPart>> = BTreeMap::new();
+    let mut groups: BTreeMap<String, Vec<&CharacterPackPart>> = BTreeMap::new();
     for part in &master.parts {
         if let Some(group) = &part.swap_group {
             if group.trim().is_empty() {
@@ -1077,10 +1079,23 @@ fn validate_swaps(
             );
             continue;
         }
+        let neutral_count = members.iter().filter(|member| member.neutral).count();
+        if neutral_count != 1 {
+            validation.fail(
+                "swap_groups",
+                format!(
+                    "rig '{}' swap group '{}' must have exactly one neutral member",
+                    entry.rig_id, group
+                ),
+            );
+        }
         let first = members[0];
         for member in members.iter().skip(1) {
             if member.parent != first.parent
                 || member.z != first.z
+                || member.articulated != first.articulated
+                || member.persistent != first.persistent
+                || (member.length_px - first.length_px).abs() > TOLERANCE
                 || point_distance(member.pivot_px, first.pivot_px) > TOLERANCE
             {
                 validation.fail(
@@ -1121,9 +1136,9 @@ fn validate_swaps(
 
 fn validate_joint_sweep(
     validation: &mut Validation,
-    entry: &RigEntry,
-    master: &MasterSpec,
-    _parts: &BTreeMap<String, &MasterPart>,
+    entry: &CharacterPackRig,
+    master: &CharacterPackMasterSpec,
+    _parts: &BTreeMap<String, &CharacterPackPart>,
     decoded: &[DecodedPart],
 ) {
     let before_errors = validation.errors.len();
@@ -1144,6 +1159,29 @@ fn validate_joint_sweep(
             );
             continue;
         };
+        if !finite(limit.min_deg)
+            || !finite(limit.max_deg)
+            || limit.min_deg >= limit.max_deg
+            || limit.min_deg < -180.0
+            || limit.max_deg > 180.0
+        {
+            validation.fail(
+                "joint_sweep",
+                format!("rig '{}' joint '{}' has invalid sweep limits", entry.rig_id, name),
+            );
+            continue;
+        }
+        let sample_count = ((limit.max_deg - limit.min_deg) / 5.0).ceil() as usize + 1;
+        if sample_count > 144 {
+            validation.fail(
+                "joint_sweep",
+                format!(
+                    "rig '{}' joint '{}' exceeds the sweep sample limit",
+                    entry.rig_id, name
+                ),
+            );
+            continue;
+        }
         let Some(child) = by_name.get(name) else {
             validation.fail(
                 "joint_sweep",
@@ -1177,6 +1215,19 @@ fn validate_joint_sweep(
             continue;
         }
         let inner = radius * 0.8;
+        let estimated_samples = std::f64::consts::PI * inner * inner;
+        if estimated_samples > MAX_JOINT_DISK_SAMPLES as f64
+            || estimated_samples * sample_count as f64 > MAX_JOINT_SWEEP_CHECKS as f64
+        {
+            validation.fail(
+                "joint_sweep",
+                format!(
+                    "rig '{}' joint '{}' exceeds the sweep work budget",
+                    entry.rig_id, name
+                ),
+            );
+            continue;
+        }
         let mut samples = Vec::new();
         let bound = inner.ceil() as i32;
         for dy in -bound..=bound {
@@ -1257,32 +1308,47 @@ fn alpha_at_master(part: &DecodedPart, x: f64, y: f64) -> u8 {
 fn validate_key_cels(
     validation: &mut Validation,
     root: &Path,
-    entry: &RigEntry,
-    master: &MasterSpec,
-    parts: &BTreeMap<String, &MasterPart>,
+    entry: &CharacterPackRig,
+    master: &CharacterPackMasterSpec,
+    trim: &CharacterPackTrimTable,
 ) -> Result<()> {
     let before_errors = validation.errors.len();
-    let mut ranges: BTreeMap<String, Vec<(u32, u32)>> = BTreeMap::new();
-    for cel in &master.key_cels {
-        if cel.target != "whole_character" && !parts.contains_key(&cel.target) {
-            validation.fail(
-                "key_cels",
-                format!(
-                    "rig '{}' key cel names missing target '{}'",
-                    entry.rig_id, cel.target
-                ),
-            );
+    let canonical = match canonical_character_pack_part_names(master) {
+        Ok(canonical) => canonical,
+        Err(error) => {
+            validation.fail("key_cels", error.to_string());
+            return Ok(());
         }
+    };
+    let trim_by_name: BTreeMap<&str, &CharacterPackTrimRow> =
+        trim.parts.iter().map(|row| (row.part.as_str(), row)).collect();
+    let mut ranges = Vec::new();
+    for cel in &master.key_cels {
+        let target = if cel.target == "whole_character" {
+            "whole_character".to_string()
+        } else {
+            match canonical.get(&cel.target) {
+                Some(target) => target.clone(),
+                None => {
+                    validation.fail(
+                        "key_cels",
+                        format!(
+                            "rig '{}' key cel names missing target '{}'",
+                            entry.rig_id, cel.target
+                        ),
+                    );
+                    continue;
+                }
+            }
+        };
         if cel.start_frame >= cel.end_frame {
             validation.fail(
                 "key_cels",
                 format!("rig '{}' key cel has an empty or reversed range", entry.rig_id),
             );
+            continue;
         }
-        ranges
-            .entry(cel.target.clone())
-            .or_default()
-            .push((cel.start_frame, cel.end_frame));
+        ranges.push((target.clone(), cel.start_frame, cel.end_frame));
         let path = resolve_relative(root, &cel.asset)?;
         if let Some(image) = load_png(validation, &path, &cel.asset, true) {
             let (bounds, _, contamination) = alpha_stats(&image);
@@ -1304,35 +1370,49 @@ fn validate_key_cels(
                     ),
                 );
             }
-            if cel.target == "whole_character"
-                && (image.width != master.canvas[0] || image.height != master.canvas[1])
-            {
+            let expected = if target == "whole_character" {
+                master.canvas
+            } else {
+                trim_by_name
+                    .get(cel.target.as_str())
+                    .map(|row| [row.trim[2], row.trim[3]])
+                    .unwrap_or([0, 0])
+            };
+            if [image.width, image.height] != expected {
                 validation.fail(
                     "key_cels",
                     format!(
-                        "rig '{}' whole-character key cel is not on the master canvas",
-                        entry.rig_id
+                        "rig '{}' key cel '{}' dimensions disagree with target '{}'",
+                        entry.rig_id, cel.asset, target
                     ),
                 );
             }
-            validation.images.push(PackedImage {
-                name: format!(
-                    "{}/key_cel/{}/{}/{}",
-                    entry.rig_id, cel.target, cel.start_frame, cel.asset
-                ),
-                image,
-            });
+            let asset_key = canonical_asset_path(&cel.asset)?;
+            if validation.asset_paths.insert(asset_key) {
+                validation.images.push(PackedImage {
+                    name: format!(
+                        "{}/key_cel/{}/{}/{}",
+                        entry.rig_id, cel.target, cel.start_frame, cel.asset
+                    ),
+                    image,
+                });
+            }
         }
     }
-    for (target, mut spans) in ranges {
-        spans.sort_unstable();
-        for pair in spans.windows(2) {
-            if pair[1].0 < pair[0].1 {
-                validation.fail(
-                    "key_cels",
-                    format!("rig '{}' key cels for '{}' overlap", entry.rig_id, target),
-                );
-            }
+    ranges.sort_unstable();
+    for pair in ranges.windows(2) {
+        if pair[1].1 < pair[0].2
+            && (pair[0].0 == pair[1].0
+                || pair[0].0 == "whole_character"
+                || pair[1].0 == "whole_character")
+        {
+            validation.fail(
+                "key_cels",
+                format!(
+                    "rig '{}' has conflicting overlapping key cels for '{}'",
+                    entry.rig_id, pair[0].0
+                ),
+            );
         }
     }
     if validation.errors.len() == before_errors {
@@ -1343,9 +1423,9 @@ fn validate_key_cels(
 
 fn validate_framing(
     validation: &mut Validation,
-    entry: &RigEntry,
-    master: &MasterSpec,
-    trim: &TrimTable,
+    entry: &CharacterPackRig,
+    master: &CharacterPackMasterSpec,
+    trim: &CharacterPackTrimTable,
 ) {
     let before_errors = validation.errors.len();
     let neutral_names: BTreeSet<&str> = master
@@ -1354,9 +1434,18 @@ fn validate_framing(
         .filter(|part| part.neutral)
         .map(|part| part.name.as_str())
         .collect();
+    let persistent_names: BTreeSet<&str> = master
+        .parts
+        .iter()
+        .filter(|part| part.persistent)
+        .map(|part| part.name.as_str())
+        .collect();
     let mut min_y = u32::MAX;
     for row in &trim.parts {
-        if !neutral_names.contains(row.part.as_str()) || is_contact_shadow(&row.part) {
+        if !neutral_names.contains(row.part.as_str())
+            || persistent_names.contains(row.part.as_str())
+            || is_contact_shadow(&row.part)
+        {
             continue;
         }
         min_y = min_y.min(row.trim[1]);
@@ -1447,79 +1536,14 @@ fn load_png(
 }
 
 fn png_info(bytes: &[u8]) -> Result<PngInfo> {
-    ensure!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"), "bad PNG signature");
-    ensure!(bytes.len() >= 33, "truncated PNG");
-    let ihdr_len = u32::from_be_bytes(bytes[8..12].try_into()?);
-    ensure!(ihdr_len == 13 && &bytes[12..16] == b"IHDR", "missing IHDR");
-    let width = u32::from_be_bytes(bytes[16..20].try_into()?);
-    let height = u32::from_be_bytes(bytes[20..24].try_into()?);
-    let depth = bytes[24];
-    let color = bytes[25];
-    let compression = bytes[26];
-    let filter = bytes[27];
-    let interlace = bytes[28];
-    ensure!(width > 0 && height > 0, "zero-sized PNG");
-    ensure!(depth == 8 && color == 6, "expected 8-bit RGBA");
-    ensure!(compression == 0 && filter == 0 && interlace == 0, "unsupported PNG encoding");
-    let mut position = 33usize;
-    let mut srgb = false;
-    let mut saw_iend = false;
-    while position + 12 <= bytes.len() {
-        let length = u32::from_be_bytes(bytes[position..position + 4].try_into()?) as usize;
-        let kind = &bytes[position + 4..position + 8];
-        let end = position
-            .checked_add(12)
-            .and_then(|value| value.checked_add(length))
-            .context("PNG chunk overflow")?;
-        ensure!(end <= bytes.len(), "truncated PNG chunk");
-        if kind == b"sRGB" {
-            ensure!(!srgb, "duplicate sRGB chunk");
-            ensure!(length == 1, "invalid sRGB chunk");
-            ensure!(bytes[position + 8] <= 3, "invalid sRGB rendering intent");
-            srgb = true;
-        }
-        position = end;
-        if kind == b"IEND" {
-            ensure!(length == 0, "IEND must be empty");
-            ensure!(end == bytes.len(), "trailing data after IEND");
-            saw_iend = true;
-            break;
-        }
-    }
-    ensure!(saw_iend, "missing IEND");
-    Ok(PngInfo { width, height, srgb })
+    let info =
+        inspect_png_rgba8(bytes).map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    Ok(PngInfo { width: info.width, height: info.height, srgb: info.srgb })
 }
 
 fn alpha_stats(image: &anim_assets::image::DecodedImage) -> (Option<[u32; 4]>, u64, u64) {
-    let mut min_x = image.width;
-    let mut min_y = image.height;
-    let mut max_x = 0u32;
-    let mut max_y = 0u32;
-    let mut count = 0u64;
-    let mut contamination = 0u64;
-    let (pixels, remainder) = image.rgba.as_chunks::<4>();
-    debug_assert!(remainder.is_empty(), "DecodedImage RGBA buffer is truncated");
-    for (index, pixel) in pixels.iter().enumerate() {
-        let alpha = pixel[3];
-        if alpha == 0 {
-            if pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0 {
-                contamination += 1;
-            }
-            continue;
-        }
-        count += 1;
-        let x = (index % image.width as usize) as u32;
-        let y = (index / image.width as usize) as u32;
-        min_x = min_x.min(x);
-        min_y = min_y.min(y);
-        max_x = max_x.max(x);
-        max_y = max_y.max(y);
-    }
-    if count == 0 {
-        (None, count, contamination)
-    } else {
-        (Some([min_x, min_y, max_x - min_x + 1, max_y - min_y + 1]), count, contamination)
-    }
+    let stats = shared_alpha_stats(image);
+    (stats.bounds, stats.nonzero_alpha, stats.zero_alpha_rgb)
 }
 
 fn source_crop_matches(
@@ -1606,6 +1630,7 @@ fn finite(value: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use anim_project::schema::character_pack::CharacterPackJointLimit;
     use serde_json::{json, Value};
 
     const CANVAS: [u32; 2] = [128, 256];
@@ -1754,7 +1779,7 @@ mod tests {
         write_json(
             &root.join("pack.json"),
             &json!({
-                "schema_version": 1,
+                "schema_version": PACK_SCHEMA_VERSION,
                 "character_id": "test_character",
                 "default_rig": "side_combat",
                 "rigs": [{"rig_id": "side_combat", "path": "rigs/side_combat", "view": "side", "facing": "+x"}],
@@ -1766,7 +1791,7 @@ mod tests {
         write_json(
             &root.join("rigs/side_combat/master_spec.json"),
             &json!({
-                "schema_version": 1,
+                "schema_version": PACK_SCHEMA_VERSION,
                 "rig_id": "side_combat",
                 "canvas": CANVAS,
                 "root_origin_px": [64, 256],
@@ -1777,8 +1802,8 @@ mod tests {
                 "reference_ground_offset_px": 20,
                 "reference_jump_lift_screen_px": 5,
                 "parts": [
-                    {"name": "upper_torso", "parent": "character_root", "pivot_px": [64, 160], "z": 1, "swap_group": null, "neutral": true, "articulated": true},
-                    {"name": "forearm_near", "parent": "upper_torso", "pivot_px": [64, 160], "z": 2, "swap_group": null, "neutral": true, "articulated": true},
+                    {"name": "upper_torso", "parent": "character_root", "pivot_px": [64, 160], "length_px": 16, "z": 1, "swap_group": null, "neutral": true, "articulated": true, "persistent": false},
+                    {"name": "forearm_near", "parent": "upper_torso", "pivot_px": [64, 160], "length_px": 16, "z": 2, "swap_group": null, "neutral": true, "articulated": true, "persistent": false},
                 ],
                 "joint_limits": {"forearm_near": {"min_deg": -135, "max_deg": 135}},
                 "key_cels": [],
@@ -1812,6 +1837,177 @@ mod tests {
         assert!(matches!(report.checks["joint_sweep"].status, CheckStatus::Pass));
         assert!(matches!(report.checks["framing"].status, CheckStatus::Pass));
         assert!(matches!(report.checks["swap_timing"].status, CheckStatus::Skip));
+    }
+
+    #[test]
+    fn valid_swap_group_can_share_a_z_layer() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let root = directory.path();
+        write_pack(root);
+        let master_path = root.join("rigs/side_combat/master_spec.json");
+        let mut master = read_json_value(&master_path);
+        master["parts"][1]["swap_group"] = json!("forearm");
+        let mut variant = master["parts"][1].clone();
+        variant["name"] = json!("forearm_swap");
+        variant["neutral"] = json!(false);
+        master["parts"].as_array_mut().expect("parts").push(variant);
+        master["joint_limits"]["forearm_swap"] =
+            master["joint_limits"]["forearm_near"].clone();
+        write_json(&master_path, &master);
+
+        let trim_path = root.join("rigs/side_combat/trim_table.json");
+        let mut trim = read_json_value(&trim_path);
+        let mut row = trim["parts"][1].clone();
+        row["part"] = json!("forearm_swap");
+        row["source"] = json!("masters/forearm_swap.png");
+        row["asset"] = json!("assets/forearm_swap.png");
+        trim["parts"].as_array_mut().expect("trim parts").push(row);
+        write_json(&trim_path, &trim);
+        fs::copy(
+            root.join("masters/forearm_near.png"),
+            root.join("masters/forearm_swap.png"),
+        )
+        .expect("copy variant master");
+        fs::copy(
+            root.join("assets/forearm_near.png"),
+            root.join("assets/forearm_swap.png"),
+        )
+        .expect("copy variant asset");
+
+        let report = validate_pack(root).expect("validate pack");
+        assert!(report.passed(), "errors: {:?}", report.errors);
+        assert_eq!(report.image_count, 3);
+        assert!(matches!(report.checks["swap_groups"].status, CheckStatus::Pass));
+    }
+
+    #[test]
+    fn swap_group_with_multiple_neutral_members_is_rejected() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let root = directory.path();
+        write_pack(root);
+        let master_path = root.join("rigs/side_combat/master_spec.json");
+        let mut master = read_json_value(&master_path);
+        master["parts"][1]["swap_group"] = json!("forearm");
+        let mut variant = master["parts"][1].clone();
+        variant["name"] = json!("forearm_swap");
+        master["parts"].as_array_mut().expect("parts").push(variant);
+        master["joint_limits"]["forearm_swap"] =
+            master["joint_limits"]["forearm_near"].clone();
+        write_json(&master_path, &master);
+        let trim_path = root.join("rigs/side_combat/trim_table.json");
+        let mut trim = read_json_value(&trim_path);
+        let mut row = trim["parts"][1].clone();
+        row["part"] = json!("forearm_swap");
+        row["source"] = json!("masters/forearm_swap.png");
+        row["asset"] = json!("assets/forearm_swap.png");
+        trim["parts"].as_array_mut().expect("trim parts").push(row);
+        write_json(&trim_path, &trim);
+        fs::copy(
+            root.join("masters/forearm_near.png"),
+            root.join("masters/forearm_swap.png"),
+        )
+        .expect("copy variant master");
+        fs::copy(
+            root.join("assets/forearm_near.png"),
+            root.join("assets/forearm_swap.png"),
+        )
+        .expect("copy variant asset");
+        let report = validate_pack(root).expect("validate pack");
+        assert!(!report.passed());
+        assert!(report.errors.iter().any(|error| error.contains("exactly one neutral")));
+    }
+
+    #[test]
+    fn huge_joint_limits_fail_without_a_sweep_loop() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        write_pack(directory.path());
+        let path = directory.path().join("rigs/side_combat/master_spec.json");
+        let mut value = read_json_value(&path);
+        value["joint_limits"]["forearm_near"]["max_deg"] = json!(1e300);
+        write_json(&path, &value);
+        let report = validate_pack(directory.path()).expect("validate pack");
+        assert!(!report.passed());
+        assert!(report.errors.iter().any(|error| error.contains("invalid sweep limits")
+            || error.contains("invalid joint limits")));
+    }
+
+    #[test]
+    fn joint_sweep_rejects_excessive_spatial_work() {
+        let mut validation = Validation::new("test", "test", None);
+        let entry = CharacterPackRig {
+            rig_id: "test".into(),
+            path: ".".into(),
+            view: "side".into(),
+            facing: "+x".into(),
+        };
+        let child = CharacterPackPart {
+            name: "child".into(),
+            parent: "parent".into(),
+            pivot_px: [2048.0, 2048.0],
+            length_px: 1.0,
+            z: 2,
+            swap_group: None,
+            neutral: true,
+            articulated: true,
+            persistent: false,
+        };
+        let parent = CharacterPackPart {
+            name: "parent".into(),
+            parent: "character_root".into(),
+            pivot_px: [2048.0, 2048.0],
+            length_px: 1.0,
+            z: 1,
+            swap_group: None,
+            neutral: true,
+            articulated: true,
+            persistent: false,
+        };
+        let master = CharacterPackMasterSpec {
+            schema_version: PACK_SCHEMA_VERSION,
+            rig_id: "test".into(),
+            canvas: [4096, 4096],
+            root_origin_px: [2048.0, 4096.0],
+            ground_y_px: 4095.0,
+            rotation_sign: 1,
+            reference_viewport: [4096, 4096],
+            reference_clip_scale: 1.0,
+            reference_ground_offset_px: 0.0,
+            reference_jump_lift_screen_px: 0.0,
+            parts: vec![parent.clone(), child.clone()],
+            joint_limits: BTreeMap::from([(
+                "child".to_string(),
+                CharacterPackJointLimit { min_deg: -180.0, max_deg: 180.0 },
+            )]),
+            key_cels: Vec::new(),
+        };
+        let decoded = vec![
+            DecodedPart {
+                name: "parent".into(),
+                image: anim_assets::image::DecodedImage {
+                    width: 1,
+                    height: 1,
+                    rgba: vec![255; 4],
+                    has_alpha: true,
+                    configuration: "test",
+                },
+                trim: [0, 0, 4096, 4096],
+                pivot: [2048.0, 2048.0],
+            },
+            DecodedPart {
+                name: "child".into(),
+                image: anim_assets::image::DecodedImage {
+                    width: 1,
+                    height: 1,
+                    rgba: vec![255; 4],
+                    has_alpha: true,
+                    configuration: "test",
+                },
+                trim: [0, 0, 4096, 4096],
+                pivot: [2048.0, 2048.0],
+            },
+        ];
+        validate_joint_sweep(&mut validation, &entry, &master, &BTreeMap::new(), &decoded);
+        assert!(validation.errors.iter().any(|error| error.contains("work budget")));
     }
 
     #[test]
@@ -1947,35 +2143,39 @@ mod tests {
     #[test]
     fn joint_sweep_detects_an_open_pivot_disk() {
         let mut validation = Validation::new("test", "test", None);
-        let entry = RigEntry {
+        let entry = CharacterPackRig {
             rig_id: "test".into(),
             path: ".".into(),
             view: "side".into(),
             facing: "+x".into(),
         };
-        let child = MasterPart {
+        let child = CharacterPackPart {
             name: "child".into(),
             parent: "parent".into(),
             pivot_px: [16.0, 16.0],
+            length_px: 16.0,
             z: 2,
             swap_group: None,
             neutral: true,
             articulated: true,
+            persistent: false,
         };
-        let parent = MasterPart {
+        let parent = CharacterPackPart {
             name: "parent".into(),
             parent: "character_root".into(),
             pivot_px: [16.0, 16.0],
+            length_px: 16.0,
             z: 1,
             swap_group: None,
             neutral: true,
             articulated: true,
+            persistent: false,
         };
         let mut parts = BTreeMap::new();
         parts.insert("child".to_string(), &child);
         parts.insert("parent".to_string(), &parent);
-        let master = MasterSpec {
-            schema_version: 1,
+        let master = CharacterPackMasterSpec {
+            schema_version: PACK_SCHEMA_VERSION,
             rig_id: "test".into(),
             canvas: [32, 32],
             root_origin_px: [16.0, 32.0],
@@ -1988,7 +2188,7 @@ mod tests {
             parts: vec![parent.clone(), child.clone()],
             joint_limits: BTreeMap::from([(
                 "child".to_string(),
-                JointLimit { min_deg: -90.0, max_deg: 90.0 },
+                CharacterPackJointLimit { min_deg: -90.0, max_deg: 90.0 },
             )]),
             key_cels: Vec::new(),
         };
@@ -2119,35 +2319,39 @@ mod tests {
     fn joint_sweep_respects_rotation_sign() {
         let run = |rotation_sign| {
             let mut validation = Validation::new("test", "test", None);
-            let entry = RigEntry {
+            let entry = CharacterPackRig {
                 rig_id: "test".into(),
                 path: ".".into(),
                 view: "side".into(),
                 facing: "+x".into(),
             };
-            let child = MasterPart {
+            let child = CharacterPackPart {
                 name: "child".into(),
                 parent: "parent".into(),
                 pivot_px: [8.0, 8.0],
+                length_px: 16.0,
                 z: 2,
                 swap_group: None,
                 neutral: true,
                 articulated: true,
+                persistent: false,
             };
-            let parent = MasterPart {
+            let parent = CharacterPackPart {
                 name: "parent".into(),
                 parent: "character_root".into(),
                 pivot_px: [8.0, 8.0],
+                length_px: 16.0,
                 z: 1,
                 swap_group: None,
                 neutral: true,
                 articulated: true,
+                persistent: false,
             };
             let mut parts = BTreeMap::new();
             parts.insert("child".to_string(), &child);
             parts.insert("parent".to_string(), &parent);
-            let master = MasterSpec {
-                schema_version: 1,
+            let master = CharacterPackMasterSpec {
+                schema_version: PACK_SCHEMA_VERSION,
                 rig_id: "test".into(),
                 canvas: [16, 16],
                 root_origin_px: [8.0, 16.0],
@@ -2160,7 +2364,7 @@ mod tests {
                 parts: vec![parent.clone(), child.clone()],
                 joint_limits: BTreeMap::from([(
                     "child".to_string(),
-                    JointLimit { min_deg: 80.0, max_deg: 100.0 },
+                    CharacterPackJointLimit { min_deg: 80.0, max_deg: 100.0 },
                 )]),
                 key_cels: Vec::new(),
             };
@@ -2214,23 +2418,25 @@ mod tests {
     #[test]
     fn framing_uses_neutral_parts_and_excludes_only_explicit_contact_shadows() {
         let mut validation = Validation::new("test", "test", None);
-        let entry = RigEntry {
+        let entry = CharacterPackRig {
             rig_id: "test".into(),
             path: ".".into(),
             view: "side".into(),
             facing: "+x".into(),
         };
-        let part = |name: &str, neutral| MasterPart {
+        let part = |name: &str, neutral| CharacterPackPart {
             name: name.into(),
             parent: "character_root".into(),
             pivot_px: [0.0, 0.0],
+            length_px: 0.0,
             z: 1,
             swap_group: None,
             neutral,
             articulated: false,
+            persistent: false,
         };
-        let master = MasterSpec {
-            schema_version: 1,
+        let master = CharacterPackMasterSpec {
+            schema_version: PACK_SCHEMA_VERSION,
             rig_id: "test".into(),
             canvas: CANVAS,
             root_origin_px: [64.0, 256.0],
@@ -2248,7 +2454,7 @@ mod tests {
             joint_limits: BTreeMap::new(),
             key_cels: Vec::new(),
         };
-        let row = |name: &str, trim| TrimRow {
+        let row = |name: &str, trim| CharacterPackTrimRow {
             part: name.into(),
             source: "unused.png".into(),
             asset: "unused.png".into(),
@@ -2259,8 +2465,8 @@ mod tests {
             offset_px: [0.0, 0.0],
             scale_units: [0.0, 0.0],
         };
-        let trim = TrimTable {
-            schema_version: 1,
+        let trim = CharacterPackTrimTable {
+            schema_version: TRIM_SCHEMA_VERSION,
             rig_id: "test".into(),
             canvas: CANVAS,
             viewport: [256, 256],

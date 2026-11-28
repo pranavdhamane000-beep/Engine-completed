@@ -231,7 +231,7 @@ impl SimulationContext {
             settings.ticks_per_frame,
         )?;
         let mut compiled_characters = match document.scenes.get(&scene) {
-            Some(s) => crate::stages::character::compile_all(s)
+            Some(s) => crate::stages::character::compile_all(s, document.frame_rate)
                 .map_err(|e| SimError::MissingInput(format!("character compile: {e}")))?,
             None => Vec::new(),
         };

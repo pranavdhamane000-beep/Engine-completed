@@ -144,7 +144,7 @@ pub enum Command {
         #[arg(long, default_value = "24/1")]
         fps: String,
 
-        /// Rig id to import; defaults to the pack default
+        /// Import only this rig; omit to import every rig on one shared actor
         #[arg(long)]
         rig: Option<String>,
 
@@ -313,14 +313,34 @@ fn run_import_character_pack(
         clip_scale,
         scene_name,
     };
-    let build = anim_project::import_character_pack(
-        &loaded.manifest,
-        &loaded.rig,
-        &loaded.master,
-        &loaded.trim,
-        &loaded.asset_bytes,
-        options.clone(),
-    )?;
+    let build = if rig.is_some() {
+        anim_project::import_character_pack(
+            &loaded.manifest,
+            &loaded.rig,
+            &loaded.master,
+            &loaded.trim,
+            &loaded.asset_bytes,
+            options.clone(),
+        )?
+    } else {
+        let inputs: Vec<_> = loaded
+            .rigs
+            .iter()
+            .map(|loaded| anim_project::CharacterPackRigInput {
+                rig: &loaded.rig,
+                master: &loaded.master,
+                trim: &loaded.trim,
+            })
+            .collect();
+        let mut all_options = options.clone();
+        all_options.rig_id = None;
+        anim_project::import_character_pack_rigs(
+            &loaded.manifest,
+            &inputs,
+            &loaded.asset_bytes,
+            all_options,
+        )?
+    };
 
     let store = anim_assets::AssetStore::new(&asset_root);
     if !output_parent.as_os_str().is_empty() {
@@ -412,7 +432,8 @@ fn run_import_character_pack(
     let report = serde_json::json!({
         "status": "pass",
         "character_id": loaded.manifest.character_id,
-        "rig_id": loaded.rig.rig_id,
+        "rig_id": build.imported_rig,
+        "rigs": build.imported_rigs,
         "project_id": options.project_id.to_string(),
         "scene_id": options.scene_id.to_string(),
         "scene_name": scene.name,

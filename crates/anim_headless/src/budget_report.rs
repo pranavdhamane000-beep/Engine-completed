@@ -161,6 +161,7 @@ fn diagnostic_inputs(
             parent: None,
             world_transform: anim_scene::hierarchy::IDENTITY,
             z: i as f64 * 0.5,
+            physical_depth: None,
             opacity: 1.0 - (i as f64 / 100.0),
             visible: true,
             asset: Some(anim_core::AssetId::from_u128(1 + i as u128)),
@@ -177,6 +178,7 @@ fn diagnostic_inputs(
         audio_cues: Vec::new().into(),
         simulation_inputs: Vec::new().into(),
         events: Vec::new().into(),
+        character_rigs: Default::default(),
     };
     let particles = (0..particle_count)
         .map(|i| anim_sim::state::ParticleDraw {

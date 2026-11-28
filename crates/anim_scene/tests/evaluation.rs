@@ -119,6 +119,7 @@ fn fixture_doc() -> ProjectDocument {
         name: "cam_a".into(),
         at: FramePos::new(4, Rational::zero()).unwrap(),
         kind: MarkerKind::Cut,
+        rig_override: None,
     });
 
     // events: Spawn on arm at frame 0, Spawn on fist at the EXACT frame-1
@@ -259,6 +260,7 @@ fn unknown_camera_cut_is_typed_rejection() {
         name: "ghost_cam".into(),
         at: FramePos::new(9, Rational::zero()).unwrap(),
         kind: MarkerKind::Cut,
+        rig_override: None,
     });
     let err = anim_scene::SceneEvaluator::evaluate_frame(&doc, scene, 9).unwrap_err();
     assert_eq!(err, SceneError::UnknownCamera("ghost_cam".into()));

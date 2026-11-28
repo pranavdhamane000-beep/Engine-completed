@@ -51,6 +51,41 @@ impl SceneEvaluator {
         crate::camera::validate_camera_roles(scene)?;
         anim_project::validate_cel_tables(scene, &document.assets)
             .map_err(|error| SceneError::InvalidPropertyKeys(error.to_string()))?;
+        if !scene.character_variants.is_empty() {
+            anim_project::schema::character_variant::validate_character_variants(scene)
+                .map_err(|error| SceneError::InvalidPropertyKeys(error.to_string()))?;
+        }
+        let selected_rigs = anim_project::schema::character_variant::resolve_active_rigs(
+            scene,
+            document.frame_rate,
+            position,
+        )
+        .map_err(|error| SceneError::InvalidPropertyKeys(error.to_string()))?;
+        let character_rigs: BTreeMap<anim_core::NodeId, u128> = selected_rigs
+            .into_iter()
+            .filter(|(owner, _)| {
+                scene
+                    .character_variants
+                    .get(owner)
+                    .is_some_and(|variants| !variants.is_empty())
+            })
+            .map(|(owner, rig)| (owner, rig.as_u128()))
+            .collect();
+        let mut inactive_roots: std::collections::BTreeSet<anim_core::NodeId> =
+            std::collections::BTreeSet::new();
+        for (owner, rig_id) in &character_rigs {
+            let default = &scene.characters[owner];
+            if default.rig_id.as_u128() != *rig_id {
+                inactive_roots.insert(default.root);
+            }
+            if let Some(variants) = scene.character_variants.get(owner) {
+                for (variant_id, binding) in variants {
+                    if variant_id.as_u128() != *rig_id {
+                        inactive_roots.insert(binding.root);
+                    }
+                }
+            }
+        }
 
         // exact time of THIS position (never accumulated across frames)
         let t = time_of(position, document.frame_rate)?;
@@ -65,6 +100,8 @@ impl SceneEvaluator {
         let order = traverse(scene);
         let mut worlds: BTreeMap<anim_core::NodeId, crate::hierarchy::Mat3> =
             BTreeMap::new();
+        let mut physical_depths: BTreeMap<anim_core::NodeId, Option<f64>> = BTreeMap::new();
+        let mut culled: BTreeMap<anim_core::NodeId, bool> = BTreeMap::new();
         let mut nodes_out: Vec<EvaluatedNode> = Vec::with_capacity(order.len());
 
         for id in order {
@@ -79,6 +116,16 @@ impl SceneEvaluator {
             let basic = basic_pose(node, &t)?;
             let (asset, cel_delta) = resolve_cel(scene, id, node, basic.cel, &t)?;
             let pose: LocalPose = local_pose(node, &t, cel_delta)?;
+            let is_culled = node
+                .parent
+                .is_some_and(|parent| culled.get(&parent).copied().unwrap_or(false))
+                || inactive_roots.contains(&id);
+            culled.insert(id, is_culled);
+            let physical_depth = pose.physical_depth.or_else(|| {
+                node.parent
+                    .and_then(|parent| physical_depths.get(&parent).copied().flatten())
+            });
+            physical_depths.insert(id, physical_depth);
             let local = pose.transform;
             let world = match node.parent {
                 Some(parent) => {
@@ -111,8 +158,9 @@ impl SceneEvaluator {
                 parent: node.parent,
                 world_transform: world,
                 z,
+                physical_depth,
                 opacity,
-                visible,
+                visible: visible && !is_culled,
                 asset,
             });
         }
@@ -183,6 +231,7 @@ impl SceneEvaluator {
             audio_cues: audio_cues.into(),
             simulation_inputs: simulation_inputs.into(),
             events: event_vec.into(),
+            character_rigs: character_rigs.into(),
         };
 
         // hashes must always be computable on valid snapshots (finite floats

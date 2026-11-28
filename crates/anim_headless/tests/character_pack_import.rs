@@ -194,6 +194,61 @@ fn import_persists_verified_assets_before_atomic_project_save() {
 }
 
 #[test]
+fn omitting_rig_imports_every_rig_on_one_switchable_actor() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let root = directory.path();
+    write_pack(root);
+    add_second_rig(root);
+    let output = root.join("project.anim.json");
+    let result = run_import(root, &output, root, false);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let report = report(&result);
+    assert_eq!(report["rigs"], json!(["side_combat", "rear_3q"]));
+    assert_eq!(report["assets"], 2);
+    assert_eq!(report["objects"], 1);
+
+    let mut document =
+        anim_project::load_document(&output).expect("load multi-rig project");
+    let scene_id = *document.scenes.keys().next().expect("scene id");
+    let scene = document.scenes.get(&scene_id).unwrap();
+    assert_eq!(scene.characters.len(), 1);
+    let owner = *scene.characters.keys().next().unwrap();
+    assert_eq!(scene.character_variants[&owner].len(), 1);
+    let default = &scene.characters[&owner];
+    let variant = scene.character_variants[&owner].values().next().unwrap();
+    let default_art = *default.bindings.keys().next().unwrap();
+    let variant_art = *variant.bindings.keys().next().unwrap();
+    let default_rig_id = default.rig_id;
+    let variant_rig_id = variant.rig_id;
+    let front = anim_scene::SceneEvaluator::evaluate_frame(&document, scene_id, 0).unwrap();
+    assert!(front.nodes.iter().find(|node| node.id == default_art).unwrap().visible);
+    assert!(!front.nodes.iter().find(|node| node.id == variant_art).unwrap().visible);
+    let mut context = anim_sim::SimulationContext::build(document.clone(), scene_id, 0, 4)
+        .expect("compile imported multi-rig actor");
+    let initial = context.initial().expect("solve imported default rig");
+    assert_eq!(initial.character.as_ref().unwrap()[0].rig_id, Some(default_rig_id));
+
+    let selector = document
+        .scenes
+        .get_mut(&scene_id)
+        .unwrap()
+        .nodes
+        .get_mut(&owner)
+        .unwrap()
+        .properties
+        .get_mut(anim_project::property::PROPERTY_CHARACTER_RIG)
+        .unwrap();
+    selector.upsert_key(anim_project::PropertyKey {
+        time: anim_core::Rational::new(1, 24).unwrap(),
+        value: anim_project::PropertyValue::Text(variant_rig_id.to_string()),
+        easing: anim_project::Easing::Step,
+    });
+    let rear = anim_scene::SceneEvaluator::evaluate_frame(&document, scene_id, 1).unwrap();
+    assert!(!rear.nodes.iter().find(|node| node.id == default_art).unwrap().visible);
+    assert!(rear.nodes.iter().find(|node| node.id == variant_art).unwrap().visible);
+}
+
+#[test]
 fn repeated_imports_to_new_locations_are_byte_deterministic() {
     let directory = tempfile::tempdir().expect("tempdir");
     let root = directory.path();

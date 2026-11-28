@@ -82,6 +82,8 @@ fn smoke_frame(aspect: f64) -> anim_render::RenderFrame {
         camera,
         camera_id: None,
         cut: true, // first frame: no valid previous → cut semantics
+        character_rigs: Default::default(),
+        topology_changed: false,
         quality: RenderQuality::Preview,
     }
 }
@@ -184,6 +186,7 @@ fn prop_ribbon_buffers_are_accounted_and_reused() {
             parent: None,
             world_transform: anim_scene::hierarchy::IDENTITY,
             z: 0.0,
+            physical_depth: None,
             opacity: 1.0,
             visible: true,
             asset: None,
@@ -193,6 +196,7 @@ fn prop_ribbon_buffers_are_accounted_and_reused() {
         audio_cues: Vec::new().into(),
         simulation_inputs: Vec::new().into(),
         events: Vec::new().into(),
+        character_rigs: Default::default(),
     };
     let scene_frame = |positions: &[[f64; 3]]| {
         let points = positions

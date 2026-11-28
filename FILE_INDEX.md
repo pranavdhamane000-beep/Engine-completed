@@ -1,6 +1,6 @@
 # FILE INDEX — 2D/2.5D Animation Engine
 
-Last refreshed: 2026-11-25 (WP23 blueprint through Task 25)
+Last refreshed: 2026-11-28 (character-pack pipeline and multi-rig switching)
 Root: Fight animation/animation_engine/
 
 ## TOP-LEVEL
@@ -69,13 +69,14 @@ Directories:
 - `src/save.rs`
 - `src/scene.rs`
 - `src/import/animvis.rs`
-- `src/import/character_pack.rs` — pure deterministic one-rig pack importer returning ProjectDocument, asset objects, binding and key-cel tracks
+- `src/import/character_pack.rs` — pure deterministic single-rig and all-rig pack importers returning ProjectDocument, asset objects, bindings and key-cel tracks
 - `src/import/mod.rs`
 - `src/import/pcm_envelope.rs`
 - `src/import/phonetic_text.rs`
 - `src/import/viseme_csv.rs`
 - `src/schema/actions.rs`
 - `src/schema/character_pack.rs` — shared strict authoring-pack, rig, part, joint, key-cel and trim DTOs
+- `src/schema/character_variant.rs` — multi-rig catalog validation, Step/cut/shot selection and active intervals
 - `src/schema/cel.rs` — general per-art-node cel tables, local transform deltas and validation
 - `src/schema/dialogue.rs`
 - `src/schema/expression_library.rs`
@@ -150,6 +151,8 @@ Directories:
 - `src/steps/mod.rs`
 - `src/steps/vfx_step.rs`
 - `src/stages/action_phase.rs`
+- `src/stages/character.rs` — compiled default/variant rigs, active-only solve, contact interval clipping and replay packets
+- `src/stages/combat.rs`
 - `src/stages/mod.rs`
 
 ### anim_render
@@ -157,7 +160,8 @@ Directories:
 - `src/alpha.rs`
 - `src/camera.rs`
 - `src/device.rs`
-- `src/draw_list.rs`
+- `src/draw_bones.rs` — active character-binding rigid/skinned attachment and face deformation
+- `src/draw_list.rs` — draw extraction, physical depth and rig topology history
 - `src/error.rs`
 - `src/gpu_arena.rs`
 - `src/graph.rs`
@@ -458,16 +462,19 @@ Directories:
 - `extract_pipeline_truth.rs` (production extraction, motion and weighted-mesh history)
 - `face_fade.rs` (GPU full and masked face blends, allocation and non-color ownership)
 - `cel_swapping.rs` (selected asset/transform reach one draw item; face-cel coexistence)
+- `character_variants.rs` (rig culling, topology invalidation, inherited physical depth and active variant attachment)
 - `support/weighted_mesh.rs` (RTX mesh growth refusal, 120-frame reuse, seek/resize, and layer-order tests)
 
 ### anim_scene/tests/
 - `evaluation.rs` (9 tests)
 - `cel_swapping.rs` (Step selection, local delta/parent composition, legacy behavior and missing-index refusal)
+- `character_variants.rs` (active-rig culling, shared actor transform, physical depth inheritance and gated hashes)
 
 ### anim_sim/tests/
 - `cross_process.rs` (1 test)
 - `determinism.rs` (8 tests)
 - `character_replay.rs` (7 tests)
+- `character_variants.rs` (active-only solve, contact reacquisition and gated checkpoint rig identity)
 - `combat_replay.rs` (14 tests)
 - `checkpoint_versions.rs` (6 tests)
 
@@ -487,7 +494,7 @@ Directories:
 
 ### anim_headless/tests/
 - `character_pack.rs` — full-pack CLI pass, deterministic report, schema/semantic negative controls and real Itachi trim/atlas validation
-- `character_pack_import.rs` — persistence CLI success, deterministic repeat, overwrite protection and failure-before-document-publication controls
+- `character_pack_import.rs` — persistence CLI success, all-rig shared-actor import, deterministic repeat, overwrite protection and failure-before-document-publication controls
 - `determinism.rs` (2 tests)
 - `export_pipeline.rs` (31 tests: 30 passed / 1 ignored regeneration test)
 - `rig_pixel.rs` (decoded rigid-attachment pixel proof)
@@ -500,6 +507,7 @@ Directories:
 - `face_persistence.rs` (8 tests)
 - `persistence.rs` (11 tests)
 - `character_schema.rs` (13 tests)
+- `character_variants.rs` (catalog validation, Step/cut/shot selection, intervals and legacy JSON omission)
 - `combat_schema.rs` (10 tests)
 
 ### anim_character/tests/

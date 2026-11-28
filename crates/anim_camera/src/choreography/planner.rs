@@ -849,6 +849,7 @@ fn build_tracks<'a>(
             priority: 0,
             transition_out: Some(ShotTransitionV1::HardCut),
             simulate_when_inactive: false,
+            rig_override: None,
         });
     }
     board.shots.sort_by_key(|shot| (shot.start, shot.id));

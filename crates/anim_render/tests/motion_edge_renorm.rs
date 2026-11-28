@@ -125,6 +125,8 @@ fn motion_blur_drops_out_of_frame_taps_and_renormalizes_weights() {
         camera: CameraMatrices::eval2d(None, f64::from(ASPECT)).expect("camera"),
         camera_id: None,
         cut: false,
+        character_rigs: Default::default(),
+        topology_changed: false,
         quality: RenderQuality::Preview,
     };
     let _scene =

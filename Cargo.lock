@@ -400,6 +400,7 @@ dependencies = [
  "half",
  "pollster",
  "thiserror 2.0.21",
+ "uuid",
  "wgpu",
  "windows 0.62.2",
 ]
@@ -415,6 +416,7 @@ dependencies = [
  "serde",
  "tempfile",
  "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]

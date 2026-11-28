@@ -17,7 +17,8 @@ pub use animvis::{
 };
 pub use character_pack::{
     character_pack_project_id, character_pack_scene_id, import_character_pack,
-    CharacterPackBuild, CharacterPackImportOptions,
+    import_character_pack_rigs, CharacterPackBuild, CharacterPackImportOptions,
+    CharacterPackRigInput,
 };
 pub use pcm_envelope::{envelope_from_pcm, is_flat_envelope, DEFAULT_ENVELOPE_FLOOR};
 pub use phonetic_text::{

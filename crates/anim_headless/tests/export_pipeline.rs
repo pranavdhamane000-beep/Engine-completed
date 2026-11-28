@@ -2326,6 +2326,7 @@ fn authored_camera_cut(document: &mut anim_project::ProjectDocument, at: f64, na
         name: name.into(),
         kind: anim_project::MarkerKind::Cut,
         at: anim_core::FramePos::from_f64(at),
+        rig_override: None,
     });
 }
 
@@ -2390,6 +2391,7 @@ fn two_shot_range_matches_decoded_full_export() {
         priority: 0,
         transition_out,
         simulate_when_inactive: false,
+        rig_override: None,
     };
     document.scenes.values_mut().next().unwrap().shot_board.shots = vec![
         shot(

@@ -104,6 +104,11 @@ pub struct SceneData {
     /// byte-identical (the field is omitted when empty).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub characters: BTreeMap<NodeId, crate::schema::character::CharacterBinding>,
+    /// Additional rig bindings for the same actor. The default remains in
+    /// `characters`; variants are selected without replacing the actor node.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub character_variants:
+        BTreeMap<NodeId, BTreeMap<uuid::Uuid, crate::schema::character::CharacterBinding>>,
     /// Saved combat choreography (blueprint task 10). Optional section
     /// containing weapons, grips, sequences, tracks and proposals.
     /// `serde(default)` keeps pre-feature documents loadable (additive field,
@@ -180,6 +185,8 @@ pub struct SceneMarker {
     pub name: String,
     pub at: FramePos,
     pub kind: MarkerKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rig_override: Option<uuid::Uuid>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -241,6 +248,7 @@ impl SceneData {
             timing: crate::schema::timing::TimingData::new(),
             annotations: crate::schema::annotations::TimingAnnotations::new(),
             characters: BTreeMap::new(),
+            character_variants: BTreeMap::new(),
             combat: crate::schema::combat::CombatData::new(),
             cel_tables: BTreeMap::new(),
         }

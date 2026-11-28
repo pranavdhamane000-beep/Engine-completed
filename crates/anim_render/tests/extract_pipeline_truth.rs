@@ -49,6 +49,7 @@ fn pipeline_inputs() -> (SceneSnapshot, SimulationFrame, PreviousFrameState) {
             parent: None,
             world_transform: [[1.0, 0.0, 2.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
             z: 0.0,
+            physical_depth: None,
             opacity: 1.0,
             visible: true,
             asset: Some(AssetId::from_u128(11)),
@@ -57,6 +58,7 @@ fn pipeline_inputs() -> (SceneSnapshot, SimulationFrame, PreviousFrameState) {
         audio_cues: Arc::from(vec![]),
         simulation_inputs: Arc::from(vec![]),
         events: Arc::from(vec![]),
+        character_rigs: Default::default(),
     };
     let sim = SimulationFrame {
         tick: SimTick(1),

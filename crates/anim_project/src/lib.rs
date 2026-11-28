@@ -29,9 +29,9 @@ pub use anim_core::{
 pub use document::{ProjectDocument, PROJECT_SCHEMA_VERSION};
 pub use import::{
     character_pack_project_id, character_pack_scene_id, cues_from_table, envelope_from_pcm,
-    import_animvis, import_character_pack, viseme_by_name, viseme_name, visemes_from_csv,
-    visemes_from_phonetic_text, CharacterPackBuild, CharacterPackImportOptions,
-    ImportError, VISEME_SET,
+    import_animvis, import_character_pack, import_character_pack_rigs, viseme_by_name,
+    viseme_name, visemes_from_csv, visemes_from_phonetic_text, CharacterPackBuild,
+    CharacterPackImportOptions, CharacterPackRigInput, ImportError, VISEME_SET,
 };
 pub use migrate::migrate_document;
 pub use property::{Easing, PropertyKey, PropertyTrack, PropertyValue};

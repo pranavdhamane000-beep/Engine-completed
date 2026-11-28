@@ -187,6 +187,7 @@ pub fn build_document() -> ProjectDocument {
         name: "cam1".into(),
         at: fp(6),
         kind: anim_project::MarkerKind::Cut,
+        rig_override: None,
     });
     scene.timing.markers.insert(
         MarkerId::from_u64(1),

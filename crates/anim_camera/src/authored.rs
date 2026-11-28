@@ -1230,6 +1230,7 @@ mod tests {
                         duration: Rational::new(3, 1).unwrap(),
                     }),
                     simulate_when_inactive: true,
+                    rig_override: None,
                 },
                 ShotV1 {
                     id: second_id,
@@ -1242,6 +1243,7 @@ mod tests {
                         duration: Rational::new(2, 1).unwrap(),
                     }),
                     simulate_when_inactive: false,
+                    rig_override: None,
                 },
             ],
         };

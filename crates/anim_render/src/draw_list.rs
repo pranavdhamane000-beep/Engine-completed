@@ -85,6 +85,9 @@ pub struct RenderFrame {
     pub camera: CameraMatrices,
     pub camera_id: Option<anim_core::NodeId>,
     pub cut: bool,
+    /// Active multi-rig identities and whether this frame changes topology.
+    pub character_rigs: BTreeMap<anim_core::NodeId, u128>,
+    pub topology_changed: bool,
     pub quality: RenderQuality,
 }
 
@@ -105,6 +108,7 @@ pub struct PreviousFrameState {
     pub viewport_aspect: f64,
     /// Active camera id of the last valid frame (cut detection).
     pub previous_camera_id: Option<anim_core::NodeId>,
+    pub previous_character_rigs: BTreeMap<anim_core::NodeId, u128>,
     /// Last-submitted scene-node world transforms (BTreeMap — the sort
     /// prohibition concerns OUTPUT ORDER; storage stays deterministic).
     pub previous_node_transforms: BTreeMap<anim_core::NodeId, Mat4>,
@@ -119,6 +123,7 @@ impl PreviousFrameState {
             history: HistoryState::fresh(),
             viewport_aspect: 1.0,
             previous_camera_id: None,
+            previous_character_rigs: BTreeMap::new(),
             previous_node_transforms: BTreeMap::new(),
             mesh_scope: None,
             mesh_history: BTreeMap::new(),
@@ -154,6 +159,7 @@ impl PreviousFrameState {
             self.history.cut_serial = self.history.cut_serial.wrapping_add(1);
         }
         self.previous_camera_id = frame.camera_id;
+        self.previous_character_rigs = frame.character_rigs.clone();
         self.previous_node_transforms.clear();
         for item in items.iter().filter(|item| !frame.is_prop_trail(item)) {
             self.previous_node_transforms.insert(item.entity, item.current_transform);
@@ -188,6 +194,7 @@ impl PreviousFrameState {
         vertex_count: usize,
     ) -> Option<&crate::skinning::MeshHistoryEntry> {
         if frame.cut
+            || frame.topology_changed
             || !self.history.valid
             || self.mesh_scope
                 != Some((frame.scene_id, frame.revision, self.history.target_generation))
@@ -227,7 +234,7 @@ pub fn scene_node_transform(
 ) -> Mat4 {
     let mut world = mat4_from_mat3(&node.world_transform);
     if camera.is_some_and(|camera| camera.perspective) {
-        world.w_axis.z = -(node.z as f32);
+        world.w_axis.z = -(node.physical_depth.unwrap_or(node.z) as f32);
     }
     world
 }
@@ -320,7 +327,10 @@ pub fn extract_frame_with_view(
         }
         bodies_by_id.insert(b.id, b);
     }
-    let history_valid = previous.history.valid;
+    let character_rigs = scene.character_rigs.as_ref().clone();
+    let topology_changed =
+        previous.history.valid && previous.previous_character_rigs != character_rigs;
+    let history_valid = previous.history.valid && !topology_changed;
     let prop_transforms: BTreeMap<_, _> = sim
         .combat
         .iter()
@@ -480,7 +490,7 @@ pub fn extract_frame_with_view(
         position: scene.position,
         camera_post: authored.and_then(crate::camera::CameraView::camera_post).map(
             |mut sample| {
-                sample.optics.motion_history_valid &= previous.history.valid && !cut;
+                sample.optics.motion_history_valid &= history_valid && !cut;
                 sample
             },
         ),
@@ -499,6 +509,8 @@ pub fn extract_frame_with_view(
         },
         camera_id: active_id,
         cut,
+        character_rigs,
+        topology_changed,
         quality,
     })
 }
@@ -551,7 +563,7 @@ pub fn extract_project_frame_for_view(
     )?;
     crate::draw_bones::apply_scene_character_pose(
         &mut frame,
-        &scene.characters,
+        scene,
         snapshot,
         sim,
         previous,
@@ -569,7 +581,7 @@ fn validate_node_finiteness(node: &EvaluatedNode) -> RenderResult<()> {
             }
         }
     }
-    if !node.z.is_finite() {
+    if !node.z.is_finite() || node.physical_depth.is_some_and(|depth| !depth.is_finite()) {
         return Err(RenderError::NaNTransform(node.id.to_string(), 0));
     }
     if !node.opacity.is_finite() || !(0.0..=1.0).contains(&node.opacity) {
@@ -637,6 +649,7 @@ mod tests {
             parent: None,
             world_transform: IDENTITY,
             z,
+            physical_depth: None,
             opacity,
             visible,
             asset: if with_asset { Some(AssetId::from_u128(1)) } else { None },
@@ -657,6 +670,7 @@ mod tests {
             audio_cues: Vec::new().into(),
             simulation_inputs: Vec::new().into(),
             events: Vec::new().into(),
+            character_rigs: Default::default(),
         }
     }
 

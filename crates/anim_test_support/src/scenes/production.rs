@@ -11,8 +11,8 @@
 
 use anim_assets::{AssetKind, AssetManifestEntry, AssetStore};
 use anim_core::{
-    AssetId, EmitterSettings, EventDefinitionId, FramePos, FrameRate, NodeId, Rational, SceneId,
-    SpringEdge, SpringEdgeId,
+    AssetId, EmitterSettings, EventDefinitionId, FramePos, FrameRate, NodeId, Rational,
+    SceneId, SpringEdge, SpringEdgeId,
 };
 use anim_project::schema::camera::{
     AuthoredCamera, CameraKey, ProjectionMode, ShotTransitionV1, ShotV1,
@@ -24,8 +24,8 @@ use anim_project::schema::character::{
 use anim_project::schema::combat::{
     WireActionRecord, WireArcKey, WireAttachState, WireAttackerPoint, WireCombatSequence,
     WireContactMarker, WireGripDefinition, WireLocalTransform, WireParticipant,
-    WireReactionEvent, WireReactionKind, WireReactionMotion, WireTargetPoint, WireTrailSpec,
-    WireWeapon, WireWeaponAction, WireWeaponAnchor, WireWeaponTrack,
+    WireReactionEvent, WireReactionKind, WireReactionMotion, WireTargetPoint,
+    WireTrailSpec, WireWeapon, WireWeaponAction, WireWeaponAnchor, WireWeaponTrack,
 };
 use anim_project::schema::face_override::{
     CelRef, DeformMask, FaceCelBlend, FaceCelLayer, FaceCelOverride, FaceKey, OverrideId,
@@ -34,8 +34,8 @@ use anim_project::schema::face_rig::{
     FaceChannel, FaceChannelId, FaceRig, FaceRigId, FaceZone, FACE_RIG_VERSION,
 };
 use anim_project::{
-    Easing, EventDefinition, EventKind, NodeData, ProjectDocument, PropertyKey, PropertyTrack,
-    PropertyValue, SceneData,
+    Easing, EventDefinition, EventKind, NodeData, ProjectDocument, PropertyKey,
+    PropertyTrack, PropertyValue, SceneData,
 };
 use std::collections::BTreeMap;
 use std::io::Cursor;
@@ -76,8 +76,9 @@ fn tone_wav_48k(duration_ms: u32, freq_hz: f32, amp: f32) -> Vec<u8> {
         for i in 0..total {
             let t = i as f32 / 48_000.0;
             let env = 1.0 - (i as f32 / total as f32);
-            let sample = ((2.0 * std::f32::consts::PI * freq_hz * t).sin() * amp * env * 32767.0)
-                as i16;
+            let sample =
+                ((2.0 * std::f32::consts::PI * freq_hz * t).sin() * amp * env * 32767.0)
+                    as i16;
             writer.write_sample(sample).expect("left");
             writer.write_sample(sample).expect("right");
         }
@@ -596,11 +597,21 @@ fn build_two_character_exchange(dir: &Path) -> Result<(), String> {
     let prop_b = NodeId::from_u128(0x2802_0403);
     scene.nodes.insert(
         prop_a,
-        NodeData { name: "gauntlet_a".into(), parent: Some(owner_a), asset: None, properties: Default::default() },
+        NodeData {
+            name: "gauntlet_a".into(),
+            parent: Some(owner_a),
+            asset: None,
+            properties: Default::default(),
+        },
     );
     scene.nodes.insert(
         prop_b,
-        NodeData { name: "guard_b".into(), parent: Some(owner_b), asset: None, properties: Default::default() },
+        NodeData {
+            name: "guard_b".into(),
+            parent: Some(owner_b),
+            asset: None,
+            properties: Default::default(),
+        },
     );
     scene.combat.weapons.insert(
         w_a,
@@ -610,7 +621,14 @@ fn build_two_character_exchange(dir: &Path) -> Result<(), String> {
             owner: part_a,
             anchors: Vec::new(),
             collision: Vec::new(),
-            trail: WireTrailSpec { enabled: false, width: 0.1, fade: 0.9, max_points: 4, clear_on_detach: true, break_distance: None },
+            trail: WireTrailSpec {
+                enabled: false,
+                width: 0.1,
+                fade: 0.9,
+                max_points: 4,
+                clear_on_detach: true,
+                break_distance: None,
+            },
             tip: [1.0, 0.0],
         },
     );
@@ -622,7 +640,14 @@ fn build_two_character_exchange(dir: &Path) -> Result<(), String> {
             owner: part_b,
             anchors: Vec::new(),
             collision: Vec::new(),
-            trail: WireTrailSpec { enabled: false, width: 0.1, fade: 0.9, max_points: 4, clear_on_detach: true, break_distance: None },
+            trail: WireTrailSpec {
+                enabled: false,
+                width: 0.1,
+                fade: 0.9,
+                max_points: 4,
+                clear_on_detach: true,
+                break_distance: None,
+            },
             tip: [-1.0, 0.0],
         },
     );
@@ -668,8 +693,16 @@ fn build_two_character_exchange(dir: &Path) -> Result<(), String> {
         WireContactMarker {
             id: contact_id,
             at: FramePos::from_f64(18.0),
-            attacker: WireAttackerPoint { weapon: w_a, bone: bone_a.0, position: [0.5, 0.0] },
-            target: WireTargetPoint { participant: part_b, bone: bone_b.0, position: [1.5, 0.0] },
+            attacker: WireAttackerPoint {
+                weapon: w_a,
+                bone: bone_a.0,
+                position: [0.5, 0.0],
+            },
+            target: WireTargetPoint {
+                participant: part_b,
+                bone: bone_b.0,
+                position: [1.5, 0.0],
+            },
             duration: Rational::new(4, 1).unwrap(),
             reaction: Some(WireReactionEvent {
                 target: bone_b.0,
@@ -838,6 +871,7 @@ fn build_cinematic_reaction(dir: &Path) -> Result<(), String> {
                 duration: Rational::new(8, 1).unwrap(),
             }),
             simulate_when_inactive: false,
+            rig_override: None,
         },
         ShotV1 {
             id: Uuid::from_u128(0x2804_0111),
@@ -847,6 +881,7 @@ fn build_cinematic_reaction(dir: &Path) -> Result<(), String> {
             priority: 0,
             transition_out: None,
             simulate_when_inactive: true,
+            rig_override: None,
         },
     ];
 

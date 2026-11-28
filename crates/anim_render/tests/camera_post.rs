@@ -111,6 +111,8 @@ fn frame(items: Vec<DrawItem>) -> RenderFrame {
         },
         camera_id: Some(NodeId::from_u128(90)),
         cut: false,
+        character_rigs: BTreeMap::new(),
+        topology_changed: false,
         quality: RenderQuality::Preview,
     }
 }

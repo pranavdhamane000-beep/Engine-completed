@@ -314,11 +314,18 @@ pub fn validate_pack(pack: &Path) -> Result<ValidationReport> {
     Ok(validation.finish())
 }
 
+pub(crate) struct LoadedCharacterRig {
+    pub rig: CharacterPackRig,
+    pub master: CharacterPackMasterSpec,
+    pub trim: CharacterPackTrimTable,
+}
+
 pub(crate) struct LoadedCharacterPack {
     pub manifest: CharacterPackManifest,
     pub rig: CharacterPackRig,
     pub master: CharacterPackMasterSpec,
     pub trim: CharacterPackTrimTable,
+    pub rigs: Vec<LoadedCharacterRig>,
     pub asset_bytes: BTreeMap<String, Vec<u8>>,
     pub input_paths: BTreeSet<PathBuf>,
 }
@@ -370,6 +377,17 @@ pub(crate) fn load_character_pack(
         .get(selected)
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("rig '{selected}' is absent from pack manifest"))?;
+    let rigs = manifest
+        .rigs
+        .iter()
+        .map(|entry| {
+            let (rig, master, trim) =
+                rig_data.get(&entry.rig_id).cloned().ok_or_else(|| {
+                    anyhow::anyhow!("rig '{}' is absent from pack manifest", entry.rig_id)
+                })?;
+            Ok(LoadedCharacterRig { rig, master, trim })
+        })
+        .collect::<Result<Vec<_>, anyhow::Error>>()?;
 
     let temporary =
         tempfile::tempdir().context("create character-pack validation snapshot")?;
@@ -386,7 +404,7 @@ pub(crate) fn load_character_pack(
     if !report.passed() {
         bail!("character-pack validation failed: {}", report.errors.join("; "));
     }
-    Ok(LoadedCharacterPack { manifest, rig, master, trim, asset_bytes, input_paths })
+    Ok(LoadedCharacterPack { manifest, rig, master, trim, rigs, asset_bytes, input_paths })
 }
 
 fn read_snapshot_file(

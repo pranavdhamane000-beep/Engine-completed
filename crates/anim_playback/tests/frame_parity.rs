@@ -61,6 +61,7 @@ fn fixture(simulate_when_inactive: bool) -> (ProjectDocument, SceneId) {
         priority: 0,
         transition_out,
         simulate_when_inactive,
+        rig_override: None,
     };
     scene.shot_board.shots = vec![
         shot(
@@ -316,6 +317,7 @@ fn planning_reads_future_scene_samples_and_publishes_a_playable_protected_shot()
         name: "camera".into(),
         at: cut,
         kind: MarkerKind::Cut,
+        rig_override: None,
     });
     let frame = FramePos::from_f64;
     let aspect = Rational::new(16, 9).unwrap();
@@ -374,7 +376,6 @@ fn planning_reads_future_scene_samples_and_publishes_a_playable_protected_shot()
         anim_camera::authored::sample_authored_camera(camera, frame(5.0), aspect).unwrap();
     assert_eq!(after.outgoing.frame.camera.current_view_proj, authored.view_proj);
 }
-
 
 // ── Task 26: revision-safe caching and document-driven preview ──────────
 
@@ -441,7 +442,8 @@ fn pause_plus_five_redraws_consumes_zero_extra_solver_ticks() {
     for redraw in 0..5 {
         let recipe = session.assemble(4).unwrap();
         assert_eq!(
-            session.state().tick, tick_after_play,
+            session.state().tick,
+            tick_after_play,
             "redraw {redraw}: solver tick advanced",
         );
         assert_eq!(
@@ -537,8 +539,7 @@ fn undo_camera_edit_while_paused_restores_prior_inputs() {
     }
     let edited_recipe = edited_session.assemble(3).unwrap();
     assert_ne!(
-        edited_recipe.outgoing.frame.camera.current_view_proj,
-        original_camera,
+        edited_recipe.outgoing.frame.camera.current_view_proj, original_camera,
         "edit must change the camera matrices",
     );
 
@@ -554,8 +555,7 @@ fn undo_camera_edit_while_paused_restores_prior_inputs() {
     }
     let undone_recipe = undone.assemble(3).unwrap();
     assert_eq!(
-        undone_recipe.outgoing.frame.camera.current_view_proj,
-        original_camera,
+        undone_recipe.outgoing.frame.camera.current_view_proj, original_camera,
         "undo must restore the original camera matrices",
     );
 }
@@ -597,11 +597,13 @@ fn quality_change_preserves_camera_matrices() {
 fn size_change_affects_projection() {
     let (project, scene) = fixture(false);
 
-    let mut wide = playback(&project, scene, RenderQuality::Preview, Rational::new(16, 9).unwrap());
+    let mut wide =
+        playback(&project, scene, RenderQuality::Preview, Rational::new(16, 9).unwrap());
     wide.warm_to(0).unwrap();
     let wide_recipe = wide.assemble(0).unwrap();
 
-    let mut tall = playback(&project, scene, RenderQuality::Preview, Rational::new(4, 3).unwrap());
+    let mut tall =
+        playback(&project, scene, RenderQuality::Preview, Rational::new(4, 3).unwrap());
     tall.warm_to(0).unwrap();
     let tall_recipe = tall.assemble(0).unwrap();
 

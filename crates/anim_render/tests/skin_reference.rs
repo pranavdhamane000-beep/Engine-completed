@@ -346,6 +346,8 @@ fn frame_with_mesh(key: MeshKey, mesh: anim_render::skinning::MeshGeometry) -> R
         camera: CameraMatrices::eval2d(None, 16.0 / 9.0).unwrap(),
         camera_id: None,
         cut: false,
+        character_rigs: BTreeMap::new(),
+        topology_changed: false,
         quality: RenderQuality::Preview,
     }
 }

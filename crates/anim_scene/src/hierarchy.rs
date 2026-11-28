@@ -38,9 +38,9 @@ pub fn mat_apply(m: &Mat3, x: f64, y: f64) -> (f64, f64) {
 }
 
 pub use anim_project::property::{
-    PROPERTY_CAMERA, PROPERTY_CAMERA_ZOOM, PROPERTY_OPACITY, PROPERTY_ROTATION,
-    PROPERTY_SCALE_X, PROPERTY_SCALE_Y, PROPERTY_TRANSLATION_X, PROPERTY_TRANSLATION_Y,
-    PROPERTY_VISIBLE, PROPERTY_Z,
+    PROPERTY_CAMERA, PROPERTY_CAMERA_ZOOM, PROPERTY_OPACITY, PROPERTY_PHYSICAL_DEPTH,
+    PROPERTY_ROTATION, PROPERTY_SCALE_X, PROPERTY_SCALE_Y, PROPERTY_TRANSLATION_X,
+    PROPERTY_TRANSLATION_Y, PROPERTY_VISIBLE, PROPERTY_Z,
 };
 
 /// A canonical float property read from the node's track (defaults per
@@ -69,6 +69,17 @@ pub(crate) fn float_property(
             "property '{name}': expected Float, found {other:?}"
         ))),
     }
+}
+
+pub(crate) fn optional_float_property(
+    node: &NodeData,
+    name: &str,
+    t: &Rational,
+) -> SceneResult<Option<f64>> {
+    if !node.properties.contains_key(name) {
+        return Ok(None);
+    }
+    float_property(node, name, 0.0, t).map(Some)
 }
 
 pub(crate) fn bool_property(
@@ -185,6 +196,7 @@ pub(crate) fn traverse(scene: &SceneData) -> Vec<NodeId> {
 pub(crate) struct LocalPose {
     pub transform: Mat3,
     pub z: f64,
+    pub physical_depth: Option<f64>,
     pub opacity: f64,
     pub visible: bool,
 }
@@ -196,6 +208,7 @@ pub(crate) fn local_pose(
 ) -> SceneResult<LocalPose> {
     let transform = local_transform(node, t, cel_delta)?;
     let z = float_property(node, PROPERTY_Z, 0.0, t)?;
+    let physical_depth = optional_float_property(node, PROPERTY_PHYSICAL_DEPTH, t)?;
     // Authored opacity must lie in [0, 1]. The pre-fix clamp rewrote
     // out-of-range values here, so draw_list.rs's InvalidOpacity
     // refusal could never fire — silent clamping defeated the
@@ -208,7 +221,7 @@ pub(crate) fn local_pose(
         });
     }
     let visible = bool_property(node, PROPERTY_VISIBLE, true, t)?;
-    Ok(LocalPose { transform, z, opacity, visible })
+    Ok(LocalPose { transform, z, physical_depth, opacity, visible })
 }
 
 /// Unique-ID + parent validation entry (spec §13.5 step 1). Unique IDs are

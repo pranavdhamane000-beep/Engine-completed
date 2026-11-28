@@ -88,6 +88,8 @@ fn frame(items: Vec<DrawItem>) -> RenderFrame {
         },
         camera_id: None,
         cut: false,
+        character_rigs: Default::default(),
+        topology_changed: false,
         quality: RenderQuality::Preview,
     }
 }

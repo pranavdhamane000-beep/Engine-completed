@@ -1,8 +1,8 @@
 # Character Asset Specification
 
-- **Revision:** 2
-- **Date:** 2026-11-27
-- **Engine baseline:** `7bc2aca`
+- **Revision:** 2.5
+- **Date:** 2026-11-28
+- **Engine baseline:** `eea4828`
 - **Scope:** Character-pack authoring, validation and export for `animation_engine`. Engine features marked **Missing** or **Partial** in §9 are requirements, not current capabilities.
 
 The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are normative.
@@ -73,7 +73,7 @@ character_name/
 | `joint_limits` | `min_deg`/`max_deg` per part, within `[-180, 180]`, used by the bend QA sweep. |
 | `key_cels` | `target`, `asset`, `start_frame` and `end_frame`; half-open `[start, end)` ranges. |
 
-The pack manifest and rig manifests are authoring-side contracts. The pure importer now consumes their shared Rust DTOs and returns a validated `ProjectDocument` plus content-addressed asset objects. It imports one selected rig, the neutral member of each swap group, and dimension-compatible key cels; it does not yet persist raw pack metadata, map face swaps, invent IK/contact spans, switch multiple rigs, or write files.
+The pack manifest and rig manifests are authoring-side contracts. The pure importer consumes their shared Rust DTOs and returns a validated `ProjectDocument` plus content-addressed asset objects. `import_character_pack` imports one selected rig; `import_character_pack_rigs` imports the complete catalog onto one shared actor, with the manifest default in `SceneData.characters` and the remaining bindings in `SceneData.character_variants`. Both paths import the neutral member of each swap group and dimension-compatible key cels. They do not persist raw pack metadata, map face swaps, invent IK/contact spans, or write files.
 
 ---
 
@@ -198,14 +198,15 @@ Every `master_spec.json` part MUST also contain `parent`, `length_px`, `z`, opti
 | Parent, pivot and joint limits | Scene hierarchy, `CharacterBone`, IK chains |
 | Trim, offset and scale | Artwork `NodeData` transform tracks |
 | Image asset | Asset manifest and `NodeData.asset` |
-| `z` | Scene layer order; see the depth warning below |
+| `z` | Painter layer order only |
+| Optional `physical_depth` | Inherited perspective depth; independent of `z` |
 | Heel/toe contact pixels | `SocketSpec.local` and `ContactSpan.pin` in world units |
 | Close-up face overrides | Existing `FaceData` cel library and overrides |
 | Simple eyes/brows/mouth art swaps | General `SceneData.cel_tables` on the face-part art node |
 | Body swaps | `SceneData.cel_tables` with one selected asset and local transform delta |
 | Timed key cels | Mutually exclusive visible sibling nodes with half-open ranges |
 
-**Depth warning:** The current scene `z` value controls both painter order and perspective depth. Until §9.5 separates these channels, do not animate `z` for toward/away locomotion in a layered character; doing so can reorder limbs.
+**Depth contract:** `z` controls painter order only. An optional finite Float `physical_depth` controls perspective depth and is inherited from the nearest ancestor that authors it; nodes without the property keep `None` in the snapshot and retain legacy depth behavior. Toward/away locomotion MUST animate `physical_depth`, not `z`, so limb layering remains stable.
 
 ### 6.4 Import validation
 
@@ -213,9 +214,9 @@ The importer MUST reject unknown schema fields, duplicate names, missing parents
 
 ### 6.5 Pure importer boundary
 
-`anim_project::import_character_pack` accepts the parsed manifest, selected rig, master spec, trim table, asset-byte map and explicit project/scene/frame-rate options. It returns `CharacterPackBuild` containing the validated document, deduplicated asset objects, document hash, owner/root node ids and any skipped variants. Swap-group variants are no longer skipped: they become entries in the neutral art node's cel table.
+`anim_project::import_character_pack` accepts the parsed manifest, one rig, master spec, trim table, asset-byte map and explicit project/scene/frame-rate options. `anim_project::import_character_pack_rigs` accepts the complete manifest catalog and requires exactly those rigs. Both return `CharacterPackBuild` containing the validated document, deduplicated asset objects, document hash, owner/root node ids and imported rig names. Swap-group variants become entries in the neutral art node's cel table.
 
-The importer uses deterministic semantic ids, preserves authored `z`, converts degrees/radians with `rotation_sign`, creates a synthetic fixed root plus one joint per canonical part, and authors `Step` visibility tracks for key cels. Whole-character key cels use the master canvas; part key cels must match the exact named target variant's trim dimensions and are registered with that variant's pivot. The `import-character-pack` CLI is the persistence adapter: `--asset-root` must be the output document's parent so normal consumers can resolve the store. It validates a temporary mirror of one byte snapshot covering every rig, packs the imported manifest with its real deterministic asset ids, commits and verifies immutable asset objects, then publishes the document with atomic no-replace semantics unless `--overwrite` was explicitly supplied.
+The importer uses deterministic semantic ids, preserves authored `z`, converts degrees/radians with `rotation_sign`, creates a synthetic fixed root plus one joint per canonical part, and authors `Step` visibility tracks for key cels. Whole-character key cels use the master canvas; part key cels must match the exact named target variant's trim dimensions and are registered with that variant's pivot. Multi-rig import keeps one owner transform, aligns each variant root to its own ground metric, and authors the default `character_rig` Text selector. The `import-character-pack` CLI imports every rig when `--rig` is omitted and one rig when it is supplied. `--asset-root` must be the output document's parent. The CLI validates a temporary mirror of one byte snapshot covering every rig, packs the imported manifest with its real deterministic asset ids, commits and verifies immutable asset objects, then publishes the document with atomic no-replace semantics unless `--overwrite` was explicitly supplied.
 
 ---
 
@@ -269,6 +270,8 @@ Use `Step` for holds and hard snaps. Use `Smooth` for arcs and settles. Bezier e
 | 7 | Swap exclusivity | Exactly one member per swap group per frame; all ranges are complementary; no missing asset or double-visible frame. | Character artist + technical animator |
 | 8 | Import round-trip | Save/reopen preserves ids, pivots, trims, contacts and asset references; repeated builds are byte-identical. | Tools/render engineer |
 | 9 | Visual review | Named reviewer approves turnaround, neutral, five key action poses, joint bends, expressions and close-up at 100% and 200%. | Art director or producer |
+| 10 | Rig switch | Shared actor transform is unchanged within `1e-6`; only the selected rig's art draws; cold and sought evaluation agree; contacts reacquire at each active interval. | Technical animator + render engineer |
+| 11 | Depth separation | Changing `physical_depth` changes perspective scale without changing painter `z` order; inherited depth survives save/reopen. | Render engineer |
 
 Technical QA does not certify anime-quality. The visual review in check 9 is mandatory before production approval.
 
@@ -280,7 +283,7 @@ cargo run -p anim_headless --bin anim_headless -- validate-character-pack --trim
 cargo run -p anim_headless --bin anim_headless -- import-character-pack --pack .\path\to\character_pack --output .\imported\project.anim.json --asset-root .\imported
 ```
 
-The first command performs full pack validation. The second is a migration check for existing trim tables and certifies asset integrity only; hierarchy, joint, swap, key-cel, reference and framing checks are reported as skipped. The third validates and imports one rig, writes content-addressed assets, verifies them, and only then atomically saves the project; `--overwrite` is required to replace an existing document. Semantic validation failures print deterministic JSON; malformed JSON, unreadable files and escaping paths exit with a typed CLI error instead. Validation writes no files.
+The first command performs full pack validation. The second is a migration check for existing trim tables and certifies asset integrity only; hierarchy, joint, swap, key-cel, reference and framing checks are reported as skipped. The third validates and imports every catalog rig onto one shared actor, writes content-addressed assets, verifies them, and only then atomically saves the project; pass `--rig <id>` to import only that rig, and `--overwrite` to replace an existing document. Semantic validation failures print deterministic JSON; malformed JSON, unreadable files and escaping paths exit with a typed CLI error instead. Validation writes no files.
 
 ---
 
@@ -291,13 +294,13 @@ The first command performs full pack validation. The second is a migration check
 | Capability | Status |
 |---|---|
 | Textured artwork atlas | Implemented; one project-wide `4096 × 4096` shelf atlas |
-| Character-pack importer | Implemented as a pure one-rig builder plus `import-character-pack` persistence CLI; multi-rig catalog remains open |
+| Character-pack importer | Implemented as pure single-rig and all-rig builders plus `import-character-pack` persistence CLI |
 | General `PROPERTY_CEL` consumer | Implemented; scene cel tables resolve asset and local transform deltas into `EvaluatedNode`/`DrawItem` |
 | Face-cel replacement and culling | Implemented as a dedicated project-level face path |
 | Property easing | `Linear`, `Step`, `Smooth`; no Bezier payload |
 | Character skinning | Weighted 2D linear-blend implemented; no FFD or morph targets |
-| Perspective projection and depth | Implemented |
-| Multi-angle rig switching | Missing; one `CharacterBinding` hierarchy per character owner |
+| Perspective projection and depth | Implemented; optional inherited `physical_depth` is independent of painter `z` |
+| Multi-angle rig switching | Implemented; default plus variant bindings, Step/cut selection, active-only simulation and render topology invalidation |
 
 ### 9.1 General per-part cel swapping — Implemented
 
@@ -336,24 +339,23 @@ If implemented, define finite handles, `0 ≤ x1,x2 ≤ 1`, an overshoot policy,
 
 **Acceptance:** At `90°` and `135°`, joint width stays within ±10% of rest, no triangle flips, CPU/GPU positions agree within `1e-4`, UV registration is preserved and previous-frame geometry matches the displayed topology.
 
-### 9.5 Multi-angle rig switching — Missing; perspective scaling already exists
+### 9.5 Multi-angle rig switching — Implemented
 
-**Current gap:** A character has one static bone/art hierarchy. Perspective cameras already provide depth scaling.
+`SceneData.characters` retains the default `CharacterBinding`. `SceneData.character_variants` maps the same owner to additional rig UUIDs and bindings. Every variant root MUST be a direct child of the shared actor, and pivot/art ownership MUST be unique across the catalog. The optional owner property `character_rig` is a Text UUID track with `Step` easing. Cut markers and shot-board entries may carry `rig_override`; the latest event wins and an override wins a same-time tie with a Step key. Crossfade/wipe boundaries may not switch rigs.
 
-**Required upgrade:**
+Evaluation resolves one pure active-rig map, keeps every pivot available for simulation, and culls inactive rig-root subtrees. The actor node and its world transform are never replaced. Simulation compiles every binding but solves one rig per owner, clips contact spans to active-rig intervals, and reacquires pins at each interval start. `CharacterFrame.rig_id` and the `0xF4` checkpoint extension are present only for multi-rig actors, preserving legacy checkpoint bytes.
 
-* Add a rig-variant catalog and an explicit selection property or cut-time selector.
-* Preserve character world position and facing across a switch; reset or reacquire IK contacts and invalidate motion history intentionally.
-* Resolve the incoming rig's assets before the first visible frame.
-* Separate `layer_order` from physical `depth` before using Z-driven locomotion on layered characters.
+Rendering compares active rig identities with the previous successful submission and publishes `topology_changed`. A switch disables velocity and previous-mesh history for that frame; the next frame starts from the newly submitted topology. Rigid and skinned attachments use only the active binding. Optional `physical_depth` is inherited separately from painter `z`; snapshot hash extensions `0xD1`/`0xD2` are omitted when unused, preserving legacy snapshot hashes.
 
-**Acceptance:** Root position is unchanged within `1e-6` world units across the switch; no stale part draws; the first new-rig frame matches its standalone reference within two screen pixels; seeking is deterministic; near/far perspective scaling is visibly proportional to depth.
+Face targets/parts and combat participants on multi-rig actors are rejected until per-rig face binding and combat reaction mapping are defined. The all-rig importer resolves every asset before publication, so the incoming rig has no lazy asset-load gap.
+
+**Acceptance covered by regression tests:** exact Step/cut/shot selection; shared actor transform preservation; inactive-art culling; active-only solve; contact clip/reacquisition; gated checkpoint identity; topology/velocity invalidation; active variant attachment; inherited perspective depth independent of painter order; deterministic all-rig import and persistence. The two-screen-pixel standalone comparison remains a visual acceptance task, not a claim made by these technical tests.
 
 ### Recommended implementation order
 
 1. **Complete:** read-only validator, pure one-rig importer, persistence CLI, straight-alpha enforcement and the §8 QA gates.
 2. **Complete:** general cel swapping with shared face-cel ordering and deterministic transform deltas.
-3. Multi-angle rig switching and layer/depth separation.
+3. **Complete:** multi-angle rig switching and layer/depth separation.
 4. Atlas paging or multiple bindings when measured asset sets exceed one atlas.
 5. Optional Bezier shaping, then FFD/morph deformation after the rig/cel workflow is stable.
 
@@ -367,3 +369,4 @@ If implemented, define finite handles, `0 ≤ x1,x2 ≤ 1`, an overshoot policy,
 * **v2.2 (2026-11-27):** Added shared pack DTOs and the pure deterministic one-rig importer with assets, joints, art, binding, neutral swap selection and key-cel visibility tracks. Bumped pack/master schema to v2 for explicit bone lengths and persistent-part semantics.
 * **v2.3 (2026-11-27):** Added the `import-character-pack` persistence CLI with deterministic ids, asset-first transactional writes, verification, overwrite protection and atomic project save.
 * **v2.4 (2026-11-27):** Implemented general scene cel tables, Step-only asset/transform resolution, importer swap-group tables, validation, and face-cel coexistence.
+* **v2.5 (2026-11-28):** Implemented all-rig import, deterministic Step/cut/shot rig selection, inactive-art culling, active-only simulation with contact reacquisition, gated checkpoint identity, render topology invalidation, and inherited physical depth independent of painter order.

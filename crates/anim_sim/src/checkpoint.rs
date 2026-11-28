@@ -260,6 +260,25 @@ pub fn encode_state(state: &SimState) -> Vec<u8> {
         }
     }
 
+    if state
+        .character
+        .as_ref()
+        .is_some_and(|frames| frames.iter().any(|frame| frame.rig_id.is_some()))
+    {
+        buf.push(0xF4);
+        let identified: Vec<_> = state
+            .character
+            .iter()
+            .flatten()
+            .filter_map(|frame| frame.rig_id.map(|rig| (frame.owner, rig)))
+            .collect();
+        buf.extend_from_slice(&(identified.len() as u32).to_le_bytes());
+        for (owner, rig) in identified {
+            buf.extend_from_slice(&owner.0.as_u128().to_le_bytes());
+            buf.extend_from_slice(&rig.as_u128().to_le_bytes());
+        }
+    }
+
     if let Some(frame) = &state.combat {
         buf.push(0xF3);
         encode_combat(&mut buf, frame);

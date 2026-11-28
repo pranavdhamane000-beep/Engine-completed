@@ -1,6 +1,6 @@
 use crate::property::{
-    PROPERTY_SCALE_X, PROPERTY_SCALE_Y, PROPERTY_TRANSLATION_X, PROPERTY_TRANSLATION_Y,
-    PROPERTY_VISIBLE, PROPERTY_Z,
+    PROPERTY_CHARACTER_RIG, PROPERTY_SCALE_X, PROPERTY_SCALE_Y, PROPERTY_TRANSLATION_X,
+    PROPERTY_TRANSLATION_Y, PROPERTY_VISIBLE, PROPERTY_Z,
 };
 use crate::schema::character::{
     ArtBinding, BoneRest, CharacterBinding, CharacterBone, WireJointLimit,
@@ -43,7 +43,15 @@ pub struct CharacterPackBuild {
     pub owner_node: NodeId,
     pub rig_root_node: NodeId,
     pub imported_rig: String,
+    pub imported_rigs: Vec<String>,
     pub skipped_variants: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct CharacterPackRigInput<'a> {
+    pub rig: &'a CharacterPackRig,
+    pub master: &'a CharacterPackMasterSpec,
+    pub trim: &'a CharacterPackTrimTable,
 }
 
 pub fn character_pack_project_id(character_id: &str, rig_id: &str) -> ProjectId {
@@ -426,8 +434,200 @@ pub fn import_character_pack(
         owner_node,
         rig_root_node,
         imported_rig: rig.rig_id.clone(),
+        imported_rigs: vec![rig.rig_id.clone()],
         skipped_variants: canonical.skipped_variants.clone(),
     })
+}
+
+pub fn import_character_pack_rigs(
+    manifest: &CharacterPackManifest,
+    rigs: &[CharacterPackRigInput<'_>],
+    asset_bytes: &BTreeMap<String, Vec<u8>>,
+    options: CharacterPackImportOptions,
+) -> ProjectResult<CharacterPackBuild> {
+    if rigs.is_empty() {
+        return Err(validation("character pack contains no rigs"));
+    }
+    if options.rig_id.is_some() {
+        return Err(validation("all-rig import does not accept a single-rig selector"));
+    }
+    let mut supplied = BTreeMap::new();
+    for input in rigs {
+        if supplied.insert(input.rig.rig_id.as_str(), *input).is_some() {
+            return Err(validation(format!(
+                "duplicate supplied rig '{}'",
+                input.rig.rig_id
+            )));
+        }
+    }
+    let mut expected: Vec<_> = manifest.rigs.iter().collect();
+    expected.sort_by(|a, b| a.rig_id.cmp(&b.rig_id));
+    if expected.len() != supplied.len()
+        || expected.iter().any(|rig| !supplied.contains_key(rig.rig_id.as_str()))
+    {
+        return Err(validation(
+            "all-rig import requires exactly the rigs listed in pack.json",
+        ));
+    }
+    if rigs.len() == 1 {
+        return import_character_pack(
+            manifest,
+            rigs[0].rig,
+            rigs[0].master,
+            rigs[0].trim,
+            asset_bytes,
+            options,
+        );
+    }
+
+    let default_entry = manifest
+        .rigs
+        .iter()
+        .find(|rig| rig.rig_id == manifest.default_rig)
+        .ok_or_else(|| validation("pack default rig is absent from manifest"))?;
+    let default_input = supplied
+        .get(default_entry.rig_id.as_str())
+        .copied()
+        .ok_or_else(|| validation("pack default rig was not supplied"))?;
+    let mut ordered = vec![default_input];
+    ordered.extend(
+        expected
+            .iter()
+            .filter(|rig| rig.rig_id != manifest.default_rig)
+            .map(|rig| *supplied.get(rig.rig_id.as_str()).expect("supplied rig checked")),
+    );
+
+    let mut build_options = options.clone();
+    build_options.scene_name = Some(
+        options
+            .scene_name
+            .clone()
+            .unwrap_or_else(|| format!("{} / multi-rig", manifest.character_id)),
+    );
+    build_options.rig_id = Some(default_input.rig.rig_id.clone());
+    let mut base = import_character_pack(
+        manifest,
+        default_input.rig,
+        default_input.master,
+        default_input.trim,
+        asset_bytes,
+        build_options.clone(),
+    )?;
+    let base_owner_y = owner_translation_y(&base.document, base.owner_node)?;
+    let scene_id = options.scene_id;
+    let mut scene = base
+        .document
+        .scenes
+        .remove(&scene_id)
+        .ok_or_else(|| validation("imported default scene is missing"))?;
+    let default_rig_id = scene.characters[&base.owner_node].rig_id;
+    scene.nodes.get_mut(&base.owner_node).expect("default owner").properties.insert(
+        PROPERTY_CHARACTER_RIG.into(),
+        PropertyTrack::new(Some(PropertyValue::Text(default_rig_id.to_string()))),
+    );
+
+    let mut imported_rigs = vec![default_input.rig.rig_id.clone()];
+    let mut objects: BTreeMap<[u8; 32], (ContentHash, Vec<u8>)> =
+        base.objects.iter().map(|(hash, bytes)| (hash.0, (*hash, bytes.clone()))).collect();
+    for input in ordered.into_iter().skip(1) {
+        let mut variant_options = build_options.clone();
+        variant_options.rig_id = Some(input.rig.rig_id.clone());
+        let variant = import_character_pack(
+            manifest,
+            input.rig,
+            input.master,
+            input.trim,
+            asset_bytes,
+            variant_options,
+        )?;
+        let variant_owner_y = owner_translation_y(&variant.document, variant.owner_node)?;
+        let variant_scene = variant
+            .document
+            .scenes
+            .get(&scene_id)
+            .ok_or_else(|| validation("imported variant scene is missing"))?;
+        let binding = variant_scene
+            .characters
+            .get(&variant.owner_node)
+            .ok_or_else(|| validation("imported variant binding is missing"))?;
+        if binding.rig_id == default_rig_id {
+            return Err(validation("duplicate default rig identity"));
+        }
+        scene
+            .character_variants
+            .entry(base.owner_node)
+            .or_default()
+            .insert(binding.rig_id, binding.clone());
+
+        for entry in variant.document.assets.records.values() {
+            base.document
+                .assets
+                .insert(entry.clone())
+                .map_err(|error| validation(format!("merge variant asset: {error}")))?;
+        }
+        for (hash, bytes) in variant.objects {
+            if let Some((_, existing)) = objects.get(&hash.0) {
+                if existing != &bytes {
+                    return Err(validation("content hash collision while merging rigs"));
+                }
+            } else {
+                objects.insert(hash.0, (hash, bytes));
+            }
+        }
+        for (id, mut node) in variant_scene.nodes.clone() {
+            if id == variant.owner_node {
+                continue;
+            }
+            if node.parent == Some(variant.owner_node) {
+                node.parent = Some(base.owner_node);
+            }
+            if id == variant.rig_root_node {
+                node.properties.insert(
+                    PROPERTY_TRANSLATION_Y.into(),
+                    float_track(variant_owner_y - base_owner_y),
+                );
+            }
+            if scene.nodes.insert(id, node).is_some() {
+                return Err(validation(format!(
+                    "deterministic node collision while merging rig '{}'",
+                    input.rig.rig_id
+                )));
+            }
+        }
+        for (id, table) in &variant_scene.cel_tables {
+            if scene.cel_tables.insert(*id, table.clone()).is_some() {
+                return Err(validation(format!(
+                    "deterministic cel-table collision while merging rig '{}'",
+                    input.rig.rig_id
+                )));
+            }
+        }
+        imported_rigs.push(input.rig.rig_id.clone());
+    }
+
+    base.document.scenes.insert(scene_id, scene);
+    base.objects = objects.into_values().collect();
+    base.objects.sort_by_key(|item| item.0.canonical_bytes());
+    base.imported_rigs = imported_rigs;
+    base.document_hash = document_hash(&base.document)?;
+    Ok(base)
+}
+
+fn owner_translation_y(document: &ProjectDocument, owner: NodeId) -> ProjectResult<f64> {
+    let node = document
+        .scenes
+        .values()
+        .flat_map(|scene| scene.nodes.get(&owner))
+        .next()
+        .ok_or_else(|| validation("imported owner node is missing"))?;
+    let track = node
+        .properties
+        .get(PROPERTY_TRANSLATION_Y)
+        .ok_or_else(|| validation("imported owner has no vertical placement"))?;
+    match &track.default {
+        Some(PropertyValue::Float(value)) if finite(*value) => Ok(*value),
+        _ => Err(validation("imported owner vertical placement is invalid")),
+    }
 }
 
 #[derive(Debug)]
@@ -1040,6 +1240,63 @@ mod tests {
             &fixture.assets,
             options(),
         )
+    }
+
+    #[test]
+    fn imports_all_rigs_on_one_actor_with_deterministic_variants() {
+        let mut base_fixture = fixture();
+        let mut variant = fixture();
+        variant.rig.rig_id = "front".into();
+        variant.rig.path = "rigs/front".into();
+        variant.master.rig_id = "front".into();
+        variant.trim.rig_id = "front".into();
+        base_fixture.manifest.rigs.push(variant.rig.clone());
+        let inputs = [
+            CharacterPackRigInput {
+                rig: &base_fixture.rig,
+                master: &base_fixture.master,
+                trim: &base_fixture.trim,
+            },
+            CharacterPackRigInput {
+                rig: &variant.rig,
+                master: &variant.master,
+                trim: &variant.trim,
+            },
+        ];
+        let first = import_character_pack_rigs(
+            &base_fixture.manifest,
+            &inputs,
+            &base_fixture.assets,
+            options(),
+        )
+        .expect("all-rig import");
+        let second = import_character_pack_rigs(
+            &base_fixture.manifest,
+            &inputs,
+            &base_fixture.assets,
+            options(),
+        )
+        .expect("repeat all-rig import");
+        assert_eq!(first.document, second.document);
+        assert_eq!(first.document_hash, second.document_hash);
+        assert_eq!(first.imported_rigs, vec!["side_combat", "front"]);
+        let scene = first.document.scenes.get(&options().scene_id).unwrap();
+        assert_eq!(scene.characters.len(), 1);
+        assert_eq!(
+            scene.characters[&first.owner_node].rig_id,
+            stable_uuid("test_character", "side_combat", "rig")
+        );
+        assert_eq!(scene.character_variants[&first.owner_node].len(), 1);
+        assert_eq!(scene.nodes.len(), 21);
+        assert_eq!(first.document.assets.records.len(), 12);
+        assert_eq!(first.objects.len(), 6);
+        let selector = &scene.nodes[&first.owner_node].properties[PROPERTY_CHARACTER_RIG];
+        assert_eq!(
+            selector.default,
+            Some(PropertyValue::Text(
+                scene.characters[&first.owner_node].rig_id.to_string()
+            ))
+        );
     }
 
     #[test]

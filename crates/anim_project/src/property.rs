@@ -35,6 +35,12 @@ pub const PROPERTY_CAMERA: &str = "camera";
 /// Integer sprite-cel selector for nodes with a scene cel table.
 pub const PROPERTY_CEL: &str = "cel";
 
+/// Text UUID selector for a character actor's active rig variant.
+pub const PROPERTY_CHARACTER_RIG: &str = "character_rig";
+
+/// Optional world-space depth used by perspective rendering, independent of z.
+pub const PROPERTY_PHYSICAL_DEPTH: &str = "physical_depth";
+
 pub const PROPERTY_TRANSLATION_X: &str = "translation_x";
 pub const PROPERTY_TRANSLATION_Y: &str = "translation_y";
 pub const PROPERTY_ROTATION: &str = "rotation";

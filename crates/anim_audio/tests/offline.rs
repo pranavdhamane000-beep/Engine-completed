@@ -312,6 +312,7 @@ fn mix_plan_deterministic_order() {
         audio_cues: cues.into(),
         simulation_inputs: Vec::new().into(),
         events: Vec::new().into(),
+        character_rigs: Default::default(),
     };
 
     let spec = test_spec();

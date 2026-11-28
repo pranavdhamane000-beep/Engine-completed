@@ -80,6 +80,8 @@ pub struct EvaluatedNode {
     pub parent: Option<NodeId>,
     pub world_transform: Mat3,
     pub z: f64,
+    /// Explicit or inherited perspective depth; independent of painter-order z.
+    pub physical_depth: Option<f64>,
     pub opacity: f64,
     pub visible: bool,
     pub asset: Option<AssetId>,
@@ -99,6 +101,8 @@ pub struct SceneSnapshot {
     pub simulation_inputs: Arc<[SimulationInput]>,
     /// The events OWNED by this whole frame (see §13.6 ownership rule).
     pub events: Arc<[SceneEvent]>,
+    /// Active rig per multi-rig actor. Empty for legacy single-rig scenes.
+    pub character_rigs: Arc<BTreeMap<NodeId, u128>>,
 }
 
 /// Cut markers of a scene, sorted by time (used by camera.rs + hashing of
@@ -299,6 +303,27 @@ pub fn snapshot_hash(snapshot: &SceneSnapshot) -> SceneResult<ContentHash> {
     out.extend_from_slice(&(snapshot.events.len() as u64).to_le_bytes());
     for e in snapshot.events.iter() {
         append_event(&mut out, e);
+    }
+
+    if snapshot.nodes.iter().any(|node| node.physical_depth.is_some()) {
+        out.push(0xD1);
+        for node in snapshot.nodes.iter() {
+            match node.physical_depth {
+                Some(depth) => {
+                    out.push(1);
+                    append_f64(&mut out, depth)?;
+                }
+                None => out.push(0),
+            }
+        }
+    }
+    if !snapshot.character_rigs.is_empty() {
+        out.push(0xD2);
+        out.extend_from_slice(&(snapshot.character_rigs.len() as u64).to_le_bytes());
+        for (owner, rig) in snapshot.character_rigs.iter() {
+            out.extend_from_slice(&owner.0.as_u128().to_le_bytes());
+            out.extend_from_slice(&rig.to_le_bytes());
+        }
     }
 
     Ok(ContentHash(domain_hash("anim_scene_snapshot_v1", &out)))

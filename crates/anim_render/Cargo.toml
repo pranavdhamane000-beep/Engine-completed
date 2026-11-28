@@ -19,3 +19,6 @@ glam.workspace = true
 thiserror.workspace = true
 pollster.workspace = true
 windows.workspace = true
+
+[dev-dependencies]
+uuid.workspace = true

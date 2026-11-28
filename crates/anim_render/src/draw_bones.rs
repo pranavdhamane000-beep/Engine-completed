@@ -25,13 +25,13 @@ use std::collections::BTreeMap;
 
 pub(crate) fn apply_scene_character_pose(
     frame: &mut RenderFrame,
-    characters: &BTreeMap<NodeId, anim_project::schema::character::CharacterBinding>,
+    scene: &anim_project::SceneData,
     snapshot: &anim_scene::snapshot::SceneSnapshot,
     sim: &anim_sim::state::SimulationFrame,
     previous: &PreviousFrameState,
     perspective: bool,
 ) -> RenderResult<()> {
-    if sim.characters.is_empty() || characters.is_empty() {
+    if sim.characters.is_empty() || scene.characters.is_empty() {
         return Ok(());
     }
     let solved: BTreeMap<_, _> = sim
@@ -46,7 +46,21 @@ pub(crate) fn apply_scene_character_pose(
         .collect();
     let mut rigid = BTreeMap::new();
     let mut skins = BTreeMap::new();
-    for binding in characters.values() {
+    for (owner, default) in &scene.characters {
+        let selected = snapshot.character_rigs.get(owner).copied();
+        let binding = match selected {
+            Some(rig_id) if rig_id == default.rig_id.as_u128() => Some(default),
+            Some(rig_id) => scene.character_variants.get(owner).and_then(|variants| {
+                variants
+                    .iter()
+                    .find(|(id, _)| id.as_u128() == rig_id)
+                    .map(|(_, binding)| binding)
+            }),
+            None => Some(default),
+        };
+        let Some(binding) = binding else {
+            continue;
+        };
         rigid.extend(
             binding
                 .bindings
@@ -63,13 +77,18 @@ pub(crate) fn apply_scene_character_pose(
     if skins.is_empty() {
         return Ok(());
     }
-    let authored_depths = authored.iter().map(|(&id, node)| (id, node.z)).collect();
+    let authored_depths = authored
+        .iter()
+        .map(|(&id, node)| (id, node.physical_depth.unwrap_or(node.z)))
+        .collect();
     for item in frame.items.iter().filter(|item| item.asset.is_some()) {
         let Some(skin) = skins.get(&item.entity) else { continue };
         let key = MeshKey { entity: item.entity, draw_index: item.draw_index };
         let history =
             previous.previous_mesh(frame, key, topology_version(skin), skin.vertices.len());
-        let z = if perspective { -(authored[&item.entity].z as f32) } else { 0.0 };
+        let depth =
+            authored[&item.entity].physical_depth.unwrap_or(authored[&item.entity].z);
+        let z = if perspective { -(depth as f32) } else { 0.0 };
         let geometry =
             mesh_geometry(skin, &solved, &authored_depths, history, z, depth_scale)?;
         frame.meshes.insert(key, geometry);
@@ -212,7 +231,8 @@ pub fn apply_character_attachments(
         let authored_art = crate::draw_list::mat4_from_mat3(&art_node.world_transform);
         let authored_pivot = crate::draw_list::mat4_from_mat3(&pivot_node.world_transform);
         let mut solved_art = rigid_attachment(solved, &authored_pivot, &authored_art)?;
-        let depth_delta = solved.w_axis.z - pivot_node.z as f32;
+        let depth_delta =
+            solved.w_axis.z - pivot_node.physical_depth.unwrap_or(pivot_node.z) as f32;
         // Substitute only on items that actually exist for this art entity.
         let mut applied = false;
         for item in frame.items.iter_mut() {
@@ -304,6 +324,8 @@ mod tests {
             camera,
             camera_id: None,
             cut: false,
+            character_rigs: BTreeMap::new(),
+            topology_changed: false,
             quality: crate::RenderQuality::Preview,
         };
         for _ in 0..count {
@@ -482,6 +504,7 @@ mod tests {
             parent: Some(bone),
             world_transform: [[1.0, 0.0, 5.0], [0.0, 1.0, 1.0], [0.0, 0.0, 1.0]],
             z: 0.0,
+            physical_depth: None,
             opacity: 1.0,
             visible: true,
             asset: None,
@@ -491,6 +514,7 @@ mod tests {
             parent: None,
             world_transform: [[1.0, 0.0, 2.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
             z: 0.0,
+            physical_depth: None,
             opacity: 1.0,
             visible: true,
             asset: None,
@@ -539,6 +563,7 @@ mod tests {
             parent: Some(bone),
             world_transform: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
             z: 2.0,
+            physical_depth: None,
             opacity: 1.0,
             visible: true,
             asset: None,
@@ -548,6 +573,7 @@ mod tests {
             parent: None,
             world_transform: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
             z: 1.0,
+            physical_depth: None,
             opacity: 1.0,
             visible: true,
             asset: None,

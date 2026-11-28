@@ -1540,7 +1540,7 @@ impl Renderer {
             .as_ref()
             .filter(|previous| {
                 self.frame_state.history.valid
-                    && !frame.cut
+                    && !(frame.cut || frame.topology_changed)
                     && previous.scene == frame.scene_id
                     && previous.revision == frame.revision
                     && previous.alternate != alternate_owns_history
@@ -1558,7 +1558,7 @@ impl Renderer {
             &self.post_requests,
             frame.position,
         )?;
-        let history_valid = !frame.cut
+        let history_valid = !(frame.cut || frame.topology_changed)
             && self.frame_state.history.valid
             && self.branch_history.as_ref().is_some_and(|branch| {
                 branch.scene == frame.scene_id && branch.revision == frame.revision
@@ -2015,7 +2015,7 @@ impl Renderer {
                 settings,
                 frame.quality,
                 frame.camera_post,
-                !frame.cut,
+                !(frame.cut || frame.topology_changed),
             )?;
             if plan.geometry_needed() {
                 self.prepare_camera_geometry(device)?;
@@ -2038,9 +2038,13 @@ impl Renderer {
         result: usize,
         plan: &crate::passes::post_chain::CameraPostPlan,
     ) -> RenderResult<()> {
-        let geometry = plan
-            .geometry_needed()
-            .then(|| self.camera_geometry_binds(device, frame, !frame.cut));
+        let geometry = plan.geometry_needed().then(|| {
+            self.camera_geometry_binds(
+                device,
+                frame,
+                !(frame.cut || frame.topology_changed),
+            )
+        });
         let base = frame.items.as_slice();
         let (items, blend) = match alternate {
             Some((replacement, weight))

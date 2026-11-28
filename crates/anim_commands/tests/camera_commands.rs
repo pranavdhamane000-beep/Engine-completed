@@ -165,6 +165,7 @@ fn advanced_camera_and_shot_board_commands_persist_undo_and_invalidate_revision(
                 duration: Rational::new(2, 1).unwrap(),
             }),
             simulate_when_inactive: true,
+            rig_override: None,
         }],
     };
     let set_board = registry::command_from_value(&serde_json::json!({

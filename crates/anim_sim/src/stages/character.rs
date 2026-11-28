@@ -21,6 +21,7 @@ use anim_project::schema::character::{
 use anim_project::SceneData;
 use glam::DVec2;
 use std::collections::BTreeMap;
+use uuid::Uuid;
 
 /// Thin hashable/replayable packet for one solved character at one tick.
 /// Matrix entries are row-major [f64; 3]; sockets/pins/diagnostics are
@@ -28,6 +29,8 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone, PartialEq)]
 pub struct CharacterFrame {
     pub owner: anim_core::NodeId,
+    /// Present only for multi-rig actors; legacy frames retain zero added bytes.
+    pub rig_id: Option<Uuid>,
     pub local_rotations: Vec<(u128, f64, [f64; 2])>,
     pub world_translations: Vec<(u128, [f64; 2])>,
     /// Full solved world affine per bone: (id, [rotation, scale_x, scale_y, tx, ty, depth]).
@@ -39,7 +42,11 @@ pub struct CharacterFrame {
 }
 
 impl CharacterFrame {
-    pub(super) fn from_resolved(owner: anim_core::NodeId, r: &ResolvedCharacter) -> Self {
+    pub(super) fn from_resolved(
+        owner: anim_core::NodeId,
+        rig_id: Option<Uuid>,
+        r: &ResolvedCharacter,
+    ) -> Self {
         let mut local_rotations: Vec<(u128, f64, [f64; 2])> = r
             .pose
             .iter()
@@ -89,6 +96,7 @@ impl CharacterFrame {
         pins.sort_by_key(|x| x.0);
         Self {
             owner,
+            rig_id,
             local_rotations,
             world_translations,
             world_affines,
@@ -113,12 +121,39 @@ pub struct CompiledContact {
 /// binding; never mutated by stepping or seeking.
 pub struct CompiledCharacter {
     pub owner: anim_core::NodeId,
+    pub rig_id: Uuid,
     pub state: CharacterState,
+    pub variants: BTreeMap<Uuid, Box<CompiledCharacter>>,
     /// Maps BoneId -> scene pivot NodeId (from binding.bones keys).
     pub bone_to_pivot: BTreeMap<BoneId, anim_core::NodeId>,
     pub target_keys: BTreeMap<IkChainId, Vec<IkTargetKey>>,
     pub contacts: BTreeMap<BoneId, Vec<CompiledContact>>,
     pub root_motion_keys: Vec<(f64, [f64; 3])>, // (seconds, [x,y,rotation])
+}
+
+impl CompiledCharacter {
+    pub fn selected_rig_id(
+        &self,
+        snapshot: &anim_scene::snapshot::SceneSnapshot,
+    ) -> Option<Uuid> {
+        snapshot.character_rigs.get(&self.owner).map(|rig| Uuid::from_u128(*rig))
+    }
+
+    pub fn active_for_snapshot(
+        &self,
+        snapshot: &anim_scene::snapshot::SceneSnapshot,
+    ) -> Result<&Self, String> {
+        let Some(rig_id) = self.selected_rig_id(snapshot) else {
+            return Ok(self);
+        };
+        if rig_id == self.rig_id {
+            return Ok(self);
+        }
+        self.variants
+            .get(&rig_id)
+            .map(|variant| variant.as_ref())
+            .ok_or_else(|| format!("character {} has no compiled rig {rig_id}", self.owner))
+    }
 }
 
 fn map_limit(l: &WireJointLimit) -> JointLimit {
@@ -294,7 +329,9 @@ pub fn compile_character(
 
     Ok(CompiledCharacter {
         owner,
+        rig_id: b.rig_id,
         state,
+        variants: BTreeMap::new(),
         bone_to_pivot,
         target_keys,
         contacts,
@@ -324,13 +361,87 @@ fn map_socket_kind(
 }
 
 /// Compile all characters in a scene. Sorted by owner NodeId for determinism.
-pub fn compile_all(scene: &SceneData) -> Result<Vec<CompiledCharacter>, String> {
+pub fn compile_all(
+    scene: &SceneData,
+    frame_rate: anim_core::FrameRate,
+) -> Result<Vec<CompiledCharacter>, String> {
+    if !scene.character_variants.is_empty() {
+        anim_project::schema::character_variant::validate_character_variants(scene)
+            .map_err(|error| error.to_string())?;
+    }
     let mut owners: Vec<_> = scene.characters.keys().copied().collect();
     owners.sort();
     owners
         .into_iter()
-        .map(|owner| compile_character(owner, &scene.characters[&owner]))
+        .map(|owner| {
+            let mut default = compile_character(owner, &scene.characters[&owner])?;
+            let default_rig_id = default.rig_id;
+            if let Some(variants) = scene.character_variants.get(&owner) {
+                for (rig_id, binding) in variants {
+                    let mut compiled = compile_character(owner, binding)?;
+                    restrict_contacts_to_active_intervals(
+                        &mut compiled,
+                        scene,
+                        frame_rate,
+                        owner,
+                        *rig_id,
+                    )?;
+                    default.variants.insert(*rig_id, Box::new(compiled));
+                }
+                restrict_contacts_to_active_intervals(
+                    &mut default,
+                    scene,
+                    frame_rate,
+                    owner,
+                    default_rig_id,
+                )?;
+            }
+            Ok(default)
+        })
         .collect()
+}
+
+fn restrict_contacts_to_active_intervals(
+    character: &mut CompiledCharacter,
+    scene: &SceneData,
+    frame_rate: anim_core::FrameRate,
+    owner: anim_core::NodeId,
+    rig_id: Uuid,
+) -> Result<(), String> {
+    let intervals = anim_project::schema::character_variant::active_rig_intervals(
+        scene, frame_rate, owner,
+    )
+    .map_err(|error| error.to_string())?;
+    for contacts in character.contacts.values_mut() {
+        let authored = contacts.clone();
+        contacts.clear();
+        for interval in intervals.iter().filter(|interval| interval.rig_id == rig_id) {
+            for contact in &authored {
+                let start = match (interval.start, Some(contact.start)) {
+                    (Some(start), Some(contact_start)) => Some(start.max(contact_start)),
+                    (Some(start), None) => Some(start),
+                    (None, Some(contact_start)) => Some(contact_start),
+                    (None, None) => None,
+                }
+                .ok_or_else(|| "contact interval has no start".to_string())?;
+                let end = match (interval.end, Some(contact.end)) {
+                    (Some(end), Some(contact_end)) => Some(end.min(contact_end)),
+                    (Some(end), None) => Some(end),
+                    (None, Some(contact_end)) => Some(contact_end),
+                    (None, None) => None,
+                }
+                .ok_or_else(|| "contact interval has no end".to_string())?;
+                if start < end {
+                    let mut clipped = contact.clone();
+                    clipped.start = start;
+                    clipped.end = end;
+                    contacts.push(clipped);
+                }
+            }
+        }
+        contacts.sort_by_key(|contact| (contact.start, contact.end));
+    }
+    Ok(())
 }
 
 /// Solve one compiled character at the exact frame position; return the
@@ -346,13 +457,22 @@ pub fn solve_frame(
     at: FramePos,
     snapshot: &anim_scene::snapshot::SceneSnapshot,
 ) -> Result<CharacterFrame, String> {
-    let state = seed_frame(c, snapshot)?;
+    let rig_id = c.selected_rig_id(snapshot);
+    let active = c.active_for_snapshot(snapshot)?;
+    let state = seed_active_frame(active, snapshot)?;
     let resolved =
         anim_character::solve_full_body(&state, at).map_err(|e| e.to_string())?;
-    Ok(CharacterFrame::from_resolved(c.owner, &resolved))
+    Ok(CharacterFrame::from_resolved(c.owner, rig_id, &resolved))
 }
 
 pub(super) fn seed_frame(
+    c: &CompiledCharacter,
+    snapshot: &anim_scene::snapshot::SceneSnapshot,
+) -> Result<CharacterState, String> {
+    seed_active_frame(c.active_for_snapshot(snapshot)?, snapshot)
+}
+
+fn seed_active_frame(
     c: &CompiledCharacter,
     snapshot: &anim_scene::snapshot::SceneSnapshot,
 ) -> Result<CharacterState, String> {
@@ -366,7 +486,10 @@ pub(super) fn seed_frame(
             snapshot.nodes.iter().find(|n| n.id == pivot_node).ok_or_else(|| {
                 format!("pivot node {} not found in snapshot", pivot_node)
             })?;
-        let wt = matrix_to_world_transform_with_depth(&node.world_transform, node.z);
+        let wt = matrix_to_world_transform_with_depth(
+            &node.world_transform,
+            node.physical_depth.unwrap_or(node.z),
+        );
         authored_world.insert(bone_id, wt);
     }
 
@@ -376,8 +499,10 @@ pub(super) fn seed_frame(
         .iter()
         .find(|n| n.id == c.owner)
         .ok_or_else(|| format!("owner node {} not found in snapshot", c.owner))?;
-    let owner_world =
-        matrix_to_world_transform_with_depth(&owner_node.world_transform, owner_node.z);
+    let owner_world = matrix_to_world_transform_with_depth(
+        &owner_node.world_transform,
+        owner_node.physical_depth.unwrap_or(owner_node.z),
+    );
 
     // Clone state and seed from authored worlds.
     let mut seeded_state = c.state.clone();
@@ -407,7 +532,7 @@ fn sample_targets(
                 })?;
             let world = anim_character::pose::matrix_to_world_transform_with_depth(
                 &node.world_transform,
-                node.z,
+                node.physical_depth.unwrap_or(node.z),
             );
             let (sin, cos) = world.rotation.sin_cos();
             position = world.translation
@@ -464,60 +589,71 @@ pub(crate) fn prepare_contacts(
     scene: anim_core::SceneId,
 ) -> Result<(), String> {
     for character in characters {
-        let pending: Vec<_> = character
-            .contacts
-            .iter()
-            .flat_map(|(bone, contacts)| {
-                contacts
-                    .iter()
-                    .filter(|contact| contact.pin.is_none())
-                    .map(move |contact| (*bone, contact.clone()))
-            })
-            .collect();
-        for (bone, contact) in pending {
-            let snapshot =
-                anim_scene::SceneEvaluator::evaluate(document, scene, contact.start)
-                    .map_err(|e| e.to_string())?;
-            let mut authored = seed_authored_frame(character, &snapshot)?;
-            authored.active_chains.clear();
-            authored.targets.clear();
-            authored.contact_locks.clear();
-            let resolved = anim_character::solve_full_body(&authored, contact.start)
-                .map_err(|e| e.to_string())?;
-            let socket_id = character
-                .state
-                .sockets
-                .iter()
-                .find(|(_, socket)| socket.bone == bone)
-                .map(|(id, _)| *id)
-                .ok_or_else(|| format!("contact bone {bone} has no socket"))?;
-            let socket = resolved
-                .sockets
-                .get(&socket_id)
-                .ok_or_else(|| format!("contact bone {bone} has no resolved socket"))?;
-            let acquired = anim_character::motion::GroundContact::acquire(
-                bone,
-                resolved
-                    .world_pose
-                    .get(bone)
-                    .ok_or_else(|| format!("contact bone {bone} missing"))?
-                    .translation,
-                socket.rotation,
-                contact.sole_offset,
-                contact.plane,
-                anim_character::motion::LockRelease::Frame(contact.end),
-            )
-            .map_err(|e| e.to_string())?;
-            let target = character
-                .contacts
-                .get_mut(&bone)
-                .expect("contact bone")
-                .iter_mut()
-                .find(|entry| entry.start == contact.start && entry.end == contact.end)
-                .expect("pending contact");
-            target.pin = Some(acquired.pin);
-            target.orientation = acquired.orientation;
+        prepare_compiled_contacts(character, document, scene)?;
+        for variant in character.variants.values_mut() {
+            prepare_compiled_contacts(variant, document, scene)?;
         }
+    }
+    Ok(())
+}
+
+fn prepare_compiled_contacts(
+    character: &mut CompiledCharacter,
+    document: &anim_project::ProjectDocument,
+    scene: anim_core::SceneId,
+) -> Result<(), String> {
+    let pending: Vec<_> = character
+        .contacts
+        .iter()
+        .flat_map(|(bone, contacts)| {
+            contacts
+                .iter()
+                .filter(|contact| contact.pin.is_none())
+                .map(move |contact| (*bone, contact.clone()))
+        })
+        .collect();
+    for (bone, contact) in pending {
+        let snapshot = anim_scene::SceneEvaluator::evaluate(document, scene, contact.start)
+            .map_err(|e| e.to_string())?;
+        let mut authored = seed_authored_frame(character, &snapshot)?;
+        authored.active_chains.clear();
+        authored.targets.clear();
+        authored.contact_locks.clear();
+        let resolved = anim_character::solve_full_body(&authored, contact.start)
+            .map_err(|e| e.to_string())?;
+        let socket_id = character
+            .state
+            .sockets
+            .iter()
+            .find(|(_, socket)| socket.bone == bone)
+            .map(|(id, _)| *id)
+            .ok_or_else(|| format!("contact bone {bone} has no socket"))?;
+        let socket = resolved
+            .sockets
+            .get(&socket_id)
+            .ok_or_else(|| format!("contact bone {bone} has no resolved socket"))?;
+        let acquired = anim_character::motion::GroundContact::acquire(
+            bone,
+            resolved
+                .world_pose
+                .get(bone)
+                .ok_or_else(|| format!("contact bone {bone} missing"))?
+                .translation,
+            socket.rotation,
+            contact.sole_offset,
+            contact.plane,
+            anim_character::motion::LockRelease::Frame(contact.end),
+        )
+        .map_err(|e| e.to_string())?;
+        let target = character
+            .contacts
+            .get_mut(&bone)
+            .expect("contact bone")
+            .iter_mut()
+            .find(|entry| entry.start == contact.start && entry.end == contact.end)
+            .expect("pending contact");
+        target.pin = Some(acquired.pin);
+        target.orientation = acquired.orientation;
     }
     Ok(())
 }
@@ -536,7 +672,10 @@ fn seed_authored_frame(
             .ok_or_else(|| format!("pivot node {pivot_node} missing from snapshot"))?;
         authored_world.insert(
             bone_id,
-            matrix_to_world_transform_with_depth(&node.world_transform, node.z),
+            matrix_to_world_transform_with_depth(
+                &node.world_transform,
+                node.physical_depth.unwrap_or(node.z),
+            ),
         );
     }
     let owner_node = snapshot
@@ -544,8 +683,10 @@ fn seed_authored_frame(
         .iter()
         .find(|node| node.id == c.owner)
         .ok_or_else(|| format!("owner node {} missing from snapshot", c.owner))?;
-    let owner_world =
-        matrix_to_world_transform_with_depth(&owner_node.world_transform, owner_node.z);
+    let owner_world = matrix_to_world_transform_with_depth(
+        &owner_node.world_transform,
+        owner_node.physical_depth.unwrap_or(owner_node.z),
+    );
     let mut state = c.state.clone();
     state.seed_from_worlds(&authored_world, owner_world).map_err(|e| e.to_string())?;
     Ok(state)

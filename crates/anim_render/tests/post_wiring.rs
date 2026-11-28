@@ -157,6 +157,8 @@ fn minimal_frame(quality: RenderQuality) -> anim_render::draw_list::RenderFrame 
         camera,
         camera_id: None,
         cut: false,
+        character_rigs: Default::default(),
+        topology_changed: false,
         quality,
     }
 }
@@ -210,6 +212,7 @@ fn content_frame(
             parent: None,
             world_transform: anim_scene::hierarchy::IDENTITY,
             z: i as f64,
+            physical_depth: None,
             opacity: 1.0,
             visible: true,
             asset: Some(anim_core::AssetId::from_u128(1 + i as u128)),
@@ -225,6 +228,7 @@ fn content_frame(
         audio_cues: Vec::new().into(),
         simulation_inputs: Vec::new().into(),
         events: Vec::new().into(),
+        character_rigs: Default::default(),
     };
     let sim = anim_sim::state::SimulationFrame {
         tick: anim_sim::SimTick(0),

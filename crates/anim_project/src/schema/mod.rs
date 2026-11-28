@@ -7,7 +7,6 @@
 
 use crate::document::{check_schema_version, ProjectDocument};
 use crate::ProjectError;
-use anim_core::NodeId;
 use std::path::Path;
 
 pub mod actions;
@@ -16,6 +15,7 @@ pub mod camera;
 pub mod cel;
 pub mod character;
 pub mod character_pack;
+pub mod character_variant;
 pub mod combat;
 pub mod dialogue;
 pub mod expression_library;
@@ -46,6 +46,10 @@ pub use character::{
     IkChainSpec, IkTargetKey, MechanicOwner, SocketLocal, SocketSpec, WireFaceSocketKind,
     WireJointLimit, WirePoleSource, WireSocketKind, WireSolverKind,
     CHARACTER_SCHEMA_VERSION,
+};
+pub use character_variant::{
+    art_rig_owners, binding_for_rig, resolve_active_rigs, validate_character_variants,
+    validate_no_face_target_on_variants,
 };
 pub use combat::{
     CombatData, WireActionRecord, WireAttachState, WireAttackerPoint, WireCapsule2,
@@ -162,30 +166,7 @@ pub fn validate_document(doc: &ProjectDocument) -> Result<(), ProjectError> {
             camera.validate_for_scene(scene)?;
         }
         scene.shot_board.validate(scene)?;
-        // Saved character rigs (blueprint task 03): one tree of scene pivots
-        // per owner, no pivot shared with another rig, and no pivot used as a
-        // spring endpoint. Per-binding rules live on `CharacterBinding`.
-        let mut bone_owner: std::collections::BTreeMap<NodeId, NodeId> =
-            std::collections::BTreeMap::new();
-        let mut art_owner: std::collections::BTreeMap<NodeId, NodeId> =
-            std::collections::BTreeMap::new();
-        for (owner, binding) in &scene.characters {
-            binding.validate(*owner, scene)?;
-            for bone_node in binding.bones.keys() {
-                if let Some(previous) = bone_owner.insert(*bone_node, *owner) {
-                    return Err(ProjectError::Validation(format!(
-                        "character {owner}: pivot node {bone_node} is already owned by character {previous}"
-                    )));
-                }
-            }
-            for art_node in binding.bindings.keys() {
-                if let Some(previous) = art_owner.insert(*art_node, *owner) {
-                    return Err(ProjectError::Validation(format!(
-                        "character {owner}: art node {art_node} is already owned by character {previous}"
-                    )));
-                }
-            }
-        }
+        crate::schema::character_variant::validate_character_variants(scene)?;
         // Saved combat choreography (blueprint task 10): validate all
         // weapons, grips, sequences, tracks and proposals against the scene.
         if !scene.combat.is_empty() {
@@ -296,6 +277,18 @@ pub fn validate_document(doc: &ProjectDocument) -> Result<(), ProjectError> {
     // WP19 face data invariants (spec §41): a missing rig is allowed, an
     // invalid rig or a non-canonical timeline aborts the load.
     doc.face.validate().map_err(|e| ProjectError::Validation(format!("face: {e}")))?;
+    for scene in doc.scenes.values() {
+        crate::schema::character_variant::validate_no_face_target_on_variants(
+            scene,
+            doc.face.target_node,
+        )?;
+        for part in &doc.face.parts {
+            crate::schema::character_variant::validate_no_face_target_on_variants(
+                scene,
+                Some(part.node),
+            )?;
+        }
+    }
 
     Ok(())
 }

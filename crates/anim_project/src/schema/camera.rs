@@ -1014,6 +1014,8 @@ pub struct ShotV1 {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transition_out: Option<ShotTransitionV1>,
     pub simulate_when_inactive: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rig_override: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1417,6 +1419,7 @@ mod tests {
             priority: 0,
             transition_out: None,
             simulate_when_inactive: false,
+            rig_override: None,
         };
         scene.shot_board.shots = vec![shot(10, 0, 10), shot(11, 10, 20)];
         assert!(scene.shot_board.validate(&scene).is_err());

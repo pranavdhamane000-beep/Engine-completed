@@ -524,7 +524,10 @@ fn authored_prop(snapshot: &SceneSnapshot, entity: NodeId) -> SimResult<WorldTra
         .iter()
         .find(|n| n.id == entity)
         .ok_or_else(|| fail(format!("missing prop node {entity}")))?;
-    Ok(matrix_to_world_transform_with_depth(&node.world_transform, node.z))
+    Ok(matrix_to_world_transform_with_depth(
+        &node.world_transform,
+        node.physical_depth.unwrap_or(node.z),
+    ))
 }
 
 fn solve_rigs(
@@ -691,7 +694,9 @@ impl CompiledCombat {
                     .compiled_characters
                     .iter()
                     .find(|r| r.owner == owner)
-                    .ok_or_else(|| fail(format!("missing rig {owner}")))?;
+                    .ok_or_else(|| fail(format!("missing rig {owner}")))?
+                    .active_for_snapshot(snapshot)
+                    .map_err(fail)?;
                 let solved = rigs
                     .get(&owner)
                     .ok_or_else(|| fail(format!("missing pose {owner}")))?;
@@ -747,7 +752,9 @@ impl CompiledCombat {
                 .compiled_characters
                 .iter()
                 .find(|r| r.owner == owner)
-                .ok_or_else(|| fail(format!("missing rig {owner}")))?;
+                .ok_or_else(|| fail(format!("missing rig {owner}")))?
+                .active_for_snapshot(snapshot)
+                .map_err(fail)?;
             let solved = rigs
                 .get_mut(&owner)
                 .ok_or_else(|| fail(format!("missing pose {owner}")))?;
@@ -983,7 +990,11 @@ pub(crate) fn sample(
     }
     let characters = rig_frames
         .iter()
-        .map(|(&owner, r)| CharacterFrame::from_resolved(owner, r))
+        .map(|(&owner, r)| {
+            let rig_id =
+                snapshot.character_rigs.get(&owner).map(|rig| uuid::Uuid::from_u128(*rig));
+            CharacterFrame::from_resolved(owner, rig_id, r)
+        })
         .collect();
     Ok((characters, plan.frame))
 }

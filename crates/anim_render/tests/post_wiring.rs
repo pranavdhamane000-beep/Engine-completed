@@ -158,6 +158,7 @@ fn minimal_frame(quality: RenderQuality) -> anim_render::draw_list::RenderFrame 
         camera_id: None,
         cut: false,
         character_rigs: Default::default(),
+        cel_indices: Default::default(),
         topology_changed: false,
         quality,
     }
@@ -213,6 +214,7 @@ fn content_frame(
             world_transform: anim_scene::hierarchy::IDENTITY,
             z: i as f64,
             physical_depth: None,
+            cel_index: None,
             opacity: 1.0,
             visible: true,
             asset: Some(anim_core::AssetId::from_u128(1 + i as u128)),

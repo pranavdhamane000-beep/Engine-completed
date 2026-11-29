@@ -126,6 +126,7 @@ fn motion_blur_drops_out_of_frame_taps_and_renormalizes_weights() {
         camera_id: None,
         cut: false,
         character_rigs: Default::default(),
+        cel_indices: Default::default(),
         topology_changed: false,
         quality: RenderQuality::Preview,
     };

@@ -82,6 +82,8 @@ pub struct EvaluatedNode {
     pub z: f64,
     /// Explicit or inherited perspective depth; independent of painter-order z.
     pub physical_depth: Option<f64>,
+    /// Resolved general-cel selector, when the node has a cel table.
+    pub cel_index: Option<i64>,
     pub opacity: f64,
     pub visible: bool,
     pub asset: Option<AssetId>,

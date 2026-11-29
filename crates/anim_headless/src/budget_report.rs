@@ -162,6 +162,7 @@ fn diagnostic_inputs(
             world_transform: anim_scene::hierarchy::IDENTITY,
             z: i as f64 * 0.5,
             physical_depth: None,
+            cel_index: None,
             opacity: 1.0 - (i as f64 / 100.0),
             visible: true,
             asset: Some(anim_core::AssetId::from_u128(1 + i as u128)),

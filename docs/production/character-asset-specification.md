@@ -1,8 +1,8 @@
 # Character Asset Specification
 
-- **Revision:** 2.5
+- **Revision:** 2.6
 - **Date:** 2026-11-28
-- **Engine baseline:** `eea4828`
+- **Engine baseline:** `466af6f`
 - **Scope:** Character-pack authoring, validation and export for `animation_engine`. Engine features marked **Missing** or **Partial** in §9 are requirements, not current capabilities.
 
 The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are normative.
@@ -308,7 +308,7 @@ The first command performs full pack validation. The second is a migration check
 
 Evaluation composes the selected delta in parameter space before hierarchy/world composition, then writes the resolved asset and transform into the existing `EvaluatedNode` fields. `DrawItem` therefore receives one selected artwork item without sibling duplication. Face cels run later and may replace the asset while retaining the general cel transform.
 
-Validation refuses missing nodes/assets, missing index 0, negative/unknown indices, non-image assets, duplicate names, nonfinite/zero-scale deltas, non-Integer/non-Step selection, and table-backed skinned art. Timed key cels remain visible sibling nodes in this slice. Simulation-body/prop transforms still replace scene transforms, so cel deltas on those driven nodes are not supported; the current ordered-2D path does not consume velocity, so cel switches do not yet invalidate velocity history.
+Validation refuses missing nodes/assets, missing index 0, negative/unknown indices, non-image assets, duplicate names, nonfinite/zero-scale deltas, non-Integer/non-Step selection, and table-backed skinned art. Timed key cels remain visible sibling nodes in this slice. Simulation-body/prop transforms still replace scene transforms, so cel deltas on those driven nodes are not supported. Draw history records the submitted asset per draw identity and the resolved cel selector per node: a general cel selector or asset change invalidates velocity and resets the previous transform for that frame, then reacquires history on the next frame, even when two cels share the same asset. Face-cel endpoint replacement applies the same invalidation without moving the part.
 
 **Acceptance:** Exact rational Step keys swap both asset and differently sized transform; parent rotation/scale composes correctly; one item draws; missing indices fail; table-free documents keep their previous bytes and snapshot digests; existing face-cel and visible-sibling fixtures remain unchanged.
 
@@ -370,3 +370,4 @@ Face targets/parts and combat participants on multi-rig actors are rejected unti
 * **v2.3 (2026-11-27):** Added the `import-character-pack` persistence CLI with deterministic ids, asset-first transactional writes, verification, overwrite protection and atomic project save.
 * **v2.4 (2026-11-27):** Implemented general scene cel tables, Step-only asset/transform resolution, importer swap-group tables, validation, and face-cel coexistence.
 * **v2.5 (2026-11-28):** Implemented all-rig import, deterministic Step/cut/shot rig selection, inactive-art culling, active-only simulation with contact reacquisition, gated checkpoint identity, render topology invalidation, and inherited physical depth independent of painter order.
+* **v2.6 (2026-11-28):** Added submitted-asset draw history so general cel and face-cel endpoint switches invalidate stale velocity for one frame and reacquire clean history afterward.

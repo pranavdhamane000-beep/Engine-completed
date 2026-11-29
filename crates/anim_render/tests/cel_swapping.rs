@@ -73,6 +73,11 @@ fn fixture() -> ProjectDocument {
                                 value: PropertyValue::Int(1),
                                 easing: Easing::Step,
                             },
+                            PropertyKey {
+                                time: Rational::new(2, 24).unwrap(),
+                                value: PropertyValue::Int(2),
+                                easing: Easing::Step,
+                            },
                         ],
                     },
                 ),
@@ -107,6 +112,20 @@ fn fixture() -> ProjectDocument {
                         },
                     },
                 ),
+                (
+                    2,
+                    CelEntry {
+                        name: Some("fist_shift".into()),
+                        asset: AssetId::from_u128(VARIANT),
+                        delta: CelLocalDelta {
+                            translation_x: 1.0,
+                            translation_y: -0.25,
+                            rotation: 0.1,
+                            scale_x: 1.5,
+                            scale_y: 0.5,
+                        },
+                    },
+                ),
             ]
             .into_iter()
             .collect(),
@@ -117,6 +136,14 @@ fn fixture() -> ProjectDocument {
 }
 
 fn draw(document: &ProjectDocument, frame: i64) -> anim_render::draw_list::RenderFrame {
+    draw_with_previous(document, frame, &PreviousFrameState::fresh())
+}
+
+fn draw_with_previous(
+    document: &ProjectDocument,
+    frame: i64,
+    previous: &PreviousFrameState,
+) -> anim_render::draw_list::RenderFrame {
     let snapshot = SceneEvaluator::evaluate(
         document,
         SceneId::from_u128(200),
@@ -131,8 +158,7 @@ fn draw(document: &ProjectDocument, frame: i64) -> anim_render::draw_list::Rende
         combat: None,
         prop_trails: BTreeMap::new(),
     };
-    extract_frame(&snapshot, &sim, &PreviousFrameState::fresh(), RenderQuality::Export)
-        .unwrap()
+    extract_frame(&snapshot, &sim, previous, RenderQuality::Export).unwrap()
 }
 
 #[test]
@@ -145,6 +171,60 @@ fn selected_cel_asset_and_transform_reach_one_draw_item() {
     assert_eq!(base.items[0].asset, Some(AssetId::from_u128(BASE)));
     assert_eq!(variant.items[0].asset, Some(AssetId::from_u128(VARIANT)));
     assert_ne!(base.items[0].current_transform, variant.items[0].current_transform);
+}
+
+#[test]
+fn cel_asset_switch_invalidates_velocity_then_reacquires_history() {
+    let document = fixture();
+    let mut previous = PreviousFrameState::fresh();
+    let base = draw_with_previous(&document, 0, &previous);
+    previous.record_successful_submission(&base, 0);
+
+    let switched = draw_with_previous(&document, 1, &previous);
+    assert_eq!(switched.items[0].asset, Some(AssetId::from_u128(VARIANT)));
+    assert!(!switched.items[0].velocity_valid);
+    assert_eq!(switched.items[0].previous_transform, switched.items[0].current_transform);
+    previous.record_successful_submission(&switched, 0);
+
+    let held = draw_with_previous(&document, 1, &previous);
+    assert!(held.items[0].velocity_valid);
+
+    let same_asset_switch = draw_with_previous(&document, 2, &previous);
+    assert_eq!(same_asset_switch.items[0].asset, Some(AssetId::from_u128(VARIANT)));
+    assert!(!same_asset_switch.items[0].velocity_valid);
+    assert_eq!(
+        same_asset_switch.items[0].previous_transform,
+        same_asset_switch.items[0].current_transform
+    );
+    previous.record_successful_submission(&same_asset_switch, 0);
+    assert!(draw_with_previous(&document, 2, &previous).items[0].velocity_valid);
+}
+
+#[test]
+fn face_cel_asset_switch_invalidates_velocity_without_moving_the_part() {
+    let document = fixture();
+    let mut previous = PreviousFrameState::fresh();
+    let base = draw_with_previous(&document, 2, &previous);
+    previous.record_successful_submission(&base, 0);
+    let mut frame = draw_with_previous(&document, 2, &previous);
+    assert!(frame.items[0].velocity_valid);
+    let transform = frame.items[0].current_transform;
+    let face = PublishedCelOverride {
+        at: FramePos::new(2, Rational::zero()).unwrap(),
+        target: NodeId::from_u128(NODE),
+        record: OverrideId::from_u64(1),
+        cel: CelRef("face.png".into()),
+        asset: AssetId::from_u128(FACE),
+        layer: FaceCelLayer::Full,
+        blend: FaceCelBlend::Replace,
+        weight: Rational::new(1, 1).unwrap(),
+        cull_mask: DeformMask::ALL,
+    };
+    apply_face_cel(&mut frame, &face, &[]).unwrap();
+    assert_eq!(frame.items[0].asset, Some(AssetId::from_u128(FACE)));
+    assert!(!frame.items[0].velocity_valid);
+    assert_eq!(frame.items[0].previous_transform, transform);
+    assert_eq!(frame.items[0].current_transform, transform);
 }
 
 #[test]

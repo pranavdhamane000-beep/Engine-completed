@@ -60,6 +60,7 @@ fn golden_frame(items: Vec<DrawItem>, cut: bool) -> RenderFrame {
         camera_id: None,
         cut,
         character_rigs: Default::default(),
+        cel_indices: Default::default(),
         topology_changed: false,
         quality: RenderQuality::Preview,
     }

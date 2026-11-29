@@ -87,6 +87,7 @@ pub struct RenderFrame {
     pub cut: bool,
     /// Active multi-rig identities and whether this frame changes topology.
     pub character_rigs: BTreeMap<anim_core::NodeId, u128>,
+    pub cel_indices: BTreeMap<anim_core::NodeId, i64>,
     pub topology_changed: bool,
     pub quality: RenderQuality,
 }
@@ -112,6 +113,10 @@ pub struct PreviousFrameState {
     /// Last-submitted scene-node world transforms (BTreeMap — the sort
     /// prohibition concerns OUTPUT ORDER; storage stays deterministic).
     pub previous_node_transforms: BTreeMap<anim_core::NodeId, Mat4>,
+    /// Last-submitted asset per draw identity; cel/face changes invalidate velocity.
+    pub previous_node_assets:
+        BTreeMap<(anim_core::NodeId, u32), Option<anim_core::AssetId>>,
+    pub previous_cel_indices: BTreeMap<anim_core::NodeId, i64>,
     mesh_scope: Option<(anim_core::SceneId, anim_core::Revision, u64)>,
     mesh_history: BTreeMap<crate::skinning::MeshKey, crate::skinning::MeshHistoryEntry>,
 }
@@ -125,6 +130,8 @@ impl PreviousFrameState {
             previous_camera_id: None,
             previous_character_rigs: BTreeMap::new(),
             previous_node_transforms: BTreeMap::new(),
+            previous_node_assets: BTreeMap::new(),
+            previous_cel_indices: BTreeMap::new(),
             mesh_scope: None,
             mesh_history: BTreeMap::new(),
         }
@@ -161,8 +168,11 @@ impl PreviousFrameState {
         self.previous_camera_id = frame.camera_id;
         self.previous_character_rigs = frame.character_rigs.clone();
         self.previous_node_transforms.clear();
+        self.previous_node_assets.clear();
+        self.previous_cel_indices = frame.cel_indices.clone();
         for item in items.iter().filter(|item| !frame.is_prop_trail(item)) {
             self.previous_node_transforms.insert(item.entity, item.current_transform);
+            self.previous_node_assets.insert((item.entity, item.draw_index), item.asset);
         }
         self.mesh_history.clear();
         self.mesh_scope = Some((frame.scene_id, frame.revision, new_generation));
@@ -328,6 +338,11 @@ pub fn extract_frame_with_view(
         bodies_by_id.insert(b.id, b);
     }
     let character_rigs = scene.character_rigs.as_ref().clone();
+    let cel_indices: BTreeMap<_, _> = scene
+        .nodes
+        .iter()
+        .filter_map(|node| node.cel_index.map(|index| (node.id, index)))
+        .collect();
     let topology_changed =
         previous.history.valid && previous.previous_character_rigs != character_rigs;
     let history_valid = previous.history.valid && !topology_changed;
@@ -349,6 +364,17 @@ pub fn extract_frame_with_view(
         let entity = node.id;
         let layer_order = quantize_layer(node.z, entity)?;
 
+        let asset_changed = history_valid
+            && previous
+                .previous_node_assets
+                .get(&(entity, 0))
+                .copied()
+                .is_some_and(|asset| asset != node.asset);
+        let cel_changed = history_valid
+            && previous
+                .previous_cel_indices
+                .get(&entity)
+                .is_some_and(|index| cel_indices.get(&entity) != Some(index));
         // Transform override: physical bodies follow the simulation.
         let (current, previous_xform, velocity_valid, view_depth) = match bodies_by_id
             .remove(&entity)
@@ -384,6 +410,11 @@ pub fn extract_frame_with_view(
                 let depth = prop.map_or(0.0, |transform| transform.w_axis.z);
                 (current, previous_xform, history_valid && has_previous, depth)
             }
+        };
+        let (previous_xform, velocity_valid) = if asset_changed || cel_changed {
+            (current, false)
+        } else {
+            (previous_xform, velocity_valid)
         };
         if !current.is_finite() || !previous_xform.is_finite() {
             return Err(RenderError::NaNTransform(entity.to_string(), 0));
@@ -510,6 +541,7 @@ pub fn extract_frame_with_view(
         camera_id: active_id,
         cut,
         character_rigs,
+        cel_indices,
         topology_changed,
         quality,
     })
@@ -650,6 +682,7 @@ mod tests {
             world_transform: IDENTITY,
             z,
             physical_depth: None,
+            cel_index: None,
             opacity,
             visible,
             asset: if with_asset { Some(AssetId::from_u128(1)) } else { None },

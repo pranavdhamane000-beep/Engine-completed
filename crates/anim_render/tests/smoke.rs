@@ -83,6 +83,7 @@ fn smoke_frame(aspect: f64) -> anim_render::RenderFrame {
         camera_id: None,
         cut: true, // first frame: no valid previous → cut semantics
         character_rigs: Default::default(),
+        cel_indices: Default::default(),
         topology_changed: false,
         quality: RenderQuality::Preview,
     }
@@ -187,6 +188,7 @@ fn prop_ribbon_buffers_are_accounted_and_reused() {
             world_transform: anim_scene::hierarchy::IDENTITY,
             z: 0.0,
             physical_depth: None,
+            cel_index: None,
             opacity: 1.0,
             visible: true,
             asset: None,

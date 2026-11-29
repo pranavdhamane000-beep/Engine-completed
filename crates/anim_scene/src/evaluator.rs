@@ -114,7 +114,8 @@ impl SceneEvaluator {
                 ))
             })?;
             let basic = basic_pose(node, &t)?;
-            let (asset, cel_delta) = resolve_cel(scene, id, node, basic.cel, &t)?;
+            let (asset, cel_delta, cel_index) =
+                resolve_cel(scene, id, node, basic.cel, &t)?;
             let pose: LocalPose = local_pose(node, &t, cel_delta)?;
             let is_culled = node
                 .parent
@@ -159,6 +160,7 @@ impl SceneEvaluator {
                 world_transform: world,
                 z,
                 physical_depth,
+                cel_index,
                 opacity,
                 visible: visible && !is_culled,
                 asset,
@@ -268,16 +270,20 @@ fn resolve_cel<'a>(
     node: &anim_project::NodeData,
     base_index: i64,
     t: &Rational,
-) -> SceneResult<(Option<anim_core::AssetId>, Option<&'a anim_project::CelLocalDelta>)> {
+) -> SceneResult<(
+    Option<anim_core::AssetId>,
+    Option<&'a anim_project::CelLocalDelta>,
+    Option<i64>,
+)> {
     let Some(table) = scene.cel_tables.get(&id) else {
-        return Ok((node.asset, None));
+        return Ok((node.asset, None, None));
     };
     let index = override_int_or(scene, id, PROPERTY_CEL, base_index, t)?;
     let entry = table
         .entries
         .get(&index)
         .ok_or_else(|| SceneError::UnknownCel { node: node.name.clone(), index })?;
-    Ok((Some(entry.asset), Some(&entry.delta)))
+    Ok((Some(entry.asset), Some(&entry.delta), Some(index)))
 }
 
 /// Layer override plumbing shared by z/opacity/visible reads.

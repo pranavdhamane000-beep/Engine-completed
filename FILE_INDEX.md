@@ -461,7 +461,7 @@ Directories:
 - `skin_reference.rs` (11 tests)
 - `extract_pipeline_truth.rs` (production extraction, motion and weighted-mesh history)
 - `face_fade.rs` (GPU full and masked face blends, allocation and non-color ownership)
-- `cel_swapping.rs` (selected asset/transform reach one draw item; face-cel coexistence)
+- `cel_swapping.rs` (selected asset/transform reach one draw item; face-cel coexistence; cel/face velocity invalidation and reacquisition)
 - `character_variants.rs` (rig culling, topology invalidation, inherited physical depth and active variant attachment)
 - `support/weighted_mesh.rs` (RTX mesh growth refusal, 120-frame reuse, seek/resize, and layer-order tests)
 

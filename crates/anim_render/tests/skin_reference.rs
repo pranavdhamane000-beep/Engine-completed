@@ -347,6 +347,7 @@ fn frame_with_mesh(key: MeshKey, mesh: anim_render::skinning::MeshGeometry) -> R
         camera_id: None,
         cut: false,
         character_rigs: BTreeMap::new(),
+        cel_indices: BTreeMap::new(),
         topology_changed: false,
         quality: RenderQuality::Preview,
     }

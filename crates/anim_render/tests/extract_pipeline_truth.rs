@@ -50,6 +50,7 @@ fn pipeline_inputs() -> (SceneSnapshot, SimulationFrame, PreviousFrameState) {
             world_transform: [[1.0, 0.0, 2.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
             z: 0.0,
             physical_depth: None,
+            cel_index: None,
             opacity: 1.0,
             visible: true,
             asset: Some(AssetId::from_u128(11)),

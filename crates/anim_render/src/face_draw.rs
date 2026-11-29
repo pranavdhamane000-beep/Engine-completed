@@ -68,9 +68,20 @@ enum FaceDrawPlan {
 impl FaceDrawPlan {
     fn apply(self, items: &mut Vec<DrawItem>) {
         match self {
-            Self::Replace { target, asset } => items[target].asset = Some(asset),
+            Self::Replace { target, asset } => {
+                let item = &mut items[target];
+                if item.asset != Some(asset) {
+                    item.velocity_valid = false;
+                    item.previous_transform = item.current_transform;
+                }
+                item.asset = Some(asset);
+            }
             Self::Overlay { target, asset, draw_index, removed } => {
                 let mut item = items[target];
+                if item.asset != Some(asset) {
+                    item.velocity_valid = false;
+                    item.previous_transform = item.current_transform;
+                }
                 item.asset = Some(asset);
                 item.draw_index = draw_index;
                 let mut insert_at = target + 1;

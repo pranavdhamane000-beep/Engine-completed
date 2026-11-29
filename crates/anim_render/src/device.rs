@@ -749,6 +749,21 @@ fn divergent_draws(base: &[DrawItem], replacement: &[DrawItem]) -> BTreeSet<Mesh
         .collect()
 }
 
+struct GpuAtlasPage {
+    _texture: wgpu::Texture,
+    _view: wgpu::TextureView,
+    bind_group: wgpu::BindGroup,
+    record: Option<crate::memory::resource::ResourceId>,
+}
+
+fn retire_atlas_pages(memory: &mut MemoryManager, pages: Vec<GpuAtlasPage>) {
+    for page in pages {
+        if let Some(record) = page.record {
+            memory.retire_completed_resource(record);
+        }
+    }
+}
+
 /// The WP06 renderer session. Targets and pipelines are owned here;
 /// the `Device`/`Queue` are borrowed per call (D-11).
 pub struct Renderer {
@@ -790,23 +805,12 @@ pub struct Renderer {
     /// profile, which is why the shipped G5 goldens are unchanged).
     post_requests: Vec<anim_project::schema::vfx::PostEffectRequest>,
 
-    /// Artwork atlas (WP23 Slice E0). Before these five fields existed the
-    /// renderer had no texture to bind: artwork was decoded by `anim_assets` and
-    /// then dropped, and every item drew a flat tint. The default is a 1x1
-    /// fully transparent texture, so the scene pipeline's group 2 is always
-    /// satisfiable and "this project has no artwork" stays a data condition
-    /// instead of becoming a second pipeline shape.
-    atlas_texture: wgpu::Texture,
-    atlas_view: wgpu::TextureView,
+    /// Artwork atlas pages. Page 0 is the transparent fallback until a project
+    /// atlas is uploaded; every page shares one sampler and one bind-group layout.
     atlas_sampler: wgpu::Sampler,
-    atlas_bind_group: wgpu::BindGroup,
-    /// The atlas currently uploaded, or `None` while the 1x1 fallback is bound.
-    /// Held as the packer's own result so the lookup is `Atlas::uv_for` - one
-    /// table, one owner - instead of a second rectangle list maintained here,
-    /// which would be a second place for the artwork layout to be wrong.
-    /// Keeping the CPU pixels alive next to the GPU copy is accepted for now and
-    /// is part of ADR-0027 residual 1 (atlas bytes are outside §16 accounting).
-    atlas: Option<std::sync::Arc<crate::texture::Atlas>>,
+    atlas_pages: Vec<GpuAtlasPage>,
+    /// CPU locations for the currently uploaded pages; `None` means fallback only.
+    atlas: Option<std::sync::Arc<crate::texture::AtlasSet>>,
 }
 
 /// The 1x1 transparent fallback atlas.
@@ -1080,10 +1084,13 @@ impl Renderer {
             pipelines,
             camera_buffer,
             camera_bind_group,
-            atlas_texture: atlas.0,
-            atlas_view: atlas.1,
             atlas_sampler: atlas.2,
-            atlas_bind_group: atlas.3,
+            atlas_pages: vec![GpuAtlasPage {
+                _texture: atlas.0,
+                _view: atlas.1,
+                bind_group: atlas.3,
+                record: None,
+            }],
             atlas: None,
             quad,
             trail_buffers: None,
@@ -1180,102 +1187,236 @@ impl Renderer {
     }
 
     /// Read-only view of the caller-seeded extraction history.
-    /// Where an asset sits in the currently uploaded atlas, if anywhere. A miss
-    /// is not an error: the item draws the flat-quad path it drew before
-    /// artwork existed, and `set_atlas` is what decides coverage.
-    fn atlas_uv_for(&self, asset: anim_core::id::AssetId) -> Option<[f32; 4]> {
-        self.atlas.as_ref()?.uv_for(asset)
+    /// Where an asset sits in the currently uploaded atlas set, if anywhere. A
+    /// miss is not an error: the item keeps the flat-quad path.
+    fn atlas_location_for(
+        &self,
+        asset: anim_core::id::AssetId,
+    ) -> Option<crate::texture::AtlasLocation> {
+        self.atlas.as_ref()?.resolve(asset)
     }
 
-    /// Upload a packed artwork atlas and make it the renderer's current one.
-    ///
-    /// Rows are padded to the 256-byte `COPY_BYTES_PER_ROW_ALIGNMENT` using the
-    /// same helper the readback path uses for the inverse operation, so the
-    /// number is not restated here; an unpadded multi-row upload is a validation
-    /// error that arrives as a device error rather than a `RenderError`, which is
-    /// the failure mode this function exists to avoid.
-    ///
-    /// NOT YET ACCOUNTED: the atlas bytes are outside the §16 memory manager
-    /// (no `register_resource` call), so a project with heavy artwork reports
-    /// lower GPU residency than it really holds. Recorded as a residual rather
-    /// than asserted as budget-safe.
+    /// Compatibility wrapper for the legacy single-atlas API.
     pub fn set_atlas(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         atlas: crate::texture::Atlas,
     ) -> RenderResult<()> {
+        let locations = atlas
+            .entries
+            .iter()
+            .map(|entry| {
+                (entry.asset, crate::texture::AtlasLocation { page: 0, uv: entry.uv })
+            })
+            .collect();
+        self.set_atlas_set(
+            device,
+            queue,
+            crate::texture::AtlasSet { pages: vec![atlas], locations },
+        )
+    }
+
+    /// Upload every atlas page before replacing the current set. Rows are padded
+    /// to the 256-byte copy alignment, and each page is registered with §16
+    /// memory accounting while its CPU shadow remains alive in the `AtlasSet`.
+    pub fn set_atlas_set(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        atlas: crate::texture::AtlasSet,
+    ) -> RenderResult<()> {
+        if atlas.pages.is_empty() {
+            return self.clear_atlas(device, queue);
+        }
         let limits = device.limits();
-        if atlas.width > limits.max_texture_dimension_2d
-            || atlas.height > limits.max_texture_dimension_2d
-        {
-            return Err(RenderError::InvalidGraph(format!(
-                "atlas {}x{} exceeds the adapter's max 2D texture dimension {}",
-                atlas.width, atlas.height, limits.max_texture_dimension_2d
-            )));
+        for page in &atlas.pages {
+            if page.width > limits.max_texture_dimension_2d
+                || page.height > limits.max_texture_dimension_2d
+            {
+                return Err(RenderError::InvalidGraph(format!(
+                    "atlas page {}x{} exceeds the adapter's max 2D texture dimension {}",
+                    page.width, page.height, limits.max_texture_dimension_2d
+                )));
+            }
+            let expected = (page.width as usize)
+                .checked_mul(page.height as usize)
+                .and_then(|pixels| pixels.checked_mul(4))
+                .ok_or_else(|| {
+                    RenderError::InvalidGraph("atlas page size overflow".into())
+                })?;
+            if page.width == 0 || page.height == 0 || page.pixels.len() != expected {
+                return Err(RenderError::InvalidGraph(
+                    "atlas page dimensions and pixel length disagree".into(),
+                ));
+            }
         }
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("anim_render.atlas.artwork"),
-            size: wgpu::Extent3d {
-                width: atlas.width,
-                height: atlas.height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let row_bytes = (atlas.width as usize) * 4;
-        let padded_row = crate::readback::padded_bytes_per_row(4, atlas.width) as usize;
-        let mut staging = vec![0u8; padded_row * (atlas.height as usize)];
-        for row in 0..(atlas.height as usize) {
-            let src = row * row_bytes;
-            let dst = row * padded_row;
-            staging[dst..dst + row_bytes]
-                .copy_from_slice(&atlas.pixels[src..src + row_bytes]);
+        for (asset, location) in &atlas.locations {
+            let valid = atlas
+                .pages
+                .get(location.page)
+                .is_some_and(|page| page.uv_for(*asset) == Some(location.uv));
+            if !valid {
+                return Err(RenderError::InvalidGraph(format!(
+                    "atlas location for {asset} does not match page {}",
+                    location.page
+                )));
+            }
         }
-        queue.write_texture(
-            texture.as_image_copy(),
-            &staging,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(padded_row as u32),
-                rows_per_image: Some(atlas.height),
-            },
-            wgpu::Extent3d {
-                width: atlas.width,
-                height: atlas.height,
-                depth_or_array_layers: 1,
-            },
-        );
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        // The sampler is reused: its parameters are a pipeline contract, not
-        // per-atlas state, and rebuilding it would let two projects draw the
-        // same sprite with different filtering.
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("anim_render.atlas.bg.artwork"),
-            layout: &self.pipelines.scene.atlas_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&view),
+        let entry_count = atlas.pages.iter().map(|page| page.entries.len()).sum::<usize>();
+        if atlas.locations.len() != entry_count {
+            return Err(RenderError::InvalidGraph(
+                "atlas set locations do not cover every page entry".into(),
+            ));
+        }
+        let total = atlas.pages.iter().try_fold(0u64, |total, page| {
+            total
+                .checked_add(page.byte_size() as u64)
+                .ok_or_else(|| RenderError::InvalidGraph("atlas byte size overflow".into()))
+        })?;
+        let submitted = self.memory.submitted_high();
+        if submitted > self.memory.completed_high() {
+            device.poll(wgpu::PollType::wait_indefinitely()).map_err(|error| {
+                RenderError::InvalidSnapshot(format!("atlas retirement: {error}"))
+            })?;
+            self.memory.on_completed(submitted);
+        }
+        let permit = if self.memory.metrics().telemetry_available {
+            Some(
+                self.memory
+                    .preflight_owned_allocation(
+                        total,
+                        crate::ResourcePriority::CurrentFrame,
+                    )
+                    .map_err(|error| error.to_render_error())?,
+            )
+        } else {
+            None
+        };
+        device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let mut pages = Vec::with_capacity(atlas.pages.len());
+        for (index, page) in atlas.pages.iter().enumerate() {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(&format!("anim_render.atlas.artwork.{index}")),
+                size: wgpu::Extent3d {
+                    width: page.width,
+                    height: page.height,
+                    depth_or_array_layers: 1,
                 },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.atlas_sampler),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let row_bytes = (page.width as usize) * 4;
+            let padded_row = crate::readback::padded_bytes_per_row(4, page.width) as usize;
+            let mut staging = vec![0u8; padded_row * (page.height as usize)];
+            for row in 0..(page.height as usize) {
+                let src = row * row_bytes;
+                let dst = row * padded_row;
+                staging[dst..dst + row_bytes]
+                    .copy_from_slice(&page.pixels[src..src + row_bytes]);
+            }
+            queue.write_texture(
+                texture.as_image_copy(),
+                &staging,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_row as u32),
+                    rows_per_image: Some(page.height),
                 },
-            ],
-        });
+                wgpu::Extent3d {
+                    width: page.width,
+                    height: page.height,
+                    depth_or_array_layers: 1,
+                },
+            );
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(&format!("anim_render.atlas.bg.artwork.{index}")),
+                layout: &self.pipelines.scene.atlas_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.atlas_sampler),
+                    },
+                ],
+            });
+            pages.push(GpuAtlasPage {
+                _texture: texture,
+                _view: view,
+                bind_group,
+                record: None,
+            });
+        }
+        if let Some(error) = pollster::block_on(device.pop_error_scope()) {
+            return Err(RenderError::OutOfMemory(error.to_string()));
+        }
+        let mut records = Vec::with_capacity(pages.len());
+        for (index, page) in atlas.pages.iter().enumerate() {
+            match self.memory.register_resource(crate::memory::resource::ResourceRecord {
+                id: crate::memory::resource::ResourceId::PLACEHOLDER,
+                label: format!("artwork_atlas_page_{index}"),
+                bytes: page.byte_size() as u64,
+                source: crate::ContentSource::CpuShadow,
+                priority: crate::ResourcePriority::CurrentFrame,
+                last_used_serial: 0,
+                last_used_frame: 0,
+                resident: true,
+                locked: true,
+                reload_state: crate::memory::resource::ReloadState::Resident,
+            }) {
+                Ok(record) => records.push(Some(record)),
+                Err(error) => {
+                    retire_atlas_pages(&mut self.memory, pages);
+                    return Err(error.to_render_error());
+                }
+            }
+        }
+        for (gpu, record) in pages.iter_mut().zip(records) {
+            gpu.record = record;
+        }
+        if let Some(permit) = permit {
+            permit.commit();
+        }
+        let old = std::mem::replace(&mut self.atlas_pages, pages);
         self.atlas = Some(std::sync::Arc::new(atlas));
-        self.atlas_texture = texture;
-        self.atlas_view = view;
-        self.atlas_bind_group = bind_group;
-        // Stored by value inside the Arc: the packer's output is moved here
-        // rather than copied, because a full RGBA atlas is exactly the kind of
-        // buffer a renderer should not duplicate per upload.
+        retire_atlas_pages(&mut self.memory, old);
+        Ok(())
+    }
+
+    /// Drop the current project atlas and restore the transparent fallback.
+    pub fn clear_atlas(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> RenderResult<()> {
+        let submitted = self.memory.submitted_high();
+        if submitted > self.memory.completed_high() {
+            device.poll(wgpu::PollType::wait_indefinitely()).map_err(|error| {
+                RenderError::InvalidSnapshot(format!("atlas clear retirement: {error}"))
+            })?;
+            self.memory.on_completed(submitted);
+        }
+        let fallback =
+            create_fallback_atlas(device, queue, &self.pipelines.scene.atlas_layout)?;
+        let old = std::mem::replace(
+            &mut self.atlas_pages,
+            vec![GpuAtlasPage {
+                _texture: fallback.0,
+                _view: fallback.1,
+                bind_group: fallback.3,
+                record: None,
+            }],
+        );
+        self.atlas = None;
+        retire_atlas_pages(&mut self.memory, old);
         Ok(())
     }
 
@@ -1791,13 +1932,20 @@ impl Renderer {
          -> RenderResult<()> {
             // Each branch uses its own sorted instance order and shares the
             // immutable geometry buffers by draw identity.
+            let mut instance_pages = Vec::with_capacity(items.len());
             let instances: Vec<_> = items
                 .iter()
                 .map(|item| {
                     let mut instance =
-                        match item.asset.and_then(|asset| self.atlas_uv_for(asset)) {
-                            Some(uv) => InstanceData::from_item_textured(item, uv),
-                            None => InstanceData::from_item(item),
+                        match item.asset.and_then(|asset| self.atlas_location_for(asset)) {
+                            Some(location) => {
+                                instance_pages.push(location.page);
+                                InstanceData::from_item_textured(item, location.uv)
+                            }
+                            None => {
+                                instance_pages.push(0);
+                                InstanceData::from_item(item)
+                            }
                         };
                     if invalid_velocity
                         .as_ref()
@@ -1827,15 +1975,18 @@ impl Renderer {
                     resource: buffer.as_entire_binding(),
                 }],
             });
+            let atlas_bind_groups: Vec<_> =
+                self.atlas_pages.iter().map(|page| &page.bind_group).collect();
             let mut ctx = PassContext {
                 device,
                 pipeline_info: &self.pipelines,
                 camera_bg: &self.camera_bind_group,
-                atlas_bg: &self.atlas_bind_group,
+                atlas_bind_groups: &atlas_bind_groups,
                 instance_bg: &instance_bg,
                 views: views.scene(color),
                 items,
                 instances: &instances,
+                instance_pages: &instance_pages,
                 trails: self.trail_buffers.as_ref().map(|buffers| (buffers, &trails)),
                 meshes: self.mesh_buffers.as_ref().map(|buffers| (buffers, &meshes)),
                 pass_log: log,
@@ -2163,11 +2314,18 @@ impl Renderer {
         };
         queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&camera));
         let views = TargetViews::from_textures(&self.targets, &self.output);
+        let mut instance_pages = Vec::with_capacity(items.len());
         let instances: Vec<InstanceData> = items
             .iter()
-            .map(|item| match item.asset.and_then(|asset| self.atlas_uv_for(asset)) {
-                Some(uv) => InstanceData::from_item_textured(item, uv),
-                None => InstanceData::from_item(item),
+            .map(|item| match item.asset.and_then(|asset| self.atlas_location_for(asset)) {
+                Some(location) => {
+                    instance_pages.push(location.page);
+                    InstanceData::from_item_textured(item, location.uv)
+                }
+                None => {
+                    instance_pages.push(0);
+                    InstanceData::from_item(item)
+                }
             })
             .collect();
         let empty = <InstanceData as Zeroable>::zeroed();
@@ -2194,15 +2352,18 @@ impl Renderer {
         });
         {
             let mut log: Vec<crate::graph::MainPass> = Vec::new();
+            let atlas_bind_groups: Vec<_> =
+                self.atlas_pages.iter().map(|page| &page.bind_group).collect();
             let mut ctx = PassContext {
                 device,
                 pipeline_info: &self.pipelines,
                 camera_bg: &self.camera_bind_group,
-                atlas_bg: &self.atlas_bind_group,
+                atlas_bind_groups: &atlas_bind_groups,
                 instance_bg: &instance_bg,
                 views: views.scene(color),
                 items,
                 instances: &instances,
+                instance_pages: &instance_pages,
                 trails: self.trail_buffers.as_ref().map(|buffers| (buffers, &trails)),
                 meshes: self.mesh_buffers.as_ref().map(|buffers| (buffers, &meshes)),
                 pass_log: &mut log,

@@ -134,6 +134,7 @@ fn full_pack_cli_reports_a_deterministic_pass() {
     assert_eq!(report["certification"], "full_pack");
     assert_eq!(report["image_count"], 1);
     assert_eq!(report["atlas"]["images"], 1);
+    assert_eq!(report["atlas"]["pages"], 1);
 }
 
 #[test]
@@ -193,6 +194,7 @@ fn itachi_legacy_trim_table_passes_real_alpha_crop_and_atlas_checks() {
     assert_eq!(report["certification"], "asset_integrity_only");
     assert_eq!(report["image_count"], 26);
     assert_eq!(report["atlas"]["images"], 26);
+    assert_eq!(report["atlas"]["pages"], 1);
     assert!(report["atlas"]["width"].as_u64().expect("atlas width") <= 4096);
     assert!(report["atlas"]["height"].as_u64().expect("atlas height") <= 4096);
     for check in ["alpha_hygiene", "source_crop", "trim_registration", "atlas"] {

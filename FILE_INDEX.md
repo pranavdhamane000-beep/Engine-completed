@@ -189,6 +189,7 @@ Directories:
 - `src/shaders/speed_lines.wgsl`
 - `src/shaders/transparent.wgsl`
 - `src/targets.rs`
+- `src/texture.rs` — deterministic single/paged atlas packing, page-local UVs, project atlas-set loading and capacity refusals
 
 ### anim_vfx
 - `Cargo.toml`
@@ -407,7 +408,7 @@ Directories:
 - `Cargo.toml`
 - `src/main.rs` — binary `anim_headless` (declares `camera`, `character_pack`, `cli` and `determinism`)
 - `src/cli.rs` — clap schema + export, §20.7 determinism, read-only character-pack validation and asset-first persistence import wiring
-- `src/character_pack.rs` — strict pack/trim schemas, PNG/alpha/registration checks, joint/swap/framing gates and real atlas validation
+- `src/character_pack.rs` — strict pack/trim schemas, PNG/alpha/registration checks, joint/swap/framing gates and real paged-atlas validation
 - `src/determinism.rs` — the spec §20.7 runner as it now is: loads the document,
   steps `anim_sim`, digests `anim_scene` events and mixes through `anim_audio`
   (task #12, ADR-0023 §9). No `src/lib.rs` exists in this crate; the index said one
@@ -463,6 +464,7 @@ Directories:
 - `face_fade.rs` (GPU full and masked face blends, allocation and non-color ownership)
 - `cel_swapping.rs` (selected asset/transform reach one draw item; face-cel coexistence; cel/face velocity invalidation and reacquisition)
 - `character_variants.rs` (rig culling, topology invalidation, inherited physical depth and active variant attachment)
+- `atlas_paging.rs` (interleaved pages, cross-page face/two-shot blends, atomic replacement and memory accounting)
 - `support/weighted_mesh.rs` (RTX mesh growth refusal, 120-frame reuse, seek/resize, and layer-order tests)
 
 ### anim_scene/tests/
@@ -496,7 +498,7 @@ Directories:
 - `character_pack.rs` — full-pack CLI pass, deterministic report, schema/semantic negative controls and real Itachi trim/atlas validation
 - `character_pack_import.rs` — persistence CLI success, all-rig shared-actor import, deterministic repeat, overwrite protection and failure-before-document-publication controls
 - `determinism.rs` (2 tests)
-- `export_pipeline.rs` (31 tests: 30 passed / 1 ignored regeneration test)
+- `export_pipeline.rs` (38 tests: 37 passed / 1 ignored regeneration test; includes real multi-page artwork export)
 - `rig_pixel.rs` (decoded rigid-attachment pixel proof)
 
 ### anim_audio/tests/

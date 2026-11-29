@@ -1021,6 +1021,51 @@ fn artwork_from_a_png_reaches_the_exported_pixels() {
 }
 
 #[test]
+fn artwork_larger_than_one_atlas_exports_from_the_correct_page() {
+    let directory = tempfile::tempdir().expect("directory");
+    let project = paged_artwork_fixture(directory.path());
+    let document =
+        anim_project::load_document(&project).expect("load paged artwork fixture");
+    let store = anim_assets::AssetStore::new(directory.path());
+    let atlas = anim_render::texture::load_project_atlas_set(&store, &document.assets)
+        .expect("load paged atlas")
+        .expect("artwork atlas");
+    assert!(atlas.pages.len() > 1);
+    let scene = document.scenes.values().next().expect("scene");
+    let root = scene.nodes.values().find(|node| node.parent.is_none()).expect("root node");
+    let root_asset = root.asset.expect("root artwork");
+    assert!(atlas.resolve(root_asset).expect("root atlas location").page > 0);
+
+    let output = directory.path().join("paged.mov");
+    let (ok, error) = run_export_at_frames(&project, &output, "0..2", &[]);
+    assert!(ok, "{error}");
+    let frames = decode_frames_rgba(&output);
+    let frame_bytes = 64 * 48 * 4;
+    assert_eq!(frames.len(), frame_bytes * 2);
+    for frame in frames.chunks(frame_bytes) {
+        let magenta = frame
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|pixel| {
+                pixel[0] > 150 && pixel[1] < 60 && pixel[2] > 150 && pixel[3] > 200
+            })
+            .count();
+        let mut colours: BTreeMap<[u8; 3], usize> = BTreeMap::new();
+        for pixel in frame.as_chunks::<4>().0 {
+            *colours.entry([pixel[0], pixel[1], pixel[2]]).or_default() += 1;
+        }
+        let mut common: Vec<_> = colours.into_iter().collect();
+        common.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+        common.truncate(5);
+        assert!(
+            magenta > 20,
+            "page-1 artwork did not reach exported pixels: {magenta}; common={common:?}"
+        );
+    }
+}
+
+#[test]
 fn full_face_override_reaches_exported_pixels() {
     use anim_project::schema::face_override::{
         CelRef, DeformMask, FaceCelBlend, FaceCelLayer, FaceCelOverride, FaceKey,
@@ -2587,6 +2632,43 @@ fn artwork_fixture(root: &Path) -> std::path::PathBuf {
     node.asset = Some(card_id);
     let bytes = anim_project::canonical_json(&document).expect("canonical bytes");
     std::fs::write(&path, bytes).expect("write fixture");
+    path
+}
+
+fn paged_artwork_fixture(root: &Path) -> std::path::PathBuf {
+    let path = artwork_fixture(root);
+    let mut document = anim_project::load_document(&path).expect("load fixture");
+    let store = anim_assets::AssetStore::new(root);
+    let colors = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 0, 255, 255]];
+    for (offset, color) in colors.into_iter().enumerate() {
+        let pixels = color.repeat(1024 * 3000);
+        let png = anim_test_support::png::png_rgba8_srgb(1024, 3000, &pixels);
+        let hash = anim_assets::ContentHash(*blake3::hash(&png).as_bytes());
+        let id = anim_core::AssetId::from_u128(100 + offset as u128);
+        let entry = anim_assets::AssetManifestEntry::new(
+            id,
+            hash,
+            png.len() as u64,
+            anim_assets::AssetKind::Image,
+            1,
+            vec![],
+            format!("page-{offset}.png"),
+        )
+        .expect("paged artwork asset");
+        document.assets.insert(entry).expect("paged artwork manifest");
+        let object = store.object_path(&hash);
+        std::fs::create_dir_all(object.parent().expect("object parent")).expect("store");
+        std::fs::write(&object, &png).expect("paged artwork bytes");
+    }
+    let scene = document.scenes.values_mut().next().expect("scene");
+    let root_node =
+        scene.nodes.values_mut().find(|node| node.parent.is_none()).expect("root node");
+    root_node.asset = Some(anim_core::AssetId::from_u128(103));
+    std::fs::write(
+        &path,
+        anim_project::canonical_json(&document).expect("canonical paged artwork"),
+    )
+    .expect("write paged artwork fixture");
     path
 }
 

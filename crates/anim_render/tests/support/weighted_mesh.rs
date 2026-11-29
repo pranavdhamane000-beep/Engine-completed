@@ -354,6 +354,7 @@ fn weighted_mesh_gpu_recovers_from_growth_refusal_seek_and_resize() {
 fn weighted_mesh_gpu_updates_indices_and_translucent_layer_order() {
     let (device, queue) = gpu_device::require_gpu("weighted mesh layer order");
     let mut gpu = renderer(&device, &queue);
+    let baseline_allocations = gpu.memory().metrics().counters.allocations_granted;
     let mut rig = Rig::new();
     let first = rig.frame(&gpu, false);
     let original = pixels(&mut gpu, &device, &queue, &first);
@@ -396,5 +397,8 @@ fn weighted_mesh_gpu_updates_indices_and_translucent_layer_order() {
     let mut clean = renderer(&device, &queue);
     let reference = rig.frame(&clean, false);
     assert_eq!(edited_pixels, pixels(&mut clean, &device, &queue, &reference));
-    assert_eq!(gpu.memory().metrics().counters.allocations_granted, 1);
+    assert_eq!(
+        gpu.memory().metrics().counters.allocations_granted,
+        baseline_allocations + 1
+    );
 }

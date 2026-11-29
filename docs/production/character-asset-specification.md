@@ -1,8 +1,8 @@
 # Character Asset Specification
 
-- **Revision:** 2.6
+- **Revision:** 2.7
 - **Date:** 2026-11-28
-- **Engine baseline:** `466af6f`
+- **Engine baseline:** `5b8ce90`
 - **Scope:** Character-pack authoring, validation and export for `animation_engine`. Engine features marked **Missing** or **Partial** in §9 are requirements, not current capabilities.
 
 The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are normative.
@@ -80,7 +80,7 @@ The pack manifest and rig manifests are authoring-side contracts. The pure impor
 ## 2. Canvas, Resolution and Alpha Standards
 
 * **One canvas per rig:** Every master in a rig MUST use that rig's virtual canvas. `closeup_bust` MAY use a different native size, such as `1024 × 1024`, without changing the side-combat canvas.
-* **Alpha trimming:** Keep untrimmed masters for editing, then alpha-trim into `trim_table.json` before atlas packing. Trimming is required because the current project-wide atlas is limited to `4096 × 4096`.
+* **Alpha trimming:** Keep untrimmed masters for editing, then alpha-trim into `trim_table.json` before atlas packing. Each deterministic atlas page is limited to `4096 × 4096`; projects larger than one page are packed and rendered across multiple pages.
 * **Ground and root:** Place the neutral soles on `ground_y_px`. Store `root_origin_px` separately and derive the root-to-ground offset during import; never assume the two are identical.
 * **Format:** `8-bit RGBA PNG`, sRGB color, **straight alpha only**. Premultiplied PNGs are rejected until the importer can unpremultiply them losslessly enough for the renderer contract.
 * **Alpha hygiene:** No white/gray matte fringe, color contamination under zero-alpha pixels, baked ground shadows or ground lines. Contact shadow is a separate `contact_shadow` node.
@@ -265,7 +265,7 @@ Use `Step` for holds and hard snaps. Use `Smooth` for arcs and settles. Bezier e
 | 2 | Overlap and bleed | Torso and pelvis contain no sleeve, hand or thigh pixels; underpainted regions are complete. | Character artist |
 | 3 | Joint sweep | Every `5°` plus both authored limits; 135° where allowed; inner pivot disk remains filled; no hole/notch over one pixel. | Technical animator |
 | 4 | Hierarchy and registration | Offsets equal the formulas in §6; zero translation is allowed only for documented coincident pivots; identity pose matches the master composite. | Technical animator |
-| 5 | Atlas capacity | Run the real `pack_atlas` over every image in the export/project set, including inactive angles, swaps and key cels. Width and height MUST be ≤4096. | Render engineer |
+| 5 | Atlas capacity | Run the real `pack_atlas_pages` over every image in the export/project set, including inactive angles, swaps and key cels. Every page MUST be ≤4096 per edge; multi-page projects must resolve every active asset to a valid page/UV. | Render engineer |
 | 6 | Framing | Measure neutral and apex alpha bounds. Standing headroom ≥10% of viewport height; jump-apex clearance ≥5%. Low-angle crops require shot approval. | Technical animator |
 | 7 | Swap exclusivity | Exactly one member per swap group per frame; all ranges are complementary; no missing asset or double-visible frame. | Character artist + technical animator |
 | 8 | Import round-trip | Save/reopen preserves ids, pivots, trims, contacts and asset references; repeated builds are byte-identical. | Tools/render engineer |
@@ -293,7 +293,7 @@ The first command performs full pack validation. The second is a migration check
 
 | Capability | Status |
 |---|---|
-| Textured artwork atlas | Implemented; one project-wide `4096 × 4096` shelf atlas |
+| Textured artwork atlas | Implemented; deterministic `4096 × 4096` pages with per-draw bind-group switching and memory accounting |
 | Character-pack importer | Implemented as pure single-rig and all-rig builders plus `import-character-pack` persistence CLI |
 | General `PROPERTY_CEL` consumer | Implemented; scene cel tables resolve asset and local transform deltas into `EvaluatedNode`/`DrawItem` |
 | Face-cel replacement and culling | Implemented as a dedicated project-level face path |
@@ -312,16 +312,15 @@ Validation refuses missing nodes/assets, missing index 0, negative/unknown indic
 
 **Acceptance:** Exact rational Step keys swap both asset and differently sized transform; parent rotation/scale composes correctly; one item draws; missing indices fail; table-free documents keep their previous bytes and snapshot digests; existing face-cel and visible-sibling fixtures remain unchanged.
 
-### 9.2 Atlas capacity — Confirmed limitation
+### 9.2 Atlas capacity — Implemented
 
-**Current gap:** `load_project_atlas` is defined in `anim_render::texture` and called by export. It packs every image in the project into one atlas.
+`pack_atlas_pages` first preserves the exact legacy `pack_atlas` result whenever the project fits one page. Only an aggregate capacity refusal starts deterministic additional pages, sorted globally by `AssetId` and packed with the same padding and half-texel UV inset. A single cell that cannot fit with padding is still refused.
 
-**Required upgrade:** Choose one deterministic design:
+`AtlasSet` maps every asset to a page and page-local UV. Export and desktop preview load the complete set once; the renderer keeps one bind group per page and switches group 2 only when an item's page changes, while iterating the existing painter order. The 176-byte `InstanceData` ABI, WGSL, pass order, project schema and export schema are unchanged. Untextured items and atlas misses use page 0 with the existing flat-quad path.
 
-* per-shot/per-frame atlas paging with a stable layout key, or
-* multiple atlas bindings/texture arrays with an `atlas_index` per instance.
+Each uploaded page is registered with the §16 memory manager as a locked CPU-shadowed current-frame resource. Budget preflight applies when telemetry or a synthetic budget is available; without telemetry the page is still accounted and real GPU allocation errors remain authoritative instead of inventing a zero-byte OOM. Replacement waits for outstanding submissions, stages every new page before swapping, and retires old records only after completion.
 
-**Acceptance:** A project exceeding one atlas exports correctly; active frames never reference a missing UV; seek and load order do not change pixels; inactive assets are not packed when paging; atlas bytes appear in memory reporting.
+**Acceptance covered by regression tests:** exact one-page equality; shuffled-input determinism; complete asset/page/UV coverage; impossible padded-cell refusal; interleaved page-0/page-1 drawing in painter order; cross-page face and two-shot blends; atomic invalid-set refusal; replacement/clear memory accounting; and a real CLI export whose root artwork resides on page 1. Inactive assets are still packed because export loads the complete verified project manifest; per-shot paging remains a future memory optimization, not a claim of this upgrade.
 
 ### 9.3 Bezier/custom easing — Optional enhancement
 
@@ -356,7 +355,7 @@ Face targets/parts and combat participants on multi-rig actors are rejected unti
 1. **Complete:** read-only validator, pure one-rig importer, persistence CLI, straight-alpha enforcement and the §8 QA gates.
 2. **Complete:** general cel swapping with shared face-cel ordering and deterministic transform deltas.
 3. **Complete:** multi-angle rig switching and layer/depth separation.
-4. Atlas paging or multiple bindings when measured asset sets exceed one atlas.
+4. **Complete:** deterministic atlas paging with multiple bindings.
 5. Optional Bezier shaping, then FFD/morph deformation after the rig/cel workflow is stable.
 
 ---
@@ -371,3 +370,4 @@ Face targets/parts and combat participants on multi-rig actors are rejected unti
 * **v2.4 (2026-11-27):** Implemented general scene cel tables, Step-only asset/transform resolution, importer swap-group tables, validation, and face-cel coexistence.
 * **v2.5 (2026-11-28):** Implemented all-rig import, deterministic Step/cut/shot rig selection, inactive-art culling, active-only simulation with contact reacquisition, gated checkpoint identity, render topology invalidation, and inherited physical depth independent of painter order.
 * **v2.6 (2026-11-28):** Added submitted-asset draw history so general cel and face-cel endpoint switches invalidate stale velocity for one frame and reacquire clean history afterward.
+* **v2.7 (2026-11-28):** Removed the single-atlas ceiling with deterministic pages, per-draw bind-group switching, unchanged instance/WGSL ABI, accounted GPU pages, and multi-page renderer/export proofs.

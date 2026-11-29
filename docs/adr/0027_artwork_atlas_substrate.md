@@ -146,17 +146,18 @@ CRC polynomial literal was mistyped as 7 hex digits), in the CPU test, before an
 
 ## Residuals
 
-1. **Atlas bytes are not registered with the §16 memory manager.** `set_atlas` documents
-   it in its own doc comment; a project with heavy artwork currently reports lower GPU
-   residency than it holds. This belongs in the §44 hardware-envelope work, where the
-   budget is the subject.
+1. **Closed by deterministic paging (2026-11-28).** Every uploaded atlas page is registered
+   with the §16 memory manager as a locked CPU-shadowed current-frame resource. Budget
+   preflight applies when telemetry or a synthetic budget exists; without telemetry the
+   page remains accounted and real allocation errors stay authoritative.
 2. **Only `ordered_2d` samples.** `scene.wgsl` (opaque MRT) and `transparent.wgsl`
    (particles) declare the layout and receive the binding but ignore `flags.w`. Nothing
    authored reaches those passes with an asset today, so this is scope, not a gap — but it
    is the sentence to check before assuming "artwork works everywhere".
-3. **One atlas per renderer, rebuilt when set.** There is no cross-frame cache keyed by
-   content hash and no eviction; the export uploads once before its frame loop, which is
-   correct for a single scene and unmeasured for many.
+3. **One atlas set per renderer, rebuilt when set.** Multiple pages are supported, but
+   there is still no cross-frame cache keyed by content hash and no eviction; export
+   uploads once before its frame loop, which is correct for a single scene and unmeasured
+   for many.
 4. **Alpha semantics for textured items.** The straight-alpha decode now multiplies the
    *combined* colour by the *combined* alpha; that is coherent for straight-alpha artwork
    over a straight-alpha tint, and it is untested against premultiplied artwork. The

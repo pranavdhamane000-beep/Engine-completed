@@ -38,19 +38,23 @@ pub(crate) fn run(
         });
 
         let mut last_pipeline: Option<&wgpu::RenderPipeline> = None;
+        let mut last_atlas_page = None;
         for (slot, item) in ctx.items.iter().enumerate() {
             if item.material_pass != MATERIAL_TRANSPARENT {
                 continue;
             }
             let pipeline = pipeline_for(ctx.pipeline_info, item)?;
-            if last_pipeline != Some(pipeline) {
+            let pipeline_changed = last_pipeline != Some(pipeline);
+            if pipeline_changed {
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, ctx.camera_bg, &[]);
                 pass.set_bind_group(1, ctx.instance_bg, &[]);
-                // Group 2 = artwork atlas. Bound in every scene pass because
-                // the passes share one pipeline layout (WP23 Slice E0).
-                pass.set_bind_group(2, ctx.atlas_bg, &[]);
                 last_pipeline = Some(pipeline);
+            }
+            let page = ctx.instance_pages[slot];
+            if pipeline_changed || last_atlas_page != Some(page) {
+                pass.set_bind_group(2, ctx.atlas_bind_groups[page], &[]);
+                last_atlas_page = Some(page);
             }
             draw_item_slot(&mut pass, slot);
         }

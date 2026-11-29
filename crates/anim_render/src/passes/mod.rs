@@ -797,17 +797,17 @@ pub(crate) struct PassContext<'a> {
     pub pipeline_info: &'a Pipelines,
     pub camera_bg: &'a wgpu::BindGroup,
     pub instance_bg: &'a wgpu::BindGroup,
-    /// The artwork atlas bind group (group 2). Always present: an empty 1x1
-    /// transparent atlas is created at renderer init so the layout is satisfied
-    /// whether or not the project has artwork, which keeps "no artwork" a data
-    /// condition rather than a pipeline-shape condition.
-    pub atlas_bg: &'a wgpu::BindGroup,
+    /// Artwork atlas bind groups (group 2), indexed by each instance's page.
+    /// Page 0 is always present as the transparent fallback.
+    pub atlas_bind_groups: &'a [&'a wgpu::BindGroup],
     pub views: SceneViews<'a>,
     /// ALL frame items (sorted); passes filter by material_pass.
     pub items: &'a [DrawItem],
     /// Parallel instances (same order as items; slot == index).
     #[allow(dead_code)] // kept in lock-step with items for WP07 diagnostics
     pub instances: &'a [InstanceData],
+    /// Parallel atlas page per item; untextured items and misses use page 0.
+    pub instance_pages: &'a [usize],
     pub trails: Option<(&'a crate::trail::GpuTrailBuffers, &'a crate::trail::PackedTrails)>,
     pub meshes:
         Option<(&'a crate::skinning::GpuMeshBuffers, &'a crate::skinning::PackedMeshes)>,

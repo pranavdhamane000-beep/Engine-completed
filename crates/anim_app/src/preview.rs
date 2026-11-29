@@ -118,15 +118,15 @@ impl Preview {
         let extent = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
         let surface = instance.create_surface(window)?;
-        let adapter = pollster::block_on(instance.request_adapter(
-            &wgpu::RequestAdapterOptions {
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
                 compatible_surface: Some(&surface),
                 ..Default::default()
-            },
-        ))?;
+            }))?;
         let (device, queue) =
             pollster::block_on(adapter.request_device(&Default::default()))?;
-        let surface_state = create_surface_state(&device, &adapter, surface, width, height)?;
+        let surface_state =
+            create_surface_state(&device, &adapter, surface, width, height)?;
         Self::build(
             document,
             path,
@@ -166,7 +166,7 @@ impl Preview {
         let resolver = anim_assets::AssetResolver::new(&store, &document.assets);
         resolver
             .verify_all(&document.assets.records.keys().copied().collect::<Vec<_>>())?;
-        let atlas = anim_render::texture::load_project_atlas(&store, &document.assets)?;
+        let atlas = anim_render::texture::load_project_atlas_set(&store, &document.assets)?;
         let mut renderer = Renderer::create(
             &device,
             &queue,
@@ -182,7 +182,7 @@ impl Preview {
             renderer.memory_mut().set_telemetry(Box::new(telemetry));
         }
         if let Some(atlas) = atlas {
-            renderer.set_atlas(&device, &queue, atlas)?;
+            renderer.set_atlas_set(&device, &queue, atlas)?;
         }
         renderer.set_post_requests(
             &document.scenes[&scene].post_effects.values().cloned().collect::<Vec<_>>(),
@@ -226,9 +226,8 @@ impl Preview {
                     .collect::<Vec<_>>(),
             );
             self.playback = preview_session(&self.document, target, self.aspect)?;
-            self.renderer.invalidate_history(
-                &anim_render::HistoryInvalidation::DiscontinuousSeek,
-            );
+            self.renderer
+                .invalidate_history(&anim_render::HistoryInvalidation::DiscontinuousSeek);
             self.cached = None;
         }
         Ok(target)
@@ -290,8 +289,8 @@ impl Preview {
         };
 
         // Reload atlas if assets changed.
-        let new_digest = anim_assets::manifest_digest(&document.assets)
-            .unwrap_or(ContentHash([0; 32]));
+        let new_digest =
+            anim_assets::manifest_digest(&document.assets).unwrap_or(ContentHash([0; 32]));
         let old_digest = anim_assets::manifest_digest(&self.document.assets)
             .unwrap_or(ContentHash([0; 32]));
         if new_digest != old_digest {
@@ -302,9 +301,11 @@ impl Preview {
             resolver
                 .verify_all(&document.assets.records.keys().copied().collect::<Vec<_>>())?;
             if let Some(atlas) =
-                anim_render::texture::load_project_atlas(&store, &document.assets)?
+                anim_render::texture::load_project_atlas_set(&store, &document.assets)?
             {
-                self.renderer.set_atlas(&self.device, &self.queue, atlas)?;
+                self.renderer.set_atlas_set(&self.device, &self.queue, atlas)?;
+            } else {
+                self.renderer.clear_atlas(&self.device, &self.queue)?;
             }
         }
 
@@ -312,9 +313,8 @@ impl Preview {
             &document.scenes[&scene].post_effects.values().cloned().collect::<Vec<_>>(),
         );
         self.playback = preview_session(&document, scene, self.aspect)?;
-        self.renderer.invalidate_history(
-            &anim_render::HistoryInvalidation::DiscontinuousSeek,
-        );
+        self.renderer
+            .invalidate_history(&anim_render::HistoryInvalidation::DiscontinuousSeek);
         self.document = document;
         self.scene = scene;
         self.generation = generation;
@@ -347,9 +347,8 @@ impl Preview {
             target
         } else {
             self.playback = preview_session(&self.document, self.scene, self.aspect)?;
-            self.renderer.invalidate_history(
-                &anim_render::HistoryInvalidation::DiscontinuousSeek,
-            );
+            self.renderer
+                .invalidate_history(&anim_render::HistoryInvalidation::DiscontinuousSeek);
             let first = self.playback.first_render_frame(target)?;
             self.playback.warm_to(first)?;
             first
@@ -389,9 +388,8 @@ impl Preview {
             Ok(tex) => tex,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
                 surface.surface.configure(&self.device, &surface.config);
-                self.renderer.invalidate_history(
-                    &anim_render::HistoryInvalidation::TargetResize,
-                );
+                self.renderer
+                    .invalidate_history(&anim_render::HistoryInvalidation::TargetResize);
                 self.cached = None;
                 return Ok(PresentOutcome::Reconfigured);
             }
@@ -407,8 +405,10 @@ impl Preview {
         };
 
         let rendered = &self.cached.as_ref().expect("rendered above").1;
-        let src_view = rendered.texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let dst_view = frame_tex.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let src_view =
+            rendered.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let dst_view =
+            frame_tex.texture.create_view(&wgpu::TextureViewDescriptor::default());
 
         let scale = letterbox_scale(
             rendered.extent.width,
@@ -442,9 +442,10 @@ impl Preview {
             ],
         });
 
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("anim_app.present.encoder"),
-        });
+        let mut encoder =
+            self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("anim_app.present.encoder"),
+            });
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("anim_app.present.pass"),
@@ -572,12 +573,11 @@ fn create_surface_state(
                 },
             ],
         });
-    let pipeline_layout =
-        device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("anim_app.present.pl"),
-            bind_group_layouts: &[&bind_group_layout],
-            push_constant_ranges: &[],
-        });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("anim_app.present.pl"),
+        bind_group_layouts: &[&bind_group_layout],
+        push_constant_ranges: &[],
+    });
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("anim_app.present.pipeline"),
         layout: Some(&pipeline_layout),
@@ -819,9 +819,10 @@ mod tests {
         .unwrap();
         project.assets.insert(entry).unwrap();
 
-        let err = Preview::open(project, Path::new("nonexistent_dir/missing.anim.json"), None)
-            .err()
-            .expect("missing asset must be rejected");
+        let err =
+            Preview::open(project, Path::new("nonexistent_dir/missing.anim.json"), None)
+                .err()
+                .expect("missing asset must be rejected");
         assert!(!err.to_string().is_empty());
     }
 
@@ -913,7 +914,11 @@ mod tests {
             &device,
             &queue,
             &RenderConfig {
-                extent: wgpu::Extent3d { width: 640, height: 360, depth_or_array_layers: 1 },
+                extent: wgpu::Extent3d {
+                    width: 640,
+                    height: 360,
+                    depth_or_array_layers: 1,
+                },
                 quality: RenderQuality::Export,
                 output_format: preview.renderer.output_format(),
             },

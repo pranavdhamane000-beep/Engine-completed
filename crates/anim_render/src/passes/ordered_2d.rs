@@ -51,6 +51,7 @@ fn draw_ordered(
     geometry: bool,
 ) -> RenderResult<()> {
     let mut last_pipeline: Option<&wgpu::RenderPipeline> = None;
+    let mut last_atlas_page = None;
     for (slot, item) in ctx.items.iter().enumerate() {
         if item.material_pass != MATERIAL_ORDERED_2D {
             continue;
@@ -85,13 +86,11 @@ fn draw_ordered(
         } else {
             pipeline_for(ctx.pipeline_info, item)?
         };
-        if last_pipeline != Some(pipeline) {
+        let pipeline_changed = last_pipeline != Some(pipeline);
+        if pipeline_changed {
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, ctx.camera_bg, &[]);
             pass.set_bind_group(1, ctx.instance_bg, &[]);
-            // Group 2 = artwork atlas. Bound in every scene pass because
-            // the passes share one pipeline layout (WP23 Slice E0).
-            pass.set_bind_group(2, ctx.atlas_bg, &[]);
             if let Some((buffers, _)) = mesh {
                 pass.set_vertex_buffer(0, buffers.vertices.slice(..));
                 pass.set_index_buffer(buffers.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -100,6 +99,11 @@ fn draw_ordered(
                 pass.set_index_buffer(buffers.indices.slice(..), wgpu::IndexFormat::Uint32);
             }
             last_pipeline = Some(pipeline);
+        }
+        let page = ctx.instance_pages[slot];
+        if pipeline_changed || last_atlas_page != Some(page) {
+            pass.set_bind_group(2, ctx.atlas_bind_groups[page], &[]);
+            last_atlas_page = Some(page);
         }
         if let Some((_, range)) = mesh {
             let slot = u32::try_from(slot).map_err(|_| {
@@ -161,12 +165,17 @@ pub(crate) fn run_camera_geometry(
         pass.set_pipeline(&ctx.pipeline_info.camera_geometry.opaque);
         pass.set_bind_group(0, ctx.camera_bg, &[]);
         pass.set_bind_group(1, ctx.instance_bg, &[]);
-        pass.set_bind_group(2, ctx.atlas_bg, &[]);
         pass.set_bind_group(3, geometry_bg, &[]);
         // MRT uses Less and keeps the first depth tie. Replaying its survivors
         // in reverse order with Equal restores the same tie owner.
+        let mut last_atlas_page = None;
         for (slot, item) in ctx.items.iter().enumerate().rev() {
             if item.material_pass == crate::graph::MATERIAL_OPAQUE_MRT {
+                let page = ctx.instance_pages[slot];
+                if last_atlas_page != Some(page) {
+                    pass.set_bind_group(2, ctx.atlas_bind_groups[page], &[]);
+                    last_atlas_page = Some(page);
+                }
                 draw_item_slot(&mut pass, slot);
             }
         }

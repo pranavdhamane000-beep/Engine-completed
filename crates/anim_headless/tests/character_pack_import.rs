@@ -167,6 +167,7 @@ fn import_persists_verified_assets_before_atomic_project_save() {
     assert_eq!(first_report["status"], "pass");
     assert_eq!(first_report["assets"], 1);
     assert_eq!(first_report["objects"], 1);
+    assert_eq!(first_report["atlas"]["pages"], 1);
     assert!(first_report["atlas"]["width"].as_u64().expect("atlas width") <= 4096);
     assert!(first_report["atlas"]["height"].as_u64().expect("atlas height") <= 4096);
     assert_eq!(first_report["overwritten"], false);

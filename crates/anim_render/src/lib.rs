@@ -55,8 +55,9 @@ pub use gpu_arena::{
 pub use graph::{post_chain, MainPass, PostPass, PostSettings};
 pub use instance::InstanceData;
 pub use texture::{
-    pack_atlas, Atlas, AtlasEntry, AtlasError, AtlasRect, RgbaImage, ATLAS_MAX_HEIGHT,
-    ATLAS_MAX_WIDTH, ATLAS_PADDING_TEXELS,
+    load_project_atlas_set, pack_atlas, pack_atlas_pages, Atlas, AtlasEntry, AtlasError,
+    AtlasLocation, AtlasRect, AtlasSet, RgbaImage, ATLAS_MAX_HEIGHT, ATLAS_MAX_WIDTH,
+    ATLAS_PADDING_TEXELS,
 };
 // WP14 VFX pass plans (CPU-side; the GPU half uploads the packed arena).
 pub use memory::{

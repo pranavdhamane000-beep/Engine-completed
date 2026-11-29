@@ -384,7 +384,7 @@ fn run_import_character_pack(
             },
         ));
     }
-    let atlas = anim_render::texture::pack_atlas(&atlas_images)?;
+    let atlas = anim_render::texture::pack_atlas_pages(&atlas_images)?;
     for entry in build.document.assets.records.values() {
         let bytes = objects.get(&entry.content_hash.0).ok_or_else(|| {
             anyhow::anyhow!(
@@ -440,7 +440,11 @@ fn run_import_character_pack(
         "document_hash": build.document_hash.full_hex(),
         "assets": build.document.assets.records.len(),
         "objects": build.objects.len(),
-        "atlas": {"width": atlas.width, "height": atlas.height},
+        "atlas": {
+            "width": atlas.pages.iter().map(|page| page.width).max().unwrap_or(0),
+            "height": atlas.pages.iter().map(|page| page.height).max().unwrap_or(0),
+            "pages": atlas.pages.len(),
+        },
         "skipped_variants": build.skipped_variants,
         "output": output.display().to_string(),
         "asset_root": asset_root.display().to_string(),

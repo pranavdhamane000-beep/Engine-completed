@@ -27,6 +27,7 @@
 //! `InstanceData::uv_rect`. Decoding stays where it belongs (WP02).
 
 use anim_core::id::AssetId;
+use std::collections::BTreeMap;
 
 /// Longest edge the packer will produce. Chosen from the WP00 probe's limits for
 /// this adapter class rather than invented; `anim_render::memory` accounts for
@@ -99,6 +100,30 @@ pub struct Atlas {
     /// wherever no sprite was written.
     pub pixels: Vec<u8>,
     pub entries: Vec<AtlasEntry>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AtlasLocation {
+    pub page: usize,
+    pub uv: [f32; 4],
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AtlasSet {
+    pub pages: Vec<Atlas>,
+    pub locations: BTreeMap<AssetId, AtlasLocation>,
+}
+
+impl AtlasSet {
+    #[must_use]
+    pub fn resolve(&self, asset: AssetId) -> Option<AtlasLocation> {
+        self.locations.get(&asset).copied()
+    }
+
+    #[must_use]
+    pub fn byte_size(&self) -> usize {
+        self.pages.iter().map(Atlas::byte_size).sum()
+    }
 }
 
 impl Atlas {
@@ -174,6 +199,30 @@ pub fn load_project_atlas(
     store: &anim_assets::AssetStore,
     manifest: &anim_assets::AssetManifest,
 ) -> Result<Option<Atlas>, ProjectAtlasError> {
+    let images = load_project_images(store, manifest)?;
+    if images.is_empty() {
+        Ok(None)
+    } else {
+        pack_atlas(&images).map(Some).map_err(ProjectAtlasError::Pack)
+    }
+}
+
+pub fn load_project_atlas_set(
+    store: &anim_assets::AssetStore,
+    manifest: &anim_assets::AssetManifest,
+) -> Result<Option<AtlasSet>, ProjectAtlasError> {
+    let images = load_project_images(store, manifest)?;
+    if images.is_empty() {
+        Ok(None)
+    } else {
+        pack_atlas_pages(&images).map(Some).map_err(ProjectAtlasError::Pack)
+    }
+}
+
+fn load_project_images(
+    store: &anim_assets::AssetStore,
+    manifest: &anim_assets::AssetManifest,
+) -> Result<Vec<(AssetId, RgbaImage)>, ProjectAtlasError> {
     let resolver = anim_assets::AssetResolver::new(store, manifest);
     let mut images = Vec::new();
     for (&id, entry) in &manifest.records {
@@ -201,11 +250,7 @@ pub fn load_project_atlas(
             }
         }
     }
-    if images.is_empty() {
-        Ok(None)
-    } else {
-        pack_atlas(&images).map(Some).map_err(ProjectAtlasError::Pack)
-    }
+    Ok(images)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -229,35 +274,7 @@ pub fn pack_atlas(images: &[(AssetId, RgbaImage)]) -> Result<Atlas, AtlasError> 
     if images.is_empty() {
         return Err(AtlasError::Empty);
     }
-    let mut ordered: Vec<(AssetId, &RgbaImage)> =
-        images.iter().map(|(id, img)| (*id, img)).collect();
-    ordered.sort_by_key(|(id, _)| *id);
-
-    let mut seen: Vec<AssetId> = Vec::with_capacity(ordered.len());
-    for (id, image) in &ordered {
-        if seen.contains(id) {
-            return Err(AtlasError::DuplicateAsset { asset: id.to_string() });
-        }
-        seen.push(*id);
-        if image.width == 0 || image.height == 0 {
-            return Err(AtlasError::ZeroSized { asset: id.to_string() });
-        }
-        if image.width > ATLAS_MAX_WIDTH || image.height > ATLAS_MAX_HEIGHT {
-            return Err(AtlasError::ExceedsCellLimit {
-                asset: id.to_string(),
-                width: image.width,
-                height: image.height,
-            });
-        }
-        let expected = (image.width as usize) * (image.height as usize) * 4;
-        if image.pixels.len() != expected {
-            return Err(AtlasError::PixelLengthMismatch {
-                asset: id.to_string(),
-                expected,
-                actual: image.pixels.len(),
-            });
-        }
-    }
+    let ordered = validated_order(images)?;
 
     let pad = ATLAS_PADDING_TEXELS;
     // Each cell occupies its image plus a padding ring on the left and top; the
@@ -299,8 +316,50 @@ pub fn pack_atlas(images: &[(AssetId, RgbaImage)]) -> Result<Atlas, AtlasError> 
         });
     }
 
-    let width = need_w;
-    let height = need_h;
+    Ok(build_atlas(&ordered, rects, need_w, need_h))
+}
+
+fn validated_order(
+    images: &[(AssetId, RgbaImage)],
+) -> Result<Vec<(AssetId, &RgbaImage)>, AtlasError> {
+    let mut ordered: Vec<(AssetId, &RgbaImage)> =
+        images.iter().map(|(id, img)| (*id, img)).collect();
+    ordered.sort_by_key(|(id, _)| *id);
+
+    let mut seen: Vec<AssetId> = Vec::with_capacity(ordered.len());
+    for (id, image) in &ordered {
+        if seen.contains(id) {
+            return Err(AtlasError::DuplicateAsset { asset: id.to_string() });
+        }
+        seen.push(*id);
+        if image.width == 0 || image.height == 0 {
+            return Err(AtlasError::ZeroSized { asset: id.to_string() });
+        }
+        if image.width > ATLAS_MAX_WIDTH || image.height > ATLAS_MAX_HEIGHT {
+            return Err(AtlasError::ExceedsCellLimit {
+                asset: id.to_string(),
+                width: image.width,
+                height: image.height,
+            });
+        }
+        let expected = (image.width as usize) * (image.height as usize) * 4;
+        if image.pixels.len() != expected {
+            return Err(AtlasError::PixelLengthMismatch {
+                asset: id.to_string(),
+                expected,
+                actual: image.pixels.len(),
+            });
+        }
+    }
+    Ok(ordered)
+}
+
+fn build_atlas(
+    ordered: &[(AssetId, &RgbaImage)],
+    rects: Vec<AtlasRect>,
+    width: u32,
+    height: u32,
+) -> Atlas {
     let mut pixels = vec![0u8; (width as usize) * (height as usize) * 4];
     for (rect, (_, image)) in rects.iter().zip(ordered.iter()) {
         for row in 0..image.height {
@@ -329,7 +388,93 @@ pub fn pack_atlas(images: &[(AssetId, RgbaImage)]) -> Result<Atlas, AtlasError> 
         })
         .collect();
 
-    Ok(Atlas { width, height, pixels, entries })
+    Atlas { width, height, pixels, entries }
+}
+
+/// Pack images into deterministic pages without changing the legacy one-atlas
+/// result. A set that already fits keeps the exact [`pack_atlas`] layout; only an
+/// aggregate capacity refusal starts another page.
+pub fn pack_atlas_pages(images: &[(AssetId, RgbaImage)]) -> Result<AtlasSet, AtlasError> {
+    match pack_atlas(images) {
+        Ok(atlas) => {
+            let locations = atlas
+                .entries
+                .iter()
+                .map(|entry| (entry.asset, AtlasLocation { page: 0, uv: entry.uv }))
+                .collect();
+            return Ok(AtlasSet { pages: vec![atlas], locations });
+        }
+        Err(AtlasError::ExceedsAtlasCapacity { .. }) => {}
+        Err(error) => return Err(error),
+    }
+
+    let ordered = validated_order(images)?;
+    let pad = ATLAS_PADDING_TEXELS;
+    let mut pages = Vec::new();
+    let mut locations = BTreeMap::new();
+    let mut page_order: Vec<(AssetId, &RgbaImage)> = Vec::new();
+    let mut rects: Vec<AtlasRect> = Vec::new();
+    let mut cursor_x = pad;
+    let mut cursor_y = pad;
+    let mut row_height = 0u32;
+
+    for (id, image) in ordered {
+        let w = image.width + pad;
+        let h = image.height + pad;
+        if image.width + 2 * pad > ATLAS_MAX_WIDTH
+            || image.height + 2 * pad > ATLAS_MAX_HEIGHT
+        {
+            return Err(AtlasError::ExceedsAtlasCapacity {
+                needed_width: image.width + 2 * pad,
+                needed_height: image.height + 2 * pad,
+            });
+        }
+        if cursor_x + w > ATLAS_MAX_WIDTH {
+            cursor_x = pad;
+            cursor_y += row_height + pad;
+            row_height = 0;
+        }
+        if cursor_y + row_height.max(h) + pad > ATLAS_MAX_HEIGHT {
+            push_atlas_page(
+                &mut pages,
+                &mut locations,
+                std::mem::take(&mut page_order),
+                std::mem::take(&mut rects),
+            );
+            cursor_x = pad;
+            cursor_y = pad;
+            row_height = 0;
+        }
+        rects.push(AtlasRect {
+            x: cursor_x,
+            y: cursor_y,
+            width: image.width,
+            height: image.height,
+        });
+        page_order.push((id, image));
+        cursor_x += w;
+        row_height = row_height.max(h);
+    }
+    push_atlas_page(&mut pages, &mut locations, page_order, rects);
+    Ok(AtlasSet { pages, locations })
+}
+
+fn push_atlas_page(
+    pages: &mut Vec<Atlas>,
+    locations: &mut BTreeMap<AssetId, AtlasLocation>,
+    ordered: Vec<(AssetId, &RgbaImage)>,
+    rects: Vec<AtlasRect>,
+) {
+    let width = rects.iter().map(|rect| rect.x + rect.width).max().unwrap_or(0)
+        + ATLAS_PADDING_TEXELS;
+    let height = rects.iter().map(|rect| rect.y + rect.height).max().unwrap_or(0)
+        + ATLAS_PADDING_TEXELS;
+    let page = pages.len();
+    let atlas = build_atlas(&ordered, rects, width, height);
+    for entry in &atlas.entries {
+        locations.insert(entry.asset, AtlasLocation { page, uv: entry.uv });
+    }
+    pages.push(atlas);
 }
 
 #[cfg(test)]
@@ -458,6 +603,60 @@ mod tests {
             .map(|i| (asset(i), solid(ATLAS_MAX_WIDTH, 700, [0, 0, 0, 0])))
             .collect();
         assert!(matches!(pack_atlas(&many), Err(AtlasError::ExceedsAtlasCapacity { .. })));
+    }
+
+    #[test]
+    fn paged_atlas_preserves_the_legacy_single_page_exactly() {
+        let images = [
+            (asset(1), solid(4, 4, [255, 0, 0, 255])),
+            (asset(2), solid(2, 6, [0, 255, 0, 255])),
+            (asset(3), solid(8, 2, [0, 0, 255, 255])),
+        ];
+        let legacy = pack_atlas(&images).unwrap();
+        let paged = pack_atlas_pages(&images).unwrap();
+        assert_eq!(paged.pages, vec![legacy.clone()]);
+        assert_eq!(paged.locations.len(), images.len());
+        for entry in legacy.entries {
+            assert_eq!(
+                paged.resolve(entry.asset),
+                Some(AtlasLocation { page: 0, uv: entry.uv })
+            );
+        }
+    }
+
+    #[test]
+    fn paged_atlas_is_deterministic_and_covers_every_asset() {
+        let images: Vec<_> = (1..=5u128)
+            .map(|id| (asset(id), solid(1024, 3000, [id as u8, 40, 80, 255])))
+            .collect();
+        let forward = pack_atlas_pages(&images).unwrap();
+        let mut shuffled = images.clone();
+        shuffled.reverse();
+        let backward = pack_atlas_pages(&shuffled).unwrap();
+        assert_eq!(forward, backward);
+        assert_eq!(forward.pages.len(), 2);
+        assert_eq!(forward.locations.len(), images.len());
+        assert_eq!(
+            forward.byte_size(),
+            forward.pages.iter().map(Atlas::byte_size).sum::<usize>()
+        );
+        for (id, _) in images {
+            let location = forward.resolve(id).unwrap();
+            let page = &forward.pages[location.page];
+            let entry = page.entries.iter().find(|entry| entry.asset == id).unwrap();
+            assert_eq!(location.uv, entry.uv);
+            assert!(entry.rect.x + entry.rect.width <= page.width);
+            assert!(entry.rect.y + entry.rect.height <= page.height);
+        }
+    }
+
+    #[test]
+    fn paged_atlas_still_refuses_a_cell_that_cannot_fit_with_padding() {
+        let image = (asset(1), solid(ATLAS_MAX_WIDTH, 1, [0, 0, 0, 0]));
+        assert!(matches!(
+            pack_atlas_pages(&[image]),
+            Err(AtlasError::ExceedsAtlasCapacity { .. })
+        ));
     }
 
     #[test]

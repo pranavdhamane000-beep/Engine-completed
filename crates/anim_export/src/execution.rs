@@ -191,7 +191,7 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
     }
 
     let atlas =
-        anim_render::texture::load_project_atlas(&job.asset_store, &job.project.assets)
+        anim_render::texture::load_project_atlas_set(&job.asset_store, &job.project.assets)
             .map_err(|error| match error {
                 anim_render::texture::ProjectAtlasError::Asset(message) => {
                     ExportError::MissingAsset(message)
@@ -202,7 +202,7 @@ pub(crate) async fn run(job: &mut ExportJob) -> ExportResult<ExportReport> {
             })?;
     if let Some(atlas) = atlas {
         renderer
-            .set_atlas(&device, &queue, atlas)
+            .set_atlas_set(&device, &queue, atlas)
             .map_err(|error| ExportError::GpuRenderFailed(error.to_string()))?;
     }
     renderer.set_post_requests(&post_requests);

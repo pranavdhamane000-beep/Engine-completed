@@ -2,7 +2,7 @@ use anim_assets::image::{
     alpha_stats as shared_alpha_stats, decode_png_rgba8, inspect_png_rgba8,
 };
 use anim_core::id::AssetId;
-use anim_render::texture::{pack_atlas, RgbaImage};
+use anim_render::texture::{pack_atlas_pages, RgbaImage};
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -134,6 +134,7 @@ struct CheckReport {
 struct AtlasReport {
     width: u32,
     height: u32,
+    pages: usize,
     images: usize,
 }
 
@@ -252,23 +253,31 @@ impl Validation {
             };
             images.push((AssetId::from_u128(index as u128 + 1), image));
         }
-        match pack_atlas(&images) {
+        match pack_atlas_pages(&images) {
             Ok(atlas) => {
+                let width = atlas.pages.iter().map(|page| page.width).max().unwrap_or(0);
+                let height = atlas.pages.iter().map(|page| page.height).max().unwrap_or(0);
                 self.pass(
                     "atlas",
-                    format!(
-                        "packed {} images into {}x{}",
-                        images.len(),
-                        atlas.width,
-                        atlas.height
-                    ),
+                    if atlas.pages.len() == 1 {
+                        format!("packed {} images into {}x{}", images.len(), width, height)
+                    } else {
+                        format!(
+                            "packed {} images into {} pages ({}x{} max)",
+                            images.len(),
+                            atlas.pages.len(),
+                            width,
+                            height
+                        )
+                    },
                 );
-                if atlas.width > ATLAS_LIMIT || atlas.height > ATLAS_LIMIT {
+                if width > ATLAS_LIMIT || height > ATLAS_LIMIT {
                     self.fail("atlas", "packed atlas exceeds the validator limit");
                 }
                 Some(AtlasReport {
-                    width: atlas.width,
-                    height: atlas.height,
+                    width,
+                    height,
+                    pages: atlas.pages.len(),
                     images: images.len(),
                 })
             }

@@ -119,6 +119,9 @@ pub struct SceneData {
     /// pre-cel documents retain byte-identical canonical serialization.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub cel_tables: BTreeMap<NodeId, crate::schema::cel::CelTable>,
+    /// Rest-space morph/FFD channels keyed by weighted artwork node.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub skin_deformations: BTreeMap<NodeId, crate::schema::deformation::SkinDeformationV1>,
 }
 
 /// What an event occurrence MEANS downstream (kept in the authoritative
@@ -216,10 +219,23 @@ pub struct SceneCounts {
 impl SceneData {
     /// Measure this scene against the §20.13 triple (see [`SceneCounts`]).
     pub fn counts(&self) -> SceneCounts {
+        let deformation_tracks = self
+            .skin_deformations
+            .values()
+            .map(|deformation| {
+                deformation.morphs.len()
+                    + deformation
+                        .ffd_lattices
+                        .iter()
+                        .map(|lattice| 2 * lattice.controls.len())
+                        .sum::<usize>()
+            })
+            .sum::<usize>();
         SceneCounts {
             nodes: self.nodes.len() as u32,
             tracks: self.tracks.len() as u32
-                + self.nodes.values().map(|n| n.properties.len()).sum::<usize>() as u32,
+                + self.nodes.values().map(|n| n.properties.len()).sum::<usize>() as u32
+                + deformation_tracks as u32,
             events: self.events.len() as u32,
         }
     }
@@ -251,6 +267,7 @@ impl SceneData {
             character_variants: BTreeMap::new(),
             combat: crate::schema::combat::CombatData::new(),
             cel_tables: BTreeMap::new(),
+            skin_deformations: BTreeMap::new(),
         }
     }
 

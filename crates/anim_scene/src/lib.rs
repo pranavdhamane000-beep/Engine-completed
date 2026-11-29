@@ -16,6 +16,7 @@ pub mod animation;
 pub mod cache;
 pub mod camera;
 pub mod components;
+pub mod deformation;
 pub mod error;
 pub mod evaluator;
 pub mod events;
@@ -40,6 +41,7 @@ pub use components::{
     StylizedEffectId, StylizedEffectKind, StylizedEffectRequest, WarmupSpec,
     MAX_ENABLED_POST_EFFECTS,
 };
+pub use deformation::{resolve_skin_deformation, ResolvedSkinDeformation};
 pub use error::SceneError;
 pub use evaluator::{events_for_frame, SceneEvaluator};
 pub use snapshot::{

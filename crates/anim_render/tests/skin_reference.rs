@@ -1,11 +1,15 @@
 //! Independent numerical reference for weighted character skinning (Task 15).
 
 use anim_core::NodeId;
+use anim_project::schema::deformation::{
+    FfdControlV1, FfdLatticeV1, MorphTargetV1, SkinDeformationV1, SKIN_DEFORMATION_VERSION,
+};
 use anim_project::schema::skin::{
     SkinBindingV1, SkinBone, SkinInfluence, SkinVertex, WireMatrix3, SKIN_BINDING_VERSION,
 };
-use anim_render::skinning::{mesh_geometry, skin_mesh, MeshKey};
+use anim_render::skinning::{mesh_geometry, skin_mesh, MeshHistoryEntry, MeshKey};
 use anim_render::{CameraMatrices, PreviousFrameState, RenderFrame, RenderQuality};
+use anim_scene::deformation::ResolvedSkinDeformation;
 use std::collections::BTreeMap;
 
 fn identity() -> WireMatrix3 {
@@ -70,7 +74,7 @@ fn weighted_translation_matches_hand_computed_reference() {
         (a, [0.0, 1.0, 1.0, 2.0, 0.0, 0.0]),
         (b, [0.0, 1.0, 1.0, 0.0, 4.0, 0.0]),
     ]);
-    let output = skin_mesh(&binding, &solved, &authored_depths(&solved)).unwrap();
+    let output = skin_mesh(&binding, None, &solved, &authored_depths(&solved)).unwrap();
     close(output.positions[0], [0.5, 3.0]);
     assert_eq!(output.uvs[0], [0.25, 0.75]);
     assert_eq!(output.indices, vec![0, 1, 2]);
@@ -102,7 +106,7 @@ fn ninety_degree_rotation_around_off_center_pivot_is_exact() {
     let solved =
         BTreeMap::from([(bone, [std::f64::consts::FRAC_PI_2, 1.0, 1.0, 1.0, 2.0, 0.0])]);
     close(
-        skin_mesh(&binding, &solved, &authored_depths(&solved)).unwrap().positions[0],
+        skin_mesh(&binding, None, &solved, &authored_depths(&solved)).unwrap().positions[0],
         [1.0, 3.0],
     );
 }
@@ -134,7 +138,7 @@ fn at_rest_output_equals_rest_art_transform() {
     binding.rest_art = rest_art;
     let solved = BTreeMap::from([(bone, [0.0, 1.0, 1.0, 0.0, 0.0, 0.0])]);
     close(
-        skin_mesh(&binding, &solved, &authored_depths(&solved)).unwrap().positions[0],
+        skin_mesh(&binding, None, &solved, &authored_depths(&solved)).unwrap().positions[0],
         [6.0, 8.0],
     );
 }
@@ -164,7 +168,7 @@ fn one_bone_weight_one_matches_rigid_without_second_art_transform() {
     );
     let solved = BTreeMap::from([(bone, [0.0, 1.0, 1.0, 10.0, 20.0, 0.0])]);
     close(
-        skin_mesh(&binding, &solved, &authored_depths(&solved)).unwrap().positions[0],
+        skin_mesh(&binding, None, &solved, &authored_depths(&solved)).unwrap().positions[0],
         [9.0, 24.0],
     );
 }
@@ -194,15 +198,15 @@ fn omitting_inverse_bind_or_applying_art_twice_changes_the_oracle() {
     );
     let solved = BTreeMap::from([(bone, [0.0, 1.0, 1.0, 10.0, 0.0, 0.0])]);
     let correct =
-        skin_mesh(&binding, &solved, &authored_depths(&solved)).unwrap().positions[0];
+        skin_mesh(&binding, None, &solved, &authored_depths(&solved)).unwrap().positions[0];
     close(correct, [9.0, 0.0]);
     binding.bones[0].inverse_bind = identity();
     let omitted =
-        skin_mesh(&binding, &solved, &authored_depths(&solved)).unwrap().positions[0];
+        skin_mesh(&binding, None, &solved, &authored_depths(&solved)).unwrap().positions[0];
     assert_ne!(omitted, correct);
     binding.bones[0].inverse_bind = translation(-2.0, 0.0);
     let once =
-        skin_mesh(&binding, &solved, &authored_depths(&solved)).unwrap().positions[0];
+        skin_mesh(&binding, None, &solved, &authored_depths(&solved)).unwrap().positions[0];
     let twice = [once[0] + 5.0, once[1] + 7.0];
     assert_ne!(twice, correct);
 }
@@ -237,7 +241,7 @@ fn cpu_oracle_refuses_weight_sum_outside_schema_tolerance() {
         (a, [0.0, 1.0, 1.0, 2.0, 0.0, 0.0]),
         (b, [0.0, 1.0, 1.0, 0.0, 4.0, 0.0]),
     ]);
-    let error = skin_mesh(&binding, &solved, &authored_depths(&solved))
+    let error = skin_mesh(&binding, None, &solved, &authored_depths(&solved))
         .expect_err("invalid weight sum must be refused");
     assert!(error.to_string().contains("weight sum"), "{error}");
 }
@@ -273,10 +277,10 @@ fn mesh_depth_uses_art_layer_plus_weighted_authored_bone_delta() {
         (b, [0.0, 1.0, 1.0, 0.0, 4.0, 6.0]),
     ]);
     let authored_depths = BTreeMap::from([(a, 1.0), (b, 2.0)]);
-    let cpu = skin_mesh(&binding, &solved, &authored_depths).unwrap();
+    let cpu = skin_mesh(&binding, None, &solved, &authored_depths).unwrap();
     assert_eq!(cpu.depths[0], 3.25);
     let geometry =
-        mesh_geometry(&binding, &solved, &authored_depths, None, -10.0, 1.0).unwrap();
+        mesh_geometry(&binding, None, &solved, &authored_depths, None, -10.0, 1.0).unwrap();
     assert_eq!(geometry.vertices[0].current[2], -13.25);
     assert_eq!(geometry.vertices[1].current[2], -11.0);
     assert_eq!(geometry.vertices[2].current[2], -14.0);
@@ -312,7 +316,7 @@ fn accepted_weight_tolerance_normalizes_once_in_canonical_order() {
         (a, [0.0, 1.0, 1.0, 2.0, 0.0, 0.0]),
         (b, [0.0, 1.0, 1.0, 0.0, 4.0, 0.0]),
     ]);
-    let output = skin_mesh(&binding, &solved, &authored_depths(&solved)).unwrap();
+    let output = skin_mesh(&binding, None, &solved, &authored_depths(&solved)).unwrap();
     let expected_y = 4.0 * 0.7500005 / 1.0000005;
     close(output.positions[0], [2.0 * 0.25 / 1.0000005, expected_y]);
 }
@@ -378,8 +382,9 @@ fn submitted_mesh_history_survives_failed_topology_and_is_cleared_on_invalidatio
         ],
     );
     let solved = BTreeMap::from([(bone, [0.0, 1.0, 1.0, 0.0, 0.0, 0.0])]);
-    let first = mesh_geometry(&binding, &solved, &authored_depths(&solved), None, 0.0, 0.0)
-        .unwrap();
+    let first =
+        mesh_geometry(&binding, None, &solved, &authored_depths(&solved), None, 0.0, 0.0)
+            .unwrap();
     let first_frame = frame_with_mesh(key, first.clone());
     let mut previous = PreviousFrameState::fresh();
     previous.record_successful_submission(&first_frame, 1);
@@ -397,6 +402,7 @@ fn submitted_mesh_history_survives_failed_topology_and_is_cleared_on_invalidatio
     let moved = BTreeMap::from([(bone, [0.0, 1.0, 1.0, 2.0, 0.0, 0.0])]);
     let second = mesh_geometry(
         &binding,
+        None,
         &moved,
         &authored_depths(&moved),
         previous.previous_mesh(&first_frame, key, first.topology_version, 3),
@@ -411,6 +417,7 @@ fn submitted_mesh_history_survives_failed_topology_and_is_cleared_on_invalidatio
     changed.triangles[0] = [0, 2, 1];
     let changed = mesh_geometry(
         &changed,
+        None,
         &moved,
         &authored_depths(&moved),
         previous.previous_mesh(&first_frame, key, first.topology_version, 3),
@@ -444,6 +451,217 @@ fn submitted_mesh_history_survives_failed_topology_and_is_cleared_on_invalidatio
     hidden.items.clear(); // geometry may still be present after culling the draw
     previous.record_successful_submission(&hidden, 1);
     assert!(!valid(&previous, &first_frame), "culled mesh history leaked");
+}
+
+#[test]
+fn morph_target_moves_bind_positions_before_skinning_and_preserves_uvs() {
+    let bone = NodeId::from_u128(100);
+    let binding = skin(
+        vec![SkinBone { bone, inverse_bind: identity() }],
+        vec![
+            SkinVertex {
+                bind: [0.0, 0.0],
+                uv: [0.0, 0.0],
+                influences: vec![SkinInfluence { bone, weight: 1.0 }],
+            },
+            SkinVertex {
+                bind: [1.0, 0.0],
+                uv: [1.0, 0.0],
+                influences: vec![SkinInfluence { bone, weight: 1.0 }],
+            },
+            SkinVertex {
+                bind: [0.0, 1.0],
+                uv: [0.0, 1.0],
+                influences: vec![SkinInfluence { bone, weight: 1.0 }],
+            },
+        ],
+    );
+    let spec = SkinDeformationV1 {
+        version: SKIN_DEFORMATION_VERSION,
+        morphs: vec![MorphTargetV1 {
+            name: "shift".into(),
+            weight: anim_project::PropertyTrack::new(Some(
+                anim_project::PropertyValue::Float(1.0),
+            )),
+            deltas: vec![[0.5, -0.25]; 3],
+        }],
+        ffd_lattices: Vec::new(),
+    };
+    let resolved =
+        ResolvedSkinDeformation { morph_weights: vec![1.0], ffd_offsets: Vec::new() };
+    let solved = BTreeMap::from([(bone, [0.0, 1.0, 1.0, 0.0, 0.0, 0.0])]);
+    let output =
+        skin_mesh(&binding, Some((&spec, &resolved)), &solved, &authored_depths(&solved))
+            .unwrap();
+    close(output.positions[0], [0.5, -0.25]);
+    close(output.positions[1], [1.5, -0.25]);
+    assert_eq!(output.uvs, vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]);
+}
+
+#[test]
+fn ffd_offsets_are_bilinear_in_art_local_space() {
+    let bone = NodeId::from_u128(101);
+    let binding = skin(
+        vec![SkinBone { bone, inverse_bind: identity() }],
+        vec![
+            SkinVertex {
+                bind: [0.0, 0.0],
+                uv: [0.0, 0.0],
+                influences: vec![SkinInfluence { bone, weight: 1.0 }],
+            },
+            SkinVertex {
+                bind: [1.0, 0.0],
+                uv: [1.0, 0.0],
+                influences: vec![SkinInfluence { bone, weight: 1.0 }],
+            },
+            SkinVertex {
+                bind: [0.0, 1.0],
+                uv: [0.0, 1.0],
+                influences: vec![SkinInfluence { bone, weight: 1.0 }],
+            },
+        ],
+    );
+    let control = |x, y| FfdControlV1 {
+        x: anim_project::PropertyTrack::new(Some(anim_project::PropertyValue::Float(x))),
+        y: anim_project::PropertyTrack::new(Some(anim_project::PropertyValue::Float(y))),
+    };
+    let spec = SkinDeformationV1 {
+        version: SKIN_DEFORMATION_VERSION,
+        morphs: Vec::new(),
+        ffd_lattices: vec![FfdLatticeV1 {
+            name: "bend".into(),
+            bounds: [0.0, 0.0, 1.0, 1.0],
+            grid: [2, 2],
+            controls: vec![
+                control(0.25, 0.25),
+                control(0.0, 0.0),
+                control(0.0, 0.0),
+                control(0.0, 0.0),
+            ],
+        }],
+    };
+    let resolved = ResolvedSkinDeformation {
+        morph_weights: Vec::new(),
+        ffd_offsets: vec![vec![[0.25, 0.25], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]],
+    };
+    let solved = BTreeMap::from([(bone, [0.0, 1.0, 1.0, 0.0, 0.0, 0.0])]);
+    let output =
+        skin_mesh(&binding, Some((&spec, &resolved)), &solved, &authored_depths(&solved))
+            .unwrap();
+    close(output.positions[0], [0.25, 0.25]);
+    close(output.positions[1], [1.0, 0.0]);
+    close(output.positions[2], [0.0, 1.0]);
+}
+
+#[test]
+fn deformation_that_flips_a_triangle_is_refused() {
+    let bone = NodeId::from_u128(103);
+    let binding = skin(
+        vec![SkinBone { bone, inverse_bind: identity() }],
+        vec![
+            SkinVertex {
+                bind: [0.0, 0.0],
+                uv: [0.0, 0.0],
+                influences: vec![SkinInfluence { bone, weight: 1.0 }],
+            },
+            SkinVertex {
+                bind: [1.0, 0.0],
+                uv: [1.0, 0.0],
+                influences: vec![SkinInfluence { bone, weight: 1.0 }],
+            },
+            SkinVertex {
+                bind: [0.0, 1.0],
+                uv: [0.0, 1.0],
+                influences: vec![SkinInfluence { bone, weight: 1.0 }],
+            },
+        ],
+    );
+    let spec = SkinDeformationV1 {
+        version: SKIN_DEFORMATION_VERSION,
+        morphs: vec![MorphTargetV1 {
+            name: "flip".into(),
+            weight: anim_project::PropertyTrack::new(Some(
+                anim_project::PropertyValue::Float(1.0),
+            )),
+            deltas: vec![[2.0, 2.0], [0.0, 0.0], [0.0, 0.0]],
+        }],
+        ffd_lattices: Vec::new(),
+    };
+    let resolved =
+        ResolvedSkinDeformation { morph_weights: vec![1.0], ffd_offsets: Vec::new() };
+    let solved = BTreeMap::from([(bone, [0.0, 1.0, 1.0, 0.0, 0.0, 0.0])]);
+    let error =
+        skin_mesh(&binding, Some((&spec, &resolved)), &solved, &authored_depths(&solved))
+            .unwrap_err();
+    assert!(error.to_string().contains("flips triangle"));
+}
+
+#[test]
+fn animated_deformation_reuses_mesh_history_for_exact_previous_positions() {
+    let bone = NodeId::from_u128(102);
+    let binding = skin(
+        vec![SkinBone { bone, inverse_bind: identity() }],
+        vec![
+            SkinVertex {
+                bind: [0.0, 0.0],
+                uv: [0.0, 0.0],
+                influences: vec![SkinInfluence { bone, weight: 1.0 }],
+            },
+            SkinVertex {
+                bind: [1.0, 0.0],
+                uv: [1.0, 0.0],
+                influences: vec![SkinInfluence { bone, weight: 1.0 }],
+            },
+            SkinVertex {
+                bind: [0.0, 1.0],
+                uv: [0.0, 1.0],
+                influences: vec![SkinInfluence { bone, weight: 1.0 }],
+            },
+        ],
+    );
+    let spec = SkinDeformationV1 {
+        version: SKIN_DEFORMATION_VERSION,
+        morphs: vec![MorphTargetV1 {
+            name: "shift".into(),
+            weight: anim_project::PropertyTrack::new(Some(
+                anim_project::PropertyValue::Float(0.0),
+            )),
+            deltas: vec![[1.0, 0.0]; 3],
+        }],
+        ffd_lattices: Vec::new(),
+    };
+    let neutral =
+        ResolvedSkinDeformation { morph_weights: vec![0.0], ffd_offsets: Vec::new() };
+    let moved =
+        ResolvedSkinDeformation { morph_weights: vec![1.0], ffd_offsets: Vec::new() };
+    let solved = BTreeMap::from([(bone, [0.0, 1.0, 1.0, 0.0, 0.0, 0.0])]);
+    let first = mesh_geometry(
+        &binding,
+        Some((&spec, &neutral)),
+        &solved,
+        &authored_depths(&solved),
+        None,
+        0.0,
+        0.0,
+    )
+    .unwrap();
+    let history = MeshHistoryEntry {
+        topology_version: first.topology_version,
+        previous_positions: first.vertices.iter().map(|vertex| vertex.current).collect(),
+    };
+    let second = mesh_geometry(
+        &binding,
+        Some((&spec, &moved)),
+        &solved,
+        &authored_depths(&solved),
+        Some(&history),
+        0.0,
+        0.0,
+    )
+    .unwrap();
+    assert_eq!(second.vertices[0].previous, first.vertices[0].current);
+    assert_ne!(second.vertices[0].current, second.vertices[0].previous);
+    assert_eq!(second.topology_version, first.topology_version);
 }
 
 #[test]

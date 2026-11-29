@@ -416,9 +416,16 @@ fn shutter_pixels_follow_rigid_mesh_and_camera_history_and_clear_on_cut_or_seek(
     let mut initial =
         frame(vec![DrawItem { current_transform: old_rigid, ..rigid }, weighted]);
     initial.camera.current_view_proj = projection() * prev_view;
-    let old =
-        mesh_geometry(&binding, &bones(0.125, 0.625), &authored_depths, None, -3.0, 1.0)
-            .unwrap();
+    let old = mesh_geometry(
+        &binding,
+        None,
+        &bones(0.125, 0.625),
+        &authored_depths,
+        None,
+        -3.0,
+        1.0,
+    )
+    .unwrap();
     let topology = old.topology_version;
     initial.meshes.insert(key, old);
     initial.camera_post = Some(optics(180.0, None));
@@ -437,6 +444,7 @@ fn shutter_pixels_follow_rigid_mesh_and_camera_history_and_clear_on_cut_or_seek(
         renderer.previous_frame_state().previous_mesh(&current, key, topology, 4).unwrap();
     let skinned = mesh_geometry(
         &binding,
+        None,
         &bones(0.0, 0.0),
         &authored_depths,
         Some(previous_mesh),

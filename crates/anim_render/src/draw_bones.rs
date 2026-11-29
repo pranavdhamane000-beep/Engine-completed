@@ -89,8 +89,28 @@ pub(crate) fn apply_scene_character_pose(
         let depth =
             authored[&item.entity].physical_depth.unwrap_or(authored[&item.entity].z);
         let z = if perspective { -(depth as f32) } else { 0.0 };
-        let geometry =
-            mesh_geometry(skin, &solved, &authored_depths, history, z, depth_scale)?;
+        let deformation = match (
+            scene.skin_deformations.get(&item.entity),
+            authored[&item.entity].deformation.as_deref(),
+        ) {
+            (Some(spec), Some(resolved)) => Some((spec, resolved)),
+            (None, None) => None,
+            _ => {
+                return Err(RenderError::InvalidSnapshot(format!(
+                    "artwork {} has mismatched deformation data",
+                    item.entity
+                )))
+            }
+        };
+        let geometry = mesh_geometry(
+            skin,
+            deformation,
+            &solved,
+            &authored_depths,
+            history,
+            z,
+            depth_scale,
+        )?;
         frame.meshes.insert(key, geometry);
     }
     Ok(())
@@ -507,6 +527,7 @@ mod tests {
             z: 0.0,
             physical_depth: None,
             cel_index: None,
+            deformation: None,
             opacity: 1.0,
             visible: true,
             asset: None,
@@ -518,6 +539,7 @@ mod tests {
             z: 0.0,
             physical_depth: None,
             cel_index: None,
+            deformation: None,
             opacity: 1.0,
             visible: true,
             asset: None,
@@ -568,6 +590,7 @@ mod tests {
             z: 2.0,
             physical_depth: None,
             cel_index: None,
+            deformation: None,
             opacity: 1.0,
             visible: true,
             asset: None,
@@ -579,6 +602,7 @@ mod tests {
             z: 1.0,
             physical_depth: None,
             cel_index: None,
+            deformation: None,
             opacity: 1.0,
             visible: true,
             asset: None,

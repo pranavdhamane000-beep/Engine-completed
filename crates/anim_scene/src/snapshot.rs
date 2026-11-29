@@ -84,6 +84,8 @@ pub struct EvaluatedNode {
     pub physical_depth: Option<f64>,
     /// Resolved general-cel selector, when the node has a cel table.
     pub cel_index: Option<i64>,
+    /// Exact-time morph/FFD parameters for weighted artwork.
+    pub deformation: Option<std::sync::Arc<crate::deformation::ResolvedSkinDeformation>>,
     pub opacity: f64,
     pub visible: bool,
     pub asset: Option<AssetId>,
@@ -272,6 +274,25 @@ fn append_event(out: &mut Vec<u8>, e: &SceneEvent) {
     out.push(event_kind_tag(e.kind));
 }
 
+fn append_deformation(
+    out: &mut Vec<u8>,
+    deformation: &crate::deformation::ResolvedSkinDeformation,
+) -> SceneResult<()> {
+    out.extend_from_slice(&(deformation.morph_weights.len() as u64).to_le_bytes());
+    for weight in &deformation.morph_weights {
+        append_f64(out, *weight)?;
+    }
+    out.extend_from_slice(&(deformation.ffd_offsets.len() as u64).to_le_bytes());
+    for offsets in &deformation.ffd_offsets {
+        out.extend_from_slice(&(offsets.len() as u64).to_le_bytes());
+        for [x, y] in offsets {
+            append_f64(out, *x)?;
+            append_f64(out, *y)?;
+        }
+    }
+    Ok(())
+}
+
 /// Canonical snapshot hash (spec §13.9 interface). Errors on ANY nonfinite
 /// float (snapshot construction already rejects them; this is the belt).
 pub fn snapshot_hash(snapshot: &SceneSnapshot) -> SceneResult<ContentHash> {
@@ -325,6 +346,18 @@ pub fn snapshot_hash(snapshot: &SceneSnapshot) -> SceneResult<ContentHash> {
         for (owner, rig) in snapshot.character_rigs.iter() {
             out.extend_from_slice(&owner.0.as_u128().to_le_bytes());
             out.extend_from_slice(&rig.to_le_bytes());
+        }
+    }
+    if snapshot.nodes.iter().any(|node| node.deformation.is_some()) {
+        out.push(0xD3);
+        for node in snapshot.nodes.iter() {
+            match &node.deformation {
+                Some(deformation) => {
+                    out.push(1);
+                    append_deformation(&mut out, deformation)?;
+                }
+                None => out.push(0),
+            }
         }
     }
 

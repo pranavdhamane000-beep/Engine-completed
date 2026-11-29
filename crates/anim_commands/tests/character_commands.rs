@@ -13,6 +13,9 @@ use anim_project::schema::character::{
     SocketLocal, SocketSpec, WireJointLimit, WirePoleSource, WireSocketKind,
     WireSolverKind, CHARACTER_SCHEMA_VERSION,
 };
+use anim_project::schema::deformation::{
+    MorphTargetV1, SkinDeformationV1, SKIN_DEFORMATION_VERSION,
+};
 use anim_project::schema::skin::{
     SkinBindingV1, SkinBone, SkinInfluence, SkinVertex, WireMatrix3, SKIN_BINDING_VERSION,
 };
@@ -772,6 +775,32 @@ fn skinned_binding_survives_registry_undo_redo_and_invalid_rejection() {
     assert!(!processor.document().scenes[&scene_id].characters.contains_key(&owner));
     processor.redo().unwrap();
     assert_eq!(processor.document().scenes[&scene_id], saved);
+
+    let deformation = SkinDeformationV1 {
+        version: SKIN_DEFORMATION_VERSION,
+        morphs: vec![MorphTargetV1 {
+            name: "shift".into(),
+            weight: anim_project::PropertyTrack::new(Some(PropertyValue::Float(1.0))),
+            deltas: vec![[0.5, 0.0]; 3],
+        }],
+        ffd_lattices: Vec::new(),
+    };
+    let command = registry::command_from_value(&serde_json::json!({
+        "type": "set_skin_deformation", "scene_id": scene_id, "art": art, "deformation": deformation
+    })).unwrap();
+    apply(&mut processor, command).unwrap();
+    let with_deformation = processor.document().scenes[&scene_id].clone();
+    assert!(with_deformation.skin_deformations.contains_key(&art));
+    processor.undo().unwrap();
+    assert!(!processor.document().scenes[&scene_id].skin_deformations.contains_key(&art));
+    processor.redo().unwrap();
+    assert_eq!(processor.document().scenes[&scene_id], with_deformation);
+
+    let command = registry::command_from_value(&serde_json::json!({
+        "type": "set_character_binding", "scene_id": scene_id, "owner": owner, "binding": null
+    })).unwrap();
+    assert!(apply(&mut processor, command).is_err());
+    assert_eq!(processor.document().scenes[&scene_id], with_deformation);
 
     let mut invalid = saved.characters[&owner].clone();
     invalid.skins.get_mut(&art).unwrap().vertices[0].influences[0].weight = 0.5;

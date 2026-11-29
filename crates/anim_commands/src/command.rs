@@ -206,6 +206,13 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         binding: Option<anim_project::schema::character::CharacterBinding>,
     },
+    /// Set or remove rest-space morph/FFD channels on weighted artwork.
+    SetSkinDeformation {
+        scene_id: SceneId,
+        art: NodeId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        deformation: Option<anim_project::schema::deformation::SkinDeformationV1>,
+    },
     /// Upsert a bone control key on a rig pivot node.
     SetBoneControl {
         scene_id: SceneId,
@@ -671,6 +678,7 @@ impl Command {
             Command::SetBlinkEpoch { .. } => "set_blink_epoch",
             // ------------------------------------------------- character (WP23)
             Command::SetCharacterBinding { .. } => "set_character_binding",
+            Command::SetSkinDeformation { .. } => "set_skin_deformation",
             Command::SetBoneControl { .. } => "set_bone_control",
             Command::SetIkTarget { .. } => "set_ik_target",
             Command::RemoveIkTarget { .. } => "remove_ik_target",
@@ -885,6 +893,14 @@ impl Command {
                     *scene_id,
                     *owner,
                     binding.clone(),
+                )
+            }
+            Command::SetSkinDeformation { scene_id, art, deformation } => {
+                crate::commands::character::set_skin_deformation(
+                    txn,
+                    *scene_id,
+                    *art,
+                    deformation.clone(),
                 )
             }
             Command::SetBoneControl { scene_id, owner, bone, property, key } => {

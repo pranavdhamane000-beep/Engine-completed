@@ -683,6 +683,7 @@ mod tests {
             z,
             physical_depth: None,
             cel_index: None,
+            deformation: None,
             opacity,
             visible,
             asset: if with_asset { Some(AssetId::from_u128(1)) } else { None },

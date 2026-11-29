@@ -79,6 +79,7 @@ Directories:
 - `src/schema/character_variant.rs` — multi-rig catalog validation, Step/cut/shot selection and active intervals
 - `src/schema/cel.rs` — general per-art-node cel tables, local transform deltas and validation
 - `src/schema/dialogue.rs`
+- `src/schema/deformation.rs` — versioned morph targets and bounded FFD lattices with exact-time channel validation
 - `src/schema/expression_library.rs`
 - `src/schema/face_blink.rs`
 - `src/schema/face_data.rs`
@@ -116,6 +117,7 @@ Directories:
 - `src/camera.rs`
 - `src/components/secondary.rs`
 - `src/components/vfx.rs`
+- `src/deformation.rs` — exact rational morph/FFD channel resolution for immutable snapshots
 - `src/evaluator.rs`
 - `src/events.rs`
 - `src/error.rs`
@@ -459,7 +461,7 @@ Directories:
 - `camera_post.rs` (4 GPU tests for focus, shutter, coverage, timing, and the pinned baseline)
 - `post_chain.rs` (7 tests)
 - `smoke.rs` (2 tests)
-- `skin_reference.rs` (11 tests)
+- `skin_reference.rs` (15 tests; includes CPU morph/FFD, triangle-flip refusal and previous-geometry continuity)
 - `extract_pipeline_truth.rs` (production extraction, motion and weighted-mesh history)
 - `face_fade.rs` (GPU full and masked face blends, allocation and non-color ownership)
 - `cel_swapping.rs` (selected asset/transform reach one draw item; face-cel coexistence; cel/face velocity invalidation and reacquisition)
@@ -471,6 +473,7 @@ Directories:
 - `evaluation.rs` (9 tests)
 - `cel_swapping.rs` (Step selection, local delta/parent composition, legacy behavior and missing-index refusal)
 - `character_variants.rs` (active-rig culling, shared actor transform, physical depth inheritance and gated hashes)
+- `deformation.rs` (exact-time morph/FFD resolution, snapshot hashes and typed refusals)
 
 ### anim_sim/tests/
 - `cross_process.rs` (1 test)
@@ -510,6 +513,7 @@ Directories:
 - `persistence.rs` (11 tests)
 - `character_schema.rs` (13 tests)
 - `character_variants.rs` (catalog validation, Step/cut/shot selection, intervals and legacy JSON omission)
+- `deformation.rs` (morph/FFD schema, persistence, bounds/count/type refusals and live-skin requirement)
 - `combat_schema.rs` (10 tests)
 
 ### anim_character/tests/
@@ -618,7 +622,7 @@ sections above predate the WP23 face line, so these entries are the delta it lan
 - `crates/anim_project/tests/character_schema.rs` — Task 03: 13 tests (valid UUIDs, missing/cyclic bone, zero segment, duplicate ownership, reversed keys, bad solver params, wrong foot, pre-feature round-trip, complete fixture, weighted-skin validation)
 - `crates/anim_project/src/scene.rs` — Added `characters: BTreeMap<NodeId, CharacterBinding>` field to `SceneData`
 - `crates/anim_project/src/schema/mod.rs` — Exports character types; validator calls `CharacterBinding::validate`
-- `crates/anim_commands/src/commands/character.rs` — Task 04: 9 commands (`SetCharacterBinding`, `SetBoneControl`, `SetIkTarget`, `RemoveIkTarget`, `SetIkFkBlend`, `SetContactLock`, `SetRootTransform`, `AddSocket`, `RemoveSocket`)
+- `crates/anim_commands/src/commands/character.rs` — character commands including `SetSkinDeformation` for undoable morph/FFD authoring
 - `crates/anim_commands/src/commands/mod.rs` — Exposes `character` module
 - `crates/anim_commands/src/command.rs` — Added 9 command variants with `deny_unknown_fields`
 - `crates/anim_commands/src/registry.rs` — Dispatch for 9 character command types

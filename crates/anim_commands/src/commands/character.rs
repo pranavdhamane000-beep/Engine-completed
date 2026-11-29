@@ -181,8 +181,40 @@ pub fn set_character_binding(
         Some(b) => scene.characters.insert(owner, b),
         None => scene.characters.remove(&owner),
     };
+    anim_project::schema::deformation::validate_skin_deformations(scene)?;
 
     Ok(Command::SetCharacterBinding { scene_id, owner, binding: previous })
+}
+
+pub fn set_skin_deformation(
+    txn: &mut ProjectDocument,
+    scene_id: SceneId,
+    art: NodeId,
+    deformation: Option<anim_project::schema::deformation::SkinDeformationV1>,
+) -> Result<Command, CommandError> {
+    let scene = scene_mut(txn, scene_id)?;
+    let skin = scene
+        .characters
+        .values()
+        .find_map(|binding| binding.skins.get(&art))
+        .or_else(|| {
+            scene.character_variants.values().find_map(|variants| {
+                variants.values().find_map(|binding| binding.skins.get(&art))
+            })
+        })
+        .ok_or_else(|| {
+            CommandError::Validation(format!(
+                "weighted skin for art node {art} not found in scene {scene_id}"
+            ))
+        })?;
+    if let Some(deformation) = &deformation {
+        deformation.validate(skin.vertices.len())?;
+    }
+    let previous = match deformation {
+        Some(deformation) => scene.skin_deformations.insert(art, deformation),
+        None => scene.skin_deformations.remove(&art),
+    };
+    Ok(Command::SetSkinDeformation { scene_id, art, deformation: previous })
 }
 
 /// Apply `SetBoneControl`: upserts a property key on the bone's pivot node.

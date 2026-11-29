@@ -2,7 +2,9 @@
 
 use crate::{RenderError, RenderResult};
 use anim_core::NodeId;
+use anim_project::schema::deformation::SkinDeformationV1;
 use anim_project::schema::skin::SkinBindingV1;
+use anim_scene::deformation::ResolvedSkinDeformation;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -54,13 +56,14 @@ pub struct MeshHistoryEntry {
 
 pub fn mesh_geometry(
     skin: &SkinBindingV1,
+    deformation: Option<(&SkinDeformationV1, &ResolvedSkinDeformation)>,
     solved: &BTreeMap<NodeId, [f64; 6]>,
     authored_depths: &BTreeMap<NodeId, f64>,
     previous: Option<&MeshHistoryEntry>,
     z: f32,
     depth_scale: f32,
 ) -> RenderResult<MeshGeometry> {
-    let cpu = skin_mesh(skin, solved, authored_depths)?;
+    let cpu = skin_mesh(skin, deformation, solved, authored_depths)?;
     let topology_version = topology_version(skin);
     let previous_positions = previous
         .filter(|entry| {
@@ -381,9 +384,16 @@ impl GpuMeshBuffers {
 
 pub fn skin_mesh(
     skin: &SkinBindingV1,
+    deformation: Option<(&SkinDeformationV1, &ResolvedSkinDeformation)>,
     solved: &BTreeMap<NodeId, [f64; 6]>,
     authored_depths: &BTreeMap<NodeId, f64>,
 ) -> RenderResult<CpuSkinnedMesh> {
+    let mut bind_positions: Vec<[f64; 2]> =
+        skin.vertices.iter().map(|vertex| vertex.bind).collect();
+    if let Some((spec, resolved)) = deformation {
+        apply_deformation(&mut bind_positions, spec, resolved)?;
+        validate_deformed_triangles(skin, &bind_positions)?;
+    }
     let mut positions = Vec::with_capacity(skin.vertices.len());
     let mut depths = Vec::with_capacity(skin.vertices.len());
     let mut uvs = Vec::with_capacity(skin.vertices.len());
@@ -422,7 +432,7 @@ pub fn skin_mesh(
                     influence.bone
                 ))
                 })?;
-            let bound = apply(*inverse_bind, [vertex.bind[0], vertex.bind[1]]);
+            let bound = apply(*inverse_bind, bind_positions[vertex_index]);
             let world = apply(affine_matrix(*affine), bound);
             let weight = influence.weight / total;
             x += world[0] * weight;
@@ -441,6 +451,148 @@ pub fn skin_mesh(
     let indices =
         skin.triangles.iter().flat_map(|triangle| triangle.iter().copied()).collect();
     Ok(CpuSkinnedMesh { positions, depths, uvs, indices })
+}
+
+fn apply_deformation(
+    positions: &mut [[f64; 2]],
+    spec: &SkinDeformationV1,
+    resolved: &ResolvedSkinDeformation,
+) -> RenderResult<()> {
+    if spec.morphs.len() != resolved.morph_weights.len()
+        || spec.ffd_lattices.len() != resolved.ffd_offsets.len()
+    {
+        return Err(RenderError::InvalidSnapshot(
+            "resolved skin deformation does not match its authored channels".into(),
+        ));
+    }
+    let mut total_weight = 0.0;
+    for (morph, weight) in spec.morphs.iter().zip(&resolved.morph_weights) {
+        if !weight.is_finite() || !(0.0..=1.0).contains(weight) {
+            return Err(RenderError::InvalidSnapshot(
+                "resolved morph weight is outside [0,1]".into(),
+            ));
+        }
+        if morph.deltas.len() != positions.len() {
+            return Err(RenderError::InvalidSnapshot(
+                "morph delta count does not match skin vertices".into(),
+            ));
+        }
+        total_weight += *weight;
+        if *weight == 0.0 {
+            continue;
+        }
+        for (position, delta) in positions.iter_mut().zip(&morph.deltas) {
+            position[0] += delta[0] * *weight;
+            position[1] += delta[1] * *weight;
+        }
+    }
+    if total_weight > 0.0 {
+        for position in &mut *positions {
+            position[0] /= total_weight;
+            position[1] /= total_weight;
+        }
+    }
+
+    for (lattice, offsets) in spec.ffd_lattices.iter().zip(&resolved.ffd_offsets) {
+        let [min_x, min_y, max_x, max_y] = lattice.bounds;
+        let [columns, rows] = lattice.grid;
+        if !lattice.bounds.iter().all(|value| value.is_finite())
+            || min_x >= max_x
+            || min_y >= max_y
+            || columns < 2
+            || rows < 2
+            || columns > anim_project::schema::deformation::MAX_FFD_GRID_EDGE
+            || rows > anim_project::schema::deformation::MAX_FFD_GRID_EDGE
+        {
+            return Err(RenderError::InvalidSnapshot(
+                "FFD lattice has invalid bounds or grid".into(),
+            ));
+        }
+        let expected = (columns as usize).checked_mul(rows as usize).ok_or_else(|| {
+            RenderError::InvalidSnapshot("FFD control count overflow".into())
+        })?;
+        if offsets.len() != expected || lattice.controls.len() != expected {
+            return Err(RenderError::InvalidSnapshot(
+                "FFD control count does not match its grid".into(),
+            ));
+        }
+        for position in &mut *positions {
+            let gx = ((position[0] - min_x) / (max_x - min_x) * (columns - 1) as f64)
+                .clamp(0.0, (columns - 1) as f64);
+            let gy = ((position[1] - min_y) / (max_y - min_y) * (rows - 1) as f64)
+                .clamp(0.0, (rows - 1) as f64);
+            let x0 = (gx.floor() as usize).min(columns as usize - 2);
+            let y0 = (gy.floor() as usize).min(rows as usize - 2);
+            let tx = gx - x0 as f64;
+            let ty = gy - y0 as f64;
+            let index = |x: usize, y: usize| y * columns as usize + x;
+            let o00 = offsets[index(x0, y0)];
+            let o10 = offsets[index(x0 + 1, y0)];
+            let o01 = offsets[index(x0, y0 + 1)];
+            let o11 = offsets[index(x0 + 1, y0 + 1)];
+            let offset = bilinear(o00, o10, o01, o11, tx, ty);
+            position[0] += offset[0];
+            position[1] += offset[1];
+        }
+    }
+    if positions.iter().flatten().any(|value| !value.is_finite()) {
+        return Err(RenderError::InvalidSnapshot(
+            "skin deformation produced a non-finite bind position".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_deformed_triangles(
+    skin: &SkinBindingV1,
+    positions: &[[f64; 2]],
+) -> RenderResult<()> {
+    for (index, triangle) in skin.triangles.iter().enumerate() {
+        let [a, b, c] = *triangle;
+        let rest_area = signed_area(
+            skin.vertices[a as usize].bind,
+            skin.vertices[b as usize].bind,
+            skin.vertices[c as usize].bind,
+        );
+        let deformed_area = signed_area(
+            positions[a as usize],
+            positions[b as usize],
+            positions[c as usize],
+        );
+        if !deformed_area.is_finite()
+            || deformed_area.abs() <= f64::EPSILON
+            || rest_area * deformed_area < 0.0
+        {
+            return Err(RenderError::InvalidSnapshot(format!(
+                "skin deformation collapses or flips triangle {index}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn signed_area(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+
+fn bilinear(
+    o00: [f64; 2],
+    o10: [f64; 2],
+    o01: [f64; 2],
+    o11: [f64; 2],
+    tx: f64,
+    ty: f64,
+) -> [f64; 2] {
+    [
+        o00[0] * (1.0 - tx) * (1.0 - ty)
+            + o10[0] * tx * (1.0 - ty)
+            + o01[0] * (1.0 - tx) * ty
+            + o11[0] * tx * ty,
+        o00[1] * (1.0 - tx) * (1.0 - ty)
+            + o10[1] * tx * (1.0 - ty)
+            + o01[1] * (1.0 - tx) * ty
+            + o11[1] * tx * ty,
+    ]
 }
 
 pub fn affine_matrix([rotation, sx, sy, tx, ty, _depth]: [f64; 6]) -> [[f64; 3]; 3] {

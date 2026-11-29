@@ -189,6 +189,7 @@ fn prop_ribbon_buffers_are_accounted_and_reused() {
             z: 0.0,
             physical_depth: None,
             cel_index: None,
+            deformation: None,
             opacity: 1.0,
             visible: true,
             asset: None,

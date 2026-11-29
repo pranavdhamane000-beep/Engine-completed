@@ -55,6 +55,10 @@ impl SceneEvaluator {
             anim_project::schema::character_variant::validate_character_variants(scene)
                 .map_err(|error| SceneError::InvalidPropertyKeys(error.to_string()))?;
         }
+        if !scene.skin_deformations.is_empty() {
+            anim_project::schema::deformation::validate_skin_deformations(scene)
+                .map_err(|error| SceneError::InvalidPropertyKeys(error.to_string()))?;
+        }
         let selected_rigs = anim_project::schema::character_variant::resolve_active_rigs(
             scene,
             document.frame_rate,
@@ -153,6 +157,14 @@ impl SceneEvaluator {
                 });
             }
             let visible = override_bool_or(scene, id, PROPERTY_VISIBLE, pose.visible, &t)?;
+            let deformation = scene
+                .skin_deformations
+                .get(&id)
+                .map(|deformation| {
+                    crate::deformation::resolve_skin_deformation(deformation, &t)
+                })
+                .transpose()?
+                .map(std::sync::Arc::new);
 
             nodes_out.push(EvaluatedNode {
                 id,
@@ -161,6 +173,7 @@ impl SceneEvaluator {
                 z,
                 physical_depth,
                 cel_index,
+                deformation,
                 opacity,
                 visible: visible && !is_culled,
                 asset,

@@ -108,6 +108,22 @@ pub fn command_from_value(value: &Value) -> CommandResult<Command> {
                 }
             })
         }
+        "set_skin_deformation" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Payload {
+                scene_id: anim_core::SceneId,
+                art: anim_core::NodeId,
+                deformation: Option<anim_project::schema::deformation::SkinDeformationV1>,
+            }
+            serde_json::from_value::<Payload>(payload).map(|p| {
+                Command::SetSkinDeformation {
+                    scene_id: p.scene_id,
+                    art: p.art,
+                    deformation: p.deformation,
+                }
+            })
+        }
         "set_bone_control" => {
             #[derive(serde::Deserialize)]
             #[serde(deny_unknown_fields)]

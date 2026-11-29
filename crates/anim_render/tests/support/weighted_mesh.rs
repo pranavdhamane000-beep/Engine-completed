@@ -1,6 +1,6 @@
 use super::gpu_device;
 use anim_core::{AssetId, FramePos, FrameRate, NodeId, Rational, SceneId};
-use anim_project::schema::{character::*, skin::*};
+use anim_project::schema::{character::*, deformation::*, skin::*};
 use anim_project::{
     Easing, NodeData, ProjectDocument, PropertyKey, PropertyTrack, PropertyValue, SceneData,
 };
@@ -348,6 +348,74 @@ fn weighted_mesh_gpu_recovers_from_growth_refusal_seek_and_resize() {
         pixels(&mut gpu, &device, &queue, &resized),
         pixels(&mut recreated, &device, &queue, &reference)
     );
+}
+
+#[test]
+fn gpu_morph_deformation_moves_vertices_preserves_uvs_and_uses_previous_geometry() {
+    let (device, queue) = gpu_device::require_gpu("weighted mesh deformation");
+    let mut rig = Rig::new();
+    let mut gpu = renderer(&device, &queue);
+    let scene = rig.context.document.scenes.get_mut(&rig.context.scene).unwrap();
+    let skin = scene.characters[&rig.owner].skins[&rig.red].clone();
+    scene.skin_deformations.insert(
+        rig.red,
+        SkinDeformationV1 {
+            version: SKIN_DEFORMATION_VERSION,
+            morphs: vec![MorphTargetV1 {
+                name: "squash".into(),
+                weight: PropertyTrack {
+                    default: Some(PropertyValue::Float(0.0)),
+                    keys: vec![
+                        PropertyKey {
+                            time: Rational::zero(),
+                            value: PropertyValue::Float(0.0),
+                            easing: Easing::Step,
+                        },
+                        PropertyKey {
+                            time: Rational::new(1, 24).unwrap(),
+                            value: PropertyValue::Float(1.0),
+                            easing: Easing::Step,
+                        },
+                    ],
+                },
+                deltas: skin.vertices.iter().map(|_| [0.5, 0.0]).collect(),
+            }],
+            ffd_lattices: Vec::new(),
+        },
+    );
+
+    let first = rig.frame(&gpu, false);
+    let first_pixels = pixels(&mut gpu, &device, &queue, &first);
+    let key = MeshKey { entity: rig.red, draw_index: 0 };
+    let first_mesh = &first.meshes[&key];
+    rig.advance();
+    {
+        let scene = rig.context.document.scenes.get_mut(&rig.context.scene).unwrap();
+        scene.skin_deformations.get_mut(&rig.red).unwrap().morphs[0].weight.keys[1].value =
+            PropertyValue::Float(0.0);
+    }
+    let neutral = rig.frame(&gpu, false);
+    {
+        let scene = rig.context.document.scenes.get_mut(&rig.context.scene).unwrap();
+        scene.skin_deformations.get_mut(&rig.red).unwrap().morphs[0].weight.keys[1].value =
+            PropertyValue::Float(1.0);
+    }
+    let second = rig.frame(&gpu, false);
+    let neutral_mesh = &neutral.meshes[&key];
+    let second_mesh = &second.meshes[&key];
+    assert_eq!(first_mesh.vertices.len(), second_mesh.vertices.len());
+    for ((before, baseline), after) in first_mesh
+        .vertices
+        .iter()
+        .zip(neutral_mesh.vertices.iter())
+        .zip(second_mesh.vertices.iter())
+    {
+        assert!((after.current[0] - baseline.current[0] - 0.5).abs() < 1e-5);
+        assert_eq!(after.previous, before.current);
+        assert_eq!(after.uv, before.uv);
+    }
+    let second_pixels = pixels(&mut gpu, &device, &queue, &second);
+    assert_ne!(first_pixels, second_pixels);
 }
 
 #[test]

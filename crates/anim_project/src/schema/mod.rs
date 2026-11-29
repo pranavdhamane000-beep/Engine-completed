@@ -17,6 +17,7 @@ pub mod character;
 pub mod character_pack;
 pub mod character_variant;
 pub mod combat;
+pub mod deformation;
 pub mod dialogue;
 pub mod expression_library;
 pub mod face_blink;
@@ -57,6 +58,11 @@ pub use combat::{
     WireParticipant, WireReactionEvent, WireReactionKind, WireRootCorrectionProposal,
     WireRootTransform, WireTargetPoint, WireTimingLink, WireTrailSpec, WireWeapon,
     WireWeaponAction, WireWeaponAnchor, WireWeaponTrack, COMBAT_SCHEMA_VERSION,
+};
+pub use deformation::{
+    validate_skin_deformations, FfdControlV1, FfdLatticeV1, MorphTargetV1,
+    SkinDeformationV1, MAX_FFD_GRID_EDGE, MAX_FFD_LATTICES, MAX_MORPH_TARGETS,
+    SKIN_DEFORMATION_VERSION,
 };
 pub use dialogue::{
     CueSource, DialogueLine, DialogueScript, StableId, VisemeCue, VisemeId,
@@ -167,6 +173,7 @@ pub fn validate_document(doc: &ProjectDocument) -> Result<(), ProjectError> {
         }
         scene.shot_board.validate(scene)?;
         crate::schema::character_variant::validate_character_variants(scene)?;
+        crate::schema::deformation::validate_skin_deformations(scene)?;
         // Saved combat choreography (blueprint task 10): validate all
         // weapons, grips, sequences, tracks and proposals against the scene.
         if !scene.combat.is_empty() {

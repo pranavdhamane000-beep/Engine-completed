@@ -1,8 +1,8 @@
 # Character Asset Specification
 
-- **Revision:** 2.7
+- **Revision:** 2.8
 - **Date:** 2026-11-28
-- **Engine baseline:** `5b8ce90`
+- **Engine baseline:** `0d622fa`
 - **Scope:** Character-pack authoring, validation and export for `animation_engine`. Engine features marked **Missing** or **Partial** in §9 are requirements, not current capabilities.
 
 The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are normative.
@@ -205,6 +205,7 @@ Every `master_spec.json` part MUST also contain `parent`, `length_px`, `z`, opti
 | Simple eyes/brows/mouth art swaps | General `SceneData.cel_tables` on the face-part art node |
 | Body swaps | `SceneData.cel_tables` with one selected asset and local transform delta |
 | Timed key cels | Mutually exclusive visible sibling nodes with half-open ranges |
+| Morph/FFD channels | `SceneData.skin_deformations`, resolved before weighted skinning |
 
 **Depth contract:** `z` controls painter order only. An optional finite Float `physical_depth` controls perspective depth and is inherited from the nearest ancestor that authors it; nodes without the property keep `None` in the snapshot and retain legacy depth behavior. Toward/away locomotion MUST animate `physical_depth`, not `z`, so limb layering remains stable.
 
@@ -272,6 +273,7 @@ Use `Step` for holds and hard snaps. Use `Smooth` for arcs and settles. Bezier e
 | 9 | Visual review | Named reviewer approves turnaround, neutral, five key action poses, joint bends, expressions and close-up at 100% and 200%. | Art director or producer |
 | 10 | Rig switch | Shared actor transform is unchanged within `1e-6`; only the selected rig's art draws; cold and sought evaluation agree; contacts reacquire at each active interval. | Technical animator + render engineer |
 | 11 | Depth separation | Changing `physical_depth` changes perspective scale without changing painter `z` order; inherited depth survives save/reopen. | Render engineer |
+| 12 | Deformation | Morph/FFD channels resolve at exact times; UVs stay registered; previous geometry matches the displayed frame; `90°`/`135°` joint width remains within ±10% for approved shapes. | Technical animator + render engineer |
 
 Technical QA does not certify anime-quality. The visual review in check 9 is mandatory before production approval.
 
@@ -298,7 +300,7 @@ The first command performs full pack validation. The second is a migration check
 | General `PROPERTY_CEL` consumer | Implemented; scene cel tables resolve asset and local transform deltas into `EvaluatedNode`/`DrawItem` |
 | Face-cel replacement and culling | Implemented as a dedicated project-level face path |
 | Property easing | `Linear`, `Step`, `Smooth`; no Bezier payload |
-| Character skinning | Weighted 2D linear-blend implemented; no FFD or morph targets |
+| Character skinning | Weighted 2D linear-blend plus rest-space morph targets and FFD lattices implemented |
 | Perspective projection and depth | Implemented; optional inherited `physical_depth` is independent of painter `z` |
 | Multi-angle rig switching | Implemented; default plus variant bindings, Step/cut selection, active-only simulation and render topology invalidation |
 
@@ -330,13 +332,19 @@ If implemented, define finite handles, `0 ≤ x1,x2 ≤ 1`, an overshoot policy,
 
 **Acceptance:** Endpoints are exact, repeated evaluation is deterministic, invalid handles fail validation, and existing `Linear`/`Step`/`Smooth` outputs remain byte-identical.
 
-### 9.4 Bend-preserving deformation and morphs — Partial
+### 9.4 Bend-preserving deformation and morphs — Implemented
 
-**Current gap:** Weighted linear-blend skinning exists, but sharp bends can pinch width and collapse the silhouette. Perspective projection already exists; the missing feature is deformation, not projection.
+`SceneData.skin_deformations` maps a weighted artwork node to a versioned `SkinDeformationV1`. Empty maps are omitted from canonical JSON, so legacy documents keep their bytes. The validator requires a live skin binding, matching morph delta counts, finite data, unique channel names, and bounded channel counts.
 
-**Required upgrade:** Choose a piecewise 2D bend, FFD lattice or mesh-pose morph implementation. “Dual-quaternion-style 2D bend” is not an acceptance criterion.
+* **Morph targets:** named art-local per-vertex deltas with a Float `PropertyTrack` weight in `[0,1]`. Active targets are combined as a normalized weighted average; all-zero weights are the exact neutral pose.
+* **FFD lattices:** explicit art-local bounds, a `2..=16` grid per axis, and row-major control offsets. Each control X/Y channel is a Float `PropertyTrack`; offsets are bilinearly interpolated and clamped at the lattice boundary.
+* **Evaluation:** exact rational property time resolves morph weights and FFD offsets into `EvaluatedNode.deformation`. Snapshot hash extension `0xD3` is emitted only when deformation is present.
+* **Render:** CPU geometry applies morph targets first, then FFD lattices, to rest bind positions before the existing weighted skinning solve. UVs, triangle indices, depth weighting, the 176-byte `MeshVertex`/instance ABI and all WGSL remain unchanged. Animated deformation reuses valid mesh history, so `previous` positions match the last displayed topology.
+* **Authoring:** `set_skin_deformation` validates, mutates and generates an exact undo/redo inverse. Removing a weighted binding while deformation still references it is refused.
 
-**Acceptance:** At `90°` and `135°`, joint width stays within ±10% of rest, no triangle flips, CPU/GPU positions agree within `1e-4`, UV registration is preserved and previous-frame geometry matches the displayed topology.
+Limits are 64 morph targets and 16 FFD lattices per art node. The implementation provides the deformation mechanism; it does not by itself certify anime-quality bend shapes.
+
+**Acceptance covered by regression tests:** schema/refusal and canonical persistence; exact Step/Linear subframe resolution; gated snapshot hashes; normalized morph movement; bilinear FFD control; unchanged UVs; exact previous-frame geometry; command undo/redo and dependency refusal; and a real GPU pixel/history proof against a same-tick neutral reference. The `90°`/`135°` ±10% joint-width criterion still requires authored lattice/morph shapes and visual/numeric art review.
 
 ### 9.5 Multi-angle rig switching — Implemented
 
@@ -356,7 +364,7 @@ Face targets/parts and combat participants on multi-rig actors are rejected unti
 2. **Complete:** general cel swapping with shared face-cel ordering and deterministic transform deltas.
 3. **Complete:** multi-angle rig switching and layer/depth separation.
 4. **Complete:** deterministic atlas paging with multiple bindings.
-5. Optional Bezier shaping, then FFD/morph deformation after the rig/cel workflow is stable.
+5. **Complete:** rest-space FFD/morph deformation; optional Bezier shaping remains.
 
 ---
 
@@ -371,3 +379,4 @@ Face targets/parts and combat participants on multi-rig actors are rejected unti
 * **v2.5 (2026-11-28):** Implemented all-rig import, deterministic Step/cut/shot rig selection, inactive-art culling, active-only simulation with contact reacquisition, gated checkpoint identity, render topology invalidation, and inherited physical depth independent of painter order.
 * **v2.6 (2026-11-28):** Added submitted-asset draw history so general cel and face-cel endpoint switches invalidate stale velocity for one frame and reacquire clean history afterward.
 * **v2.7 (2026-11-28):** Removed the single-atlas ceiling with deterministic pages, per-draw bind-group switching, unchanged instance/WGSL ABI, accounted GPU pages, and multi-page renderer/export proofs.
+* **v2.8 (2026-11-28):** Added persistent morph targets and FFD lattices, exact-time snapshot resolution, pre-skinning CPU/GPU deformation, unchanged UVs/ABI, mesh-history continuity, and undoable authoring commands.

@@ -59,22 +59,11 @@ WP12 → WP13 → WP15 → WP14 → WP18 ∥ WP19 → WP20 → WP21 → WP22    
 
 ### Phase 5 — Character, Combat, Camera (WP12–WP22, spec Part B + Level 3)
 
-**Current next implementation step (2026-11-25).** Tasks 01–13 are committed.
-The initial Task 14 and 15 paths are committed, and their repairs and Tasks 16–25
-are tested in the working tree. Tasks 20–23 added saved camera inputs, fixed-tick
-movement, swept collision and occlusion, and rendered focus and shutter effects.
-Task 23 passed 323 renderer and VFX tests, including four camera-post pixel
-tests on the RTX 3050 A and all eight render goldens.
+**Current status (2026-11-29; code HEAD `964068a`).** WP23 blueprint Tasks 01–28 are committed in checkpoint `7bc2aca`. Tasks 26–27 connect the live editor document/transport to offscreen playback and a real surface viewport. Task 28's five-scene engineering verifier passed at `7bc2aca`; all five human reviews and the strict current-tree release gate remain pending.
 
-Task 24 shares playback and offscreen rendering between desktop and headless export.
-Task 25 plans camera shots and saves protected edits in one undoable transaction.
-Next is **Task 26**, which connects the existing offscreen preview to the live
-editor document and transport. Task 27 presents those frames in the app window
-and checks them against export. Task 28 runs the strict release gate and the
-separate five-scene production gate. The working tree is tested through Task 25
-and awaits those gates. See the [implementation blueprint](IMPLEMENTATION_BLUEPRINT.md)
-and the [production capability matrix](docs/production/level-3-capability-matrix.md).
-The earlier A–E fixture measurements are in `D:/spare/level3_fixture_verified/REPORT.md`.
+Subsequent committed production upgrades are `eea4828` character-pack import/persistence/general cels, `466af6f` multi-rig switching and physical depth, `5b8ce90` cel/face velocity-history invalidation, `0d622fa` deterministic atlas paging, and `964068a` morph/FFD deformation. Affected project, scene, command, simulation, renderer, export and app suites pass, including real GPU deformation and multi-page artwork export. These results are not a current release certificate.
+
+**Next production work:** author and approve real extra-angle and deformation assets, complete the two-screen-pixel rig-switch and `90°`/`135°` ±10% joint-width reviews, add dedicated editor authoring UI, and define per-rig face/combat semantics. Per-shot atlas paging and Bezier easing remain optional enhancements. Then rerun the production verifier and full unskipped release gate on one committed tree and complete human visual review. This Markdown reconciliation is uncommitted; nothing has been pushed. See the [implementation blueprint](IMPLEMENTATION_BLUEPRINT.md) and the [production capability matrix](docs/production/level-3-capability-matrix.md). The earlier A–E fixture measurements are in `D:/spare/level3_fixture_verified/REPORT.md`.
 
 | Slice | WPs | Milestone/gate |
 |---|---|---|

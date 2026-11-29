@@ -1,8 +1,14 @@
 # Production character and camera integration blueprint
 
-**Planning snapshot · 22 November 2026 · status updated 25 November 2026 · Rust workspace · Windows / RTX 3050 A**
+**Planning snapshot · 22 November 2026 · status updated 29 November 2026 · Rust workspace · Windows / RTX 3050 A**
 
-Task procedures, numbers, tolerances and proposed wire formats remain design decisions unless explicitly attributed to the current code. Completion labels and evidence record work through 25 November 2026. Release-gate certification remains pending where stated. All paths are relative to the directory containing Cargo.toml. In file lists, `directory/{a,b}` means those exact sibling paths. **Create** denotes a proposed file or target. All other file lists refer to the checkout. Proposed symbol names in procedures and pseudocode are contracts to implement, not APIs to look up.
+Task procedures, numbers, tolerances and proposed wire formats remain design decisions unless explicitly attributed to the current code. Completion labels and the current-status addendum record work through 29 November 2026. Release-gate certification remains pending where stated. All paths are relative to the directory containing Cargo.toml. In file lists, `directory/{a,b}` means those exact sibling paths. **Create** denotes a proposed file or target. All other file lists refer to the checkout. Proposed symbol names in procedures and pseudocode are contracts to implement, not APIs to look up.
+
+## Current production status (2026-11-29)
+
+Code HEAD is `964068a`. WP23 Tasks 01–28 are committed in `7bc2aca`; the Task 28 five-scene engineering verifier passed at that checkpoint, while all five human reviews and the strict current-tree release gate remain pending. Later committed upgrades are `eea4828` character-pack import/persistence/general cels, `466af6f` multi-rig switching and physical depth, `5b8ce90` cel/face velocity-history invalidation, `0d622fa` deterministic atlas paging, and `964068a` morph/FFD deformation.
+
+Affected project, scene, command, simulation, renderer, export and app suites pass, including real GPU deformation and multi-page artwork export. Remaining production work is real extra-angle/deformation art approval, the two-screen-pixel switch comparison, the `90°`/`135°` ±10% joint-width review, dedicated editor authoring UI, and per-rig face/combat semantics. Per-shot paging and Bezier easing are optional. The code commits are local; this Markdown reconciliation is uncommitted and nothing has been pushed.
 
 ## Starting baseline (22 November 2026)
 
@@ -288,7 +294,7 @@ between-tick contacts, no duplicate arrivals, and seek/warm-up parity.
 Disconnecting the mixer input failed PCM comparison at sample 6000.
 Disconnecting effect dispatch left zero particles at impact.
 
-## 14. Draw the prop trail in the existing sorted scene ✅ COMPLETED 2026-11-24 (initial path committed `de65d5b`; checkpoint-policy repair uncommitted; release-gate certification pending)
+## 14. Draw the prop trail in the existing sorted scene ✅ COMPLETED 2026-11-24 (initial path committed `de65d5b`; checkpoint-policy repair committed in `7bc2aca`; release-gate certification pending)
 
 1. **Objective.** Make the trail follow the evaluated tip including subframe motion.
 2. **Prerequisites.** 08, 12.
@@ -300,14 +306,14 @@ Disconnecting effect dispatch left zero particles at impact.
 8. **Expected result.** Trail lies behind the foreground and moves if only the grip offset changes.
 9. **Complete when** Width at same physical speed agrees at two tick rates within documented quantization.
 
-**Evidence (initial path committed as `de65d5b`; checkpoint-policy repair uncommitted; not release-gate certified):**
+**Evidence (initial path committed as `de65d5b`; checkpoint-policy repair committed in `7bc2aca`; not release-gate certified):**
 - The simulation appends bounded scene-space tip samples per fixed tick, applies authored fade age, skips coincident points, and clears on detach or authored distance breaks. `sample_trail_at_rate` uses exact `FrameRate::time_of` intervals, rejects non-increasing samples, and agrees at two tick rates.
 - The ordered renderer builds beveled ribbon geometry, assigns the reserved prop-trail draw key on the prop's painter layer, uploads real vertex/index buffers, submits them in sorted slot order, and charges the renderer allocator.
 - `combat_trail_renders_curve_in_painter_order_and_replays` passes: curved pixels are visible, a foreground card occludes the trail, disabling removes it, mid-window warm-up matches, and changing only the grip offset moves the trail.
 - Task 14 repair: checkpoint hashing omitted `clear_on_detach` and `break_distance`. The new `checkpoint_hash_covers_trail_policy` test failed before the encoder change and passes after both fields were added; `SIM_ALGORITHM_VERSION` is now 2 so older checkpoints are refused.
 - Measured: `anim_combat` 42/42, `combat_replay` 14/14, checkpoint-version 6/6, Task 14 GPU export 1/1, full workspace 1531 passed / 0 failed / 3 ignored across 125 suites, format clean. Normal targeted Clippy passed with one pre-existing `anim_commands::Command` large-enum warning.
 
-## 15. Define mesh binding and a CPU skinning reference ✅ COMPLETED 2026-11-24 (initial path committed `de65d5b`; weight/depth/history repairs uncommitted; release-gate certification pending)
+## 15. Define mesh binding and a CPU skinning reference ✅ COMPLETED 2026-11-24 (initial path committed `de65d5b`; weight/depth/history repairs committed in `7bc2aca`; release-gate certification pending)
 
 1. **Objective.** Give body artwork an optional indexed weighted mesh with a numerical reference.
 2. **Prerequisites.** 08.
@@ -319,7 +325,7 @@ Disconnecting effect dispatch left zero particles at impact.
 8. **Expected result.** Exact vertex positions/UVs available for rendering; invalid mesh rejected before GPU work.
 9. **Complete when** Numerical oracle fails if inverse bind is omitted or bone transform applied twice.
 
-**Evidence (initial path committed as `de65d5b`; repairs uncommitted; not release-gate certified):**
+**Evidence (initial path committed as `de65d5b`; repairs committed in `7bc2aca`; not release-gate certified):**
 - The versioned schema, binding-command round trip, validation cases, CPU linear-blend oracle, inverse-bind plants, previous-position history and pre-allocation buffer-limit refusal were already present.
 - Task 15 repair: the CPU oracle now enforces the schema's `1 ± 1e-6` weight-sum acceptance rule instead of normalizing any positive sum; the new refusal test failed before the fix.
 - FK now preserves `parent + rest + local` depth, and authored seeding subtracts rest depth so solved world depth reconstructs the authored layer exactly. New unit and simulation tests prove nonzero rest/local/parent depth.
@@ -327,7 +333,7 @@ Disconnecting effect dispatch left zero particles at impact.
 - Mesh topology history now hashes rest matrices, inverse binds, vertex binds/UVs/weights and triangles, so geometry changes invalidate previous positions even when vertex/index counts stay fixed.
 - Measured: `ik_truth` 18/18, `character_replay` 7/7, `skin_reference` 11/11, rigid-attachment unit tests 11/11, schema 13/13, commands 10/10, full workspace 1538 passed / 0 failed / 3 ignored across 125 suites, format clean. Normal workspace Clippy passed with existing warnings; no release gate has run.
 
-## 16. Render weighted meshes in order with stable UVs ✅ COMPLETED 2026-11-24 (working tree; release-gate certification pending)
+## 16. Render weighted meshes in order with stable UVs ✅ COMPLETED 2026-11-24 (committed in `7bc2aca`; release-gate certification pending)
 
 1. **Objective.** Rasterize the weighted geometry and avoid deformation seams.
 2. **Prerequisites.** 15.
@@ -341,7 +347,7 @@ Disconnecting effect dispatch left zero particles at impact.
 
 **Evidence:** The shared renderer extraction publishes saved rigid and weighted bindings using the same evaluated snapshot and solved pose. The normal export path attaches the selected adapter's budget source for weighted meshes. Before that connection, the checker export refused a 640-byte mesh allocation against a zero soft target. On the RTX 3050 A, the checker export matches the rigid rest render within two RGBA8 levels, places the expected texels after changing the weights, and proves mesh → quad → mesh painter order. A separate six-vertex mesh uses the existing trimmed cloak. Its JSON command survives save/reopen and undo, and changing only the skin weights changes 287 decoded pixels at frame 86. Both GPU export tests, all 11 skin-reference tests, and the existing rigid-rig export test passed. The full export suite passed 32 tests, with the fixture generator ignored.
 
-## 17. Stress deformation and preserve GPU history ✅ COMPLETED 2026-11-25 (working tree; release-gate certification pending)
+## 17. Stress deformation and preserve GPU history ✅ COMPLETED 2026-11-25 (committed in `7bc2aca`; release-gate certification pending)
 
 1. **Objective.** Bound deformation memory and ensure previous geometry belongs to the displayed pose.
 2. **Prerequisites.** 16.
@@ -357,7 +363,7 @@ Disconnecting effect dispatch left zero particles at impact.
 
 On the NVIDIA RTX 3050 A (Vulkan), two moving translucent skins held 320 bytes of mesh buffer capacity across 120 frames with no additional allocations. A 768-byte replacement that could fit only without the old pair was refused. The prior image stayed byte-identical, and the next successful frame used that prior frame's positions. Seeking and resizing matched fresh readbacks. Reversed painter order and a same-size index edit changed the expected output without allocating another mesh buffer.
 
-## 18. Resolve exact face fade weights and preserve strict selection ✅ COMPLETED 2026-11-25 (working tree; release-gate certification pending)
+## 18. Resolve exact face fade weights and preserve strict selection ✅ COMPLETED 2026-11-25 (committed in `7bc2aca`; release-gate certification pending)
 
 1. **Objective.** Publish a deterministic blend between deformed base artwork and the winning override.
 2. **Prerequisites.** 08.
@@ -373,7 +379,7 @@ On the NVIDIA RTX 3050 A (Vulkan), two moving translucent skins held 320 bytes o
 
 The RTX 3050 A export checks show that zero-weight endpoints preserve the base artwork, full-weight samples use the existing cel replacement, and a subrange matches the full export at those samples. Strict export refuses a missing key, unknown artwork or a tied record even at zero weight. For an intermediate sample, full and range exports report the same rational weight and preserve the prior destination. Task 19 supplies the compositing for those intermediate weights.
 
-## 19. Composite a full or masked face fade in linear light ✅ COMPLETED 2026-11-25 (working tree; release-gate certification pending)
+## 19. Composite a full or masked face fade in linear light ✅ COMPLETED 2026-11-25 (committed in `7bc2aca`; release-gate certification pending)
 
 1. **Objective.** Produce correct blended pixels even when a partial override culls several transparent parts.
 2. **Prerequisites.** 18.
@@ -389,7 +395,7 @@ The RTX 3050 A export checks show that zero-weight endpoints preserve the base a
 
 The base owns depth, normals and motion at exact weight `1/2`; the replacement owns them above it, even if the GPU color weight rounds to `0.5`. The winning branch renders current depth from a clear attachment, and crossing the boundary clears motion validity only for divergent draws. On the RTX 3050 A, the full, masked and auxiliary tests verified a linear red-to-blue midpoint, two translucent mouths fading behind a translucent foreground, an unmasked weighted eye surviving instance slot changes, target reuse and a typed allocation refusal. Full and partial ProRes exports matched, with zero RGBA8 levels of error at the measured interior samples against an independent linear reference.
 
-## 20. Extract the shared authored-camera sampler and save advanced inputs ✅ COMPLETED 2026-11-25 (working tree; release-gate certification pending)
+## 20. Extract the shared authored-camera sampler and save advanced inputs ✅ COMPLETED 2026-11-25 (committed in `7bc2aca`; release-gate certification pending)
 
 1. **Objective.** Supply identical base lens math to desktop and headless, and a typed wire format for movement.
 2. **Prerequisites.** 01.
@@ -405,9 +411,9 @@ The base owns depth, normals and motion at exact weight `1/2`; the replacement o
 
 Versioned project DTOs persist every concrete movement-config field plus subjects, follow offset, explicit occluders, optional collider-id sets, ordered occlusion candidates, named channel overrides, focal target, authored distance keys and post controls. Runtime `StreamKey`/`SimTick` are absent from JSON, empty maps are omitted, and camera-side conversion is exhaustive. Camera and shot IDs hash the full UUID with a fixed domain; both movement and shot-board conversion share a per-scene collision-checked camera registry. Validation rejects nonfinite values even in disabled layers, invalid enabled-layer inputs, missing node/collider references, and more than two inclusive overlapping shots without a declared transition.
 
-`SetCamera` replaces the complete per-camera payload; `SetShotBoard` replaces the scene board and returns the exact previous board as its inverse. The command test proves registry dispatch, revision increments, atomic invalid-input refusal, save/reopen byte equality and undo/redo. Focused results: `camera_commands` 2/2, authored sampler/conversion 7/7, camera schema 5/5, full `anim_camera` 231/231, full `anim_project` 127/127, and `export_pipeline` 35 passed / 1 ignored. The repeated full workspace run measured 1566 passed / 0 failed / 3 ignored across 126 suites; format and diff checks are clean, focused Clippy passed with only pre-existing warnings, and the normal `anim_camera` dependency tree contains neither `anim_render` nor `anim_export`. The implementation and this evidence are uncommitted and not release-gate certified.
+`SetCamera` replaces the complete per-camera payload; `SetShotBoard` replaces the scene board and returns the exact previous board as its inverse. The command test proves registry dispatch, revision increments, atomic invalid-input refusal, save/reopen byte equality and undo/redo. Focused results: `camera_commands` 2/2, authored sampler/conversion 7/7, camera schema 5/5, full `anim_camera` 231/231, full `anim_project` 127/127, and `export_pipeline` 35 passed / 1 ignored. The repeated full workspace run measured 1566 passed / 0 failed / 3 ignored across 126 suites; format and diff checks are clean, focused Clippy passed with only pre-existing warnings, and the normal `anim_camera` dependency tree contains neither `anim_render` nor `anim_export`. The implementation and this evidence are committed in `7bc2aca` and not release-gate certified.
 
-## 21. Evaluate movement at fixed ticks against real subjects ✅ COMPLETED 2026-11-25 (working tree; release-gate certification pending)
+## 21. Evaluate movement at fixed ticks against real subjects ✅ COMPLETED 2026-11-25 (committed in `7bc2aca`; release-gate certification pending)
 
 1. **Objective.** Make each movement layer affect the specified output under actual scene inputs.
 2. **Prerequisites.** 07, 20.
@@ -421,7 +427,7 @@ Versioned project DTOs persist every concrete movement-config field plus subject
 
 **Evidence:** The camera suite passed all 241 tests, including both required suites (30 camera truth and 17 movement tests). Independent enabled/disabled controls cover all 14 supported layers. Controller tests cover non-origin orbit and subject loss, rigid and mesh extents, follow at two world units per second, dolly and focus values, protected overrides, frame-48 motion, canonical impact replay, sign-equivalent shortest-arc angular velocity, different rack targets, exact lens endpoints, and authored roll velocity before a same-camera cut. The new input boundary accepts solved geometry and impact occurrences. Task 24 connects it to preview and export.
 
-## 22. Supply collision geometry and solve occlusion with tested candidates ✅ COMPLETED 2026-11-25 (working tree; release-gate certification pending)
+## 22. Supply collision geometry and solve occlusion with tested candidates ✅ COMPLETED 2026-11-25 (committed in `7bc2aca`; release-gate certification pending)
 
 1. **Objective.** Resolve camera obstructions from explicit scene geometry and report unsatisfied framing.
 2. **Prerequisites.** 21.
@@ -435,7 +441,7 @@ Versioned project DTOs persist every concrete movement-config field plus subject
 
 **Evidence:** The evaluated controller checks authored scene colliders in ID order, sweeps in XY while preserving depth, and tests every ordered sight candidate and fallback for clearance and visibility. The padded ellipsoid sweep refines an enclosing-circle broad phase with distance to the solid ellipse in world units. Unavailable input is distinct from an empty set. A blocked fallback keeps the last safe XY and reports zero framing weight with an unsatisfied diagnostic. Movement and camera library suites passed 27 and 183 tests. Removing the collider lookup made the x=-1.25 assertion fail with x=5. Replacing the offsets with (+1,+1) failed the expected (.25,-1.5) camera position. Both changes were restored before the final test run.
 
-## 23. Publish lens and post channels to rendered pixels ✅ COMPLETED 2026-11-25 (working tree; release-gate certification pending)
+## 23. Publish lens and post channels to rendered pixels ✅ COMPLETED 2026-11-25 (committed in `7bc2aca`; release-gate certification pending)
 
 1. **Objective.** Give shutter, rack focus and camera velocity real image-space effects.
 2. **Prerequisites.** 12, 22.
@@ -481,10 +487,10 @@ Overlaps with an existing authored shot are reported as conflicts so the
 planner cannot overwrite an unrelated shot. No plan is generated on open or
 scrub.
 
-## 26. Drive a preview session from document and transport
+## 26. Drive a preview session from document and transport — **IMPLEMENTED 2026-11-26; committed in `7bc2aca`**
 
-**Next.** Task 24 added `--project PATH` and offscreen rendering of the first
-scene in `anim_app/src/preview.rs`. Reuse that path and make the editor's
+**Historical starting point.** Task 24 added `--project PATH` and offscreen rendering of the first
+scene in `anim_app/src/preview.rs`. The implemented path makes the editor's
 current document revision and transport position its inputs.
 
 1. **Objective.** Feed the live project to the shared playback library with revision-safe caching.
@@ -497,7 +503,7 @@ current document revision and transport position its inputs.
 8. **Expected result.** Repeated paused redraw consumes zero solver ticks; undo restores prior image inputs.
 9. **Complete when** App opens a real project and produces the correct offscreen RenderedScene for its transport position.
 
-## 27. Present the viewport and test it against offline output
+## 27. Present the viewport and test it against offline output — **IMPLEMENTED 2026-11-26; committed in `7bc2aca`; manual window visual check pending**
 
 1. **Objective.** Replace the redraw loop with a functioning camera viewport.
 2. **Prerequisites.** 25, 26.
@@ -509,7 +515,7 @@ current document revision and transport position its inputs.
 8. **Expected result.** Preview shows the project with the same framing and motion as the exported frames.
 9. **Complete when** A real window presents nonblank pixels, paused CPU does not spin and the verified capture matches full-quality export.
 
-## 28. Run independent release and five-scene production gates
+## 28. Run independent release and five-scene production gates — **ENGINEERING VERIFIED 2026-11-26 at `7bc2aca`; human review and current-tree strict release gate pending**
 
 1. **Objective.** Distinguish completed engineering, passing A–E regression fixtures, target hardware results and production approval.
 2. **Prerequisites.** 09, 13, 14, 17, 19, 27.

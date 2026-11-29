@@ -1,6 +1,6 @@
 # FILE INDEX — 2D/2.5D Animation Engine
 
-Last refreshed: 2026-11-28 (character-pack pipeline and multi-rig switching)
+Last refreshed: 2026-11-29 (character-pack pipeline, multi-rig switching, atlas paging and FFD/morph deformation; code HEAD `964068a`)
 Root: Fight animation/animation_engine/
 
 ## TOP-LEVEL
@@ -104,6 +104,7 @@ Directories:
 - `src/processor.rs`
 - `src/registry.rs`
 - `src/commands/actions.rs`
+- `src/commands/character.rs` — character/binding/IK/contact/socket commands and undoable `SetSkinDeformation`
 - `src/commands/face.rs`
 - `src/commands/mod.rs`
 - `src/commands/timing.rs`
@@ -559,6 +560,8 @@ Directories:
 - `docs/adr/0001_workspace_toolchain.md` → `0020_wp21_timing_spacing_dope_sheet_tools.md`
 - `docs/spec/des_v3.2_extract.txt` (full spec v3.2)
 - `HANDOVER.md`
+- `IMPLEMENTATION_BLUEPRINT.md` — 28-task production character/camera schedule plus the current production-status addendum
+- `docs/production/character-asset-specification.md` — normative character-pack, cel, multi-rig, atlas and morph/FFD authoring contract
 - `docs/production/level-3-capability-matrix.md` — §44 production scenario evidence and remaining acceptance requirements
 - `tools/benchmark_level3_fixtures.ps1` and `tools/benchmark_scene.ps1` — A–E determinism and B/C/E hardware benchmark runner
 - Hardware run report: `D:/spare/level3_fixture_verified/REPORT.md`
@@ -692,7 +695,7 @@ sections above predate the WP23 face line, so these entries are the delta it lan
 - `crates/anim_export/src/execution.rs` — contact audio/effects in full and partial exports
 - `crates/anim_headless/tests/export_pipeline.rs` — contact-cue subrange parity, exact PCM onset and missing-asset refusal
 
-### Added by WP23 Blueprint Task 14 (2026-11-24; repair uncommitted)
+### Added by WP23 Blueprint Task 14 (2026-11-24; repair committed in `7bc2aca`)
 
 - `crates/anim_combat/src/weapon/trail.rs` — rate-aware trail sampling, speed width, age fade and tick-rate agreement
 - `crates/anim_sim/src/stages/combat.rs` — bounded tip history, detach/gap clearing and trail extraction
@@ -701,7 +704,7 @@ sections above predate the WP23 face line, so these entries are the delta it lan
 - `crates/anim_vfx/src/stylized/sword_trail.rs` — bounded bevel tessellation
 - `crates/anim_headless/tests/export_pipeline.rs` — curve/occluder/disabled/grip-shift/warm-up proof
 
-### Added by WP23 Blueprint Task 15 (2026-11-24; repairs uncommitted)
+### Added by WP23 Blueprint Task 15 (2026-11-24; repairs committed in `7bc2aca`)
 
 - `crates/anim_project/src/schema/skin.rs` — versioned weighted mesh, inverse binds, validation and canonical weight tolerance
 - `crates/anim_project/src/schema/character.rs` — optional `skins` map; missing entries remain rigid
@@ -738,4 +741,18 @@ sections above predate the WP23 face line, so these entries are the delta it lan
 - [Camera planner](crates/anim_camera/src/choreography/planner.rs) builds typed proposals and applies them through camera and shot-board commands.
 - [Saved camera plan and protected edits](crates/anim_project/src/schema/camera.rs) are part of the authored camera schema.
 - [Frame parity](crates/anim_playback/tests/frame_parity.rs), [choreography](crates/anim_camera/tests/choreography.rs), and [planner API tests](crates/anim_camera/tests/planner_surface.rs) cover replay, planning, persistence, and atomic edits.
-- Task 26 builds on the existing preview using the [editor session](crates/anim_editor/src/session.rs) and [transport](crates/anim_editor/src/transport.rs).
+
+### WP23 Blueprint Tasks 26–28 (2026-11-26; committed in `7bc2aca`)
+
+- [Editor session](crates/anim_editor/src/session.rs) and [transport](crates/anim_editor/src/transport.rs) drive revision-safe preview, project/scene loading, play/pause, stepping and undo/redo.
+- [App entry point](crates/anim_app/src/main.rs), [window routing](crates/anim_app/src/window.rs), [offscreen preview](crates/anim_app/src/preview.rs) and [presentation shader](crates/anim_app/src/present.wgsl) implement live surface presentation, resize/recovery and paused-no-spin behavior.
+- `benchmarks/scenes/level3_{walk_jump_landing,basic_weapon_attack,two_character_exchange,dodge_roll_expression,cinematic_reaction}/` contain the five production scenes and `review.json` records; all five remain `pending_human_review`.
+- `tools/verify_level3_production.ps1` runs five-scene 1080p ProRes repeat/subrange/resource checks and four negative controls. Its passing evidence belongs to `7bc2aca`, not current HEAD `964068a`.
+
+### Production character upgrades (2026-11-27–29; committed `eea4828..964068a`)
+
+- [Character asset specification](docs/production/character-asset-specification.md) and [shared pack schema](crates/anim_project/src/schema/character_pack.rs) define the authoring/import/validation contract.
+- [Character-pack importer](crates/anim_project/src/import/character_pack.rs) and [persistence CLI](crates/anim_headless/src/character_pack.rs) provide deterministic single/all-rig import, general cels and asset-first atomic publication.
+- [Rig catalog](crates/anim_project/src/schema/character_variant.rs), [scene evaluator](crates/anim_scene/src/evaluator.rs), [simulation character stage](crates/anim_sim/src/stages/character.rs) and [render draw list](crates/anim_render/src/draw_list.rs) implement one-actor rig switching, active-only solving and topology/history invalidation.
+- [Atlas paging](crates/anim_render/src/texture.rs) and [render device](crates/anim_render/src/device.rs) implement deterministic pages, per-draw bind-group switching and GPU memory accounting.
+- [Deformation schema](crates/anim_project/src/schema/deformation.rs), [scene resolver](crates/anim_scene/src/deformation.rs), [skinning](crates/anim_render/src/skinning.rs) and `SetSkinDeformation` implement rest-space morph/FFD deformation before weighted skinning with exact undo/redo.

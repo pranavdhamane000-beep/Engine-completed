@@ -1,9 +1,11 @@
 # HANDOVER — 2D/2.5D Animation Engine (spec v3.2)
 
 **Project root**: `Fight animation/animation_engine/`
-**Branch** main. HEAD `9528bb0` (docs) sits on code commit `de65d5b`, which carries Tasks 01–13 plus the initial Task 14 prop-trail and Task 15 skinning paths. Task 14's checkpoint-policy repair, Task 15's weight/depth/history repairs, and Tasks 16–25 are tested and uncommitted. Task 09 acceptance is complete as of 2026-11-24. No release gate has run against this tree, so Tasks 09–25 are not gate-certified.
+**Branch** main. Code HEAD `964068a` (morph/FFD deformation). The code upgrades are committed locally; this Markdown reconciliation is uncommitted, and nothing has been pushed. Current engineering evidence covers the committed character-pack pipeline through multi-rig switching, atlas paging and FFD/morph deformation; no full release gate has certified this tree.
 
-**Current phase.** WP23 blueprint Tasks 01–13 are committed (`de65d5b` code, `9528bb0` docs). Tasks 14–25 are complete in the working tree. Tasks 05–25 added:
+**Current production capability (2026-11-29).** Committed upgrades are `eea4828` pack import/persistence/cels, `466af6f` multi-rig switching and physical depth, `5b8ce90` cel/face velocity history, `0d622fa` deterministic atlas paging, and `964068a` morph/FFD deformation. Full affected project/scene/command/simulation/renderer/export/app suites pass, including real GPU mesh deformation and multi-page artwork export. Workspace all-target compilation passes; remaining work is visual art approval, per-rig face/combat semantics, editor authoring UI, optional per-shot paging, and the full unskipped release gate.
+
+**Historical WP23 phase detail (through 2026-11-26).** The list below is retained as the original task evidence. Its “working tree” and “uncommitted” labels describe that earlier snapshot, not current HEAD. Tasks 05–28 added:
 - Task 05: Pure full-body IK solve (`solve_full_body`, 4 solver kinds)
 - Task 06: Ground contact + stabilization (`GroundPlane`, `GroundContact`, bounded pelvis)
 - Task 07: Sim tick solve + checkpoint (`anim_sim` character stage, 55 tests)
@@ -13,8 +15,8 @@
 - Task 11: Exact action timeline, once-only triggers and weapon transitions
 - Task 12: Combat simulation, reactions, attachments and checkpoint replay
 - Task 13: Subframe contact audio and posed impact effects
-- Task 14: Rate-aware prop trail through sorted GPU ribbon buffers; checkpoint-policy hash repair uncommitted
-- Task 15: Weighted mesh schema/commands and CPU skinning reference; weight/depth/history repairs uncommitted
+- Task 14: Rate-aware prop trail through sorted GPU ribbon buffers; checkpoint-policy hash repair later committed in `7bc2aca`
+- Task 15: Weighted mesh schema/commands and CPU skinning reference; weight/depth/history repairs later committed in `7bc2aca`
 - Task 16: Indexed weighted-mesh export with stable atlas UVs and painter order
 - Task 17: Scoped submitted mesh history, bounded GPU buffer growth and stable output after failures, seeks and resizes
 - Task 18: Exact face fade weights and endpoint drawing with strict selection preserved
@@ -29,7 +31,7 @@
 - Task 27: Live `wgpu::Surface` viewport presentation via `present.wgsl`, letterboxing, resize/zero-size suspension, surface loss recovery, paused-no-spin redraws and offscreen-vs-export parity
 - Task 28: Generated all 4 remaining §44 production scenes + `review.json` records, added `tools/verify_level3_production.ps1` with 4 negative controls, wired into `tools/verify_release.ps1`, and passed `verify_level3_production.ps1` + `verify_release.ps1 -SelfTest` (`engineering_valid_pending_human_review`)
 
-**WP23 Blueprint progress (Tasks 01–28):**
+**Historical WP23 Blueprint progress (Tasks 01–28, status at 2026-11-26):**
 
 | Task | Status | Commit | Notes |
 |------|--------|--------|-------|
@@ -127,16 +129,9 @@ and contacts without cues. Headless export passed all 36 active tests (one
 fixture generator ignored). Workspace compilation across all targets,
 formatting, and the Git whitespace check passed.
 
-**Next action:** [Task 26](IMPLEMENTATION_BLUEPRINT.md#26-drive-a-preview-session-from-document-and-transport).
-The app already opens a saved project with `--project PATH`, selects its first
-scene, and renders offscreen. Connect that path to the live editor document
-and transport. Verify that editing, undo, seeking, and paused redraws use
-the right document revision and cached frame.
+**Next action:** author and review real multi-angle/deformation assets, add dedicated editor UI and per-rig face/combat semantics, then rerun the five-scene production verifier and full unskipped release gate on the same final committed tree. Product approval still needs the two-screen-pixel rig-switch comparison, the `90°`/`135°` ±10% joint-width check, a manual live-viewport inspection, and completed human review records.
 
-**Release certification:** The Task 24 and 25 tests passed. The current
-working tree still needs the strict release gate and the five production
-scene checks. The blueprint schedules both for Task 28 after Task 27
-delivers and verifies the on-screen viewport.
+**Release certification:** no current-tree certification is claimed. The E3 certification at `81415aa` remains historical. The latest affected suites and workspace compilation pass, but the full unskipped gate and human visual review remain open.
 
 **Evidence locations:**
 - Baseline: `D:\spare\e3_baseline_ref\BASELINE.md` (frame measurements, hashes, commands)

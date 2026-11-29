@@ -1,16 +1,14 @@
 # Level 3 scenario readiness
 
-The five §44 production scenarios are pending. The current A–E fixtures exercise
-individual engine paths. The 1080p fixture results provide export, determinism,
-and hardware evidence for those paths.
+The five §44 production scenes pass the engineering verifier at Task 28 checkpoint `7bc2aca`, but all five review records remain `pending_human_review`; production approval is not complete. The A–E fixtures exercise individual engine paths. Current code HEAD `964068a` adds committed character-pack, multi-rig, atlas-paging and morph/FFD capabilities. This Markdown reconciliation is uncommitted, and no current-tree release gate has run.
 
 | Required scenario | Current evidence | Remaining production evidence |
 | --- | --- | --- |
-| Walk, run, jump and landing | Clip fixture with 15 articulated bones / 26 art bindings, TwoBone IK, ten heel/toe contact spans, valid phase-linked bakes and 384 airborne targets. The 480-tick trace measures max stance residual `0.000108 px`, min flight clearance `2.281350 px`, and landing recovery at frames 96/104/118. The production export verifies 120 frames at 24 fps, six exact decoded review frames, byte-exact frame-86 mapping and binding-to-pixel causality; lock, target, binding and pelvis-limit plants fail independently. | Task 28 independent approved frames, full production export/repeat/resource evidence and human review. |
-| Weapon attack with grip, trail and impact | Test C verifies a parented prop, ordered events, and trail replay. Tasks 12–13 exercise authored grips, trajectories, and contact cues, including decoded audio and impact pixels. Task 14's GPU export proves a curved trail, foreground occlusion, disabled absence, grip-offset motion and mid-window parity. | A production export through all paths together, approved reference frames and human review. |
-| Two-character attack and block exchange | Test D verifies two parent hierarchies and replay order. Task 12 verifies independent participant IDs and reaction recovery across seeking. | Two drawable rigs with synchronized contact, blocking, and a reaction driven by the combat path. |
-| Dodge and roll with expression change | Test B exercises hand and face controls and the strict close-up cel. The action library defines dodge mechanics. | A full-body dodge and roll clip with an authored expression change in the same scene. |
-| Cinematic reaction | Test E exercises layered camera movement, a spring, sparks, face acting, and dialogue. Tasks 20–23 verify camera movement, obstruction handling, focus, and shutter. Task 24 verifies shared offscreen playback and two-shot compositing. Task 25 verifies editable camera plans. | Live editor preview and viewport verification in Tasks 26–27. A production reaction scene with the required rig and action capabilities, reference exports, and human review in Task 28. |
+| Walk, run, jump and landing | Clip fixture with 15 articulated bones / 26 art bindings, TwoBone IK, ten heel/toe contact spans, valid phase-linked bakes and 384 airborne targets. The 480-tick trace measures max stance residual `0.000108 px`, min flight clearance `2.281350 px`, and landing recovery at frames 96/104/118. The production export verifies 120 frames at 24 fps, six exact decoded review frames, byte-exact frame-86 mapping and binding-to-pixel causality; lock, target, binding and pelvis-limit plants fail independently. The Task 28 production verifier also passed repeat, subrange and resource checks. | Representative extra-angle/deformation art, independent approved frames and human review. The current review record has `representative_art: false`. |
+| Weapon attack with grip, trail and impact | Test C verifies a parented prop, ordered events, and trail replay. Tasks 12–13 exercise authored grips, trajectories, and contact cues, including decoded audio and impact pixels. Task 14's GPU export proves a curved trail, foreground occlusion, disabled absence, grip-offset motion and mid-window parity. The Task 28 production verifier passed the integrated scene. | Approved reference frames and human visual review; `representative_art: true` is not an approval. |
+| Two-character attack and block exchange | Test D verifies two parent hierarchies and replay order. Task 12 verifies independent participant IDs and reaction recovery across seeking. The Task 28 production scene and verifier cover two drawable rigs with synchronized contact, block and recovery. | Approved reference frames and human review. Switching either participant between rigs during combat remains unsupported until multi-rig combat mapping exists. |
+| Dodge and roll with expression change | Test B exercises hand and face controls and the strict close-up cel. The action library defines dodge mechanics. The Task 28 production scene and verifier cover a full root turn and cross-faded expression override. | Approved full-body reference frames and human review; per-rig face binding is still required if the shot switches angles. |
+| Cinematic reaction | Test E exercises layered camera movement, a spring, sparks, face acting, and dialogue. Tasks 20–25 verify camera movement, obstruction handling, focus, shutter, shared playback, two-shot compositing and editable plans. Tasks 26–27 implement live preview and surface presentation. The Task 28 production verifier passed the three-layer reaction scene. | Manual live-viewport inspection, approved reference exports and human review; per-rig face semantics are still required for a close-up rig switch. |
 
 The full-body solver seeds the authored pose and applies IK chains and contact locks.
 The simulation compiles combat action timing and applies authored reactions, attachment
@@ -24,11 +22,20 @@ Tasks 18–19 added exact face fade weights and linear-light compositing for ful
 and masked overrides, verified in renderer and export tests on the RTX 3050 A.
 Task 23's four pixel tests and eight render goldens are included in the 323
 passing renderer and VFX tests. These tests establish renderer capability.
-The current tree is tested through Task 28 (`engineering_valid_pending_human_review`).
+
+## Committed production upgrades after Task 28
+
+- `eea4828`: deterministic single/all-rig character-pack import, asset-first persistence CLI and general per-part cel tables.
+- `466af6f`: one-actor multi-rig selection, inactive-art culling, active-only simulation, contact reacquisition, topology invalidation and inherited `physical_depth`.
+- `5b8ce90`: one-frame velocity/history invalidation on general cel, face-cel and asset changes.
+- `0d622fa`: deterministic multi-atlas pages, per-draw bind-group switching, accounted GPU pages and cross-page render/export proofs.
+- `964068a`: persistent morph/FFD deformation before weighted skinning, unchanged UVs/ABI/WGSL, triangle-flip refusal and undoable authoring.
+
 `tools/verify_level3_production.ps1` passed all five §44 scenarios at 1080p ProRes on the RTX 3050 A
 (two fresh-process exports + interior subrange parity + peak VRAM ~245 MiB within ~3,308 MiB budget)
-and all four negative controls (`rig_disabled`, `combat_cues_suppressed`, `weights_or_assets_changed`, `camera_frozen`),
-with `review.json` explicitly marking human visual review pending on all five scenes.
+and all four negative controls (`rig_disabled`, `combat_cues_suppressed`, `weights_or_assets_changed`, `camera_frozen`).
+That result belongs to `7bc2aca`, predates `eea4828..964068a`, and must be rerun on the final committed tree.
+Every `review.json` still has `status: pending_human_review`, `approved_by: null` and `approved_utc: null`.
 [Camera-post tests](../../crates/anim_render/tests/camera_post.rs) ·
 [Task 23 verification](../../IMPLEMENTATION_BLUEPRINT.md)
 

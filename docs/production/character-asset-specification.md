@@ -1,8 +1,8 @@
 # Character Asset Specification
 
-- **Revision:** 2.8
-- **Date:** 2026-11-28
-- **Engine baseline:** `0d622fa`
+- **Revision:** 2.9
+- **Date:** 2026-11-29
+- **Engine baseline:** `964068a`
 - **Scope:** Character-pack authoring, validation and export for `animation_engine`. Engine features marked **Missing** or **Partial** in §9 are requirements, not current capabilities.
 
 The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are normative.
@@ -380,3 +380,4 @@ Face targets/parts and combat participants on multi-rig actors are rejected unti
 * **v2.6 (2026-11-28):** Added submitted-asset draw history so general cel and face-cel endpoint switches invalidate stale velocity for one frame and reacquire clean history afterward.
 * **v2.7 (2026-11-28):** Removed the single-atlas ceiling with deterministic pages, per-draw bind-group switching, unchanged instance/WGSL ABI, accounted GPU pages, and multi-page renderer/export proofs.
 * **v2.8 (2026-11-28):** Added persistent morph targets and FFD lattices, exact-time snapshot resolution, pre-skinning CPU/GPU deformation, unchanged UVs/ABI, mesh-history continuity, and undoable authoring commands.
+* **v2.9 (2026-11-29):** Rebased the engine-status header on `964068a` and aligned remaining production evidence with the committed multi-rig, atlas and FFD/morph implementation. No schema or runtime contract changed in this documentation revision.

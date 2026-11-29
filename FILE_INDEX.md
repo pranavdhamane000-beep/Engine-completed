@@ -656,7 +656,7 @@ sections above predate the WP23 face line, so these entries are the delta it lan
 - `crates/anim_sim/tests/character_replay.rs` — Task 07: 7 tests covering tick-zero pose, cold/warm-up/seek/checkpoint parity, legacy bytes and solved depth
 - `crates/anim_render/src/draw_bones.rs` — Task 08: `rigid_attachment`, `character_affine_to_mat4`, `apply_character_attachments`; `apply_face_deform`
 - `crates/anim_export/src/execution.rs` — Task 08: applies attachments after `extract_frame_with_camera`, before face deform/cel
-- `crates/anim_headless/tests/rig_pixel.rs` — Task 08: decoded-pixel acceptance test + plant proof (disable sim lookup → marker identical 23.5/23.5 → fails)
+- `crates/anim_headless/tests/rig_pixel.rs` — Task 08 decoded-pixel acceptance plus synthetic two-rig Step-switch parity against a standalone variant render; suppressing the switch fails the exact-pixel assertion
 - `crates/anim_test_support/src/scenes/clip.rs` — Task 09: `build_character_binding` (15 articulated bones / 26 art bindings, child-directed segment lengths, TwoBone IK chains, ten heel/toe contact spans measured from opaque sole pixels, 384 airborne targets, valid phase-linked bakes); `write_fixture` writes the document and measured manifest
 - `crates/anim_test_support/tests/character_acceptance.rs` — Task 09: 480-tick contact/flight/landing trace, exact review frames, independently recomputed bake digests, and lock/target/binding/pelvis-limit mutation plants
 - `crates/anim_headless/tests/export_pipeline.rs` — Task 09: 120-frame 1080p production export, six decoded review frames, exact frame-86 range mapping, and a binding-removal pixel control

@@ -1,6 +1,6 @@
 # Character Asset Specification
 
-- **Revision:** 2.9
+- **Revision:** 2.10
 - **Date:** 2026-11-29
 - **Engine baseline:** `964068a`
 - **Scope:** Character-pack authoring, validation and export for `animation_engine`. Engine features marked **Missing** or **Partial** in §9 are requirements, not current capabilities.
@@ -356,7 +356,7 @@ Rendering compares active rig identities with the previous successful submission
 
 Face targets/parts and combat participants on multi-rig actors are rejected until per-rig face binding and combat reaction mapping are defined. The all-rig importer resolves every asset before publication, so the incoming rig has no lazy asset-load gap.
 
-**Acceptance covered by regression tests:** exact Step/cut/shot selection; shared actor transform preservation; inactive-art culling; active-only solve; contact clip/reacquisition; gated checkpoint identity; topology/velocity invalidation; active variant attachment; inherited perspective depth independent of painter order; deterministic all-rig import and persistence. The two-screen-pixel standalone comparison remains a visual acceptance task, not a claim made by these technical tests.
+**Acceptance covered by regression tests:** exact Step/cut/shot selection; shared actor transform preservation; inactive-art culling; active-only solve; contact clip/reacquisition; gated checkpoint identity; topology/velocity invalidation; active variant attachment; inherited perspective depth independent of painter order; deterministic all-rig import and persistence. A synthetic headless export test compares a two-rig Step switch with a standalone render of the same variant and requires exact pixel equality; forcing the selector to stay on the first rig fails that assertion. The real-art two-screen-pixel standalone comparison remains a visual acceptance task, not a claim made by these technical tests.
 
 ### Recommended implementation order
 
@@ -381,3 +381,4 @@ Face targets/parts and combat participants on multi-rig actors are rejected unti
 * **v2.7 (2026-11-28):** Removed the single-atlas ceiling with deterministic pages, per-draw bind-group switching, unchanged instance/WGSL ABI, accounted GPU pages, and multi-page renderer/export proofs.
 * **v2.8 (2026-11-28):** Added persistent morph targets and FFD lattices, exact-time snapshot resolution, pre-skinning CPU/GPU deformation, unchanged UVs/ABI, mesh-history continuity, and undoable authoring commands.
 * **v2.9 (2026-11-29):** Rebased the engine-status header on `964068a` and aligned remaining production evidence with the committed multi-rig, atlas and FFD/morph implementation. No schema or runtime contract changed in this documentation revision.
+* **v2.10 (2026-11-29):** Recorded the synthetic switched-rig standalone pixel-parity test and its no-switch negative control while keeping real-angle art approval explicitly open.

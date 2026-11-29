@@ -196,6 +196,142 @@ fn set_target(root: &Path, x: f64, y: f64) {
     std::fs::write(&path, anim_project::canonical_json(&doc).unwrap()).unwrap();
 }
 
+fn two_rig_fixture(root: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    use anim_core::{FrameRate, NodeId, ProjectId, Rational, SceneId};
+    use anim_project::property::{PROPERTY_CHARACTER_RIG, PROPERTY_Z};
+    use anim_project::schema::character::{
+        ArtBinding, BoneRest, CharacterBinding, CharacterBone, WireJointLimit,
+        CHARACTER_SCHEMA_VERSION,
+    };
+    use anim_project::{
+        Easing, NodeData, ProjectDocument, PropertyKey, PropertyTrack, PropertyValue,
+        SceneData,
+    };
+
+    let mut doc = ProjectDocument::with_id(
+        ProjectId::from_u128(0x5201),
+        FrameRate::new(24, 1).unwrap(),
+    );
+    add_solid_png(&mut doc, root, 70, [0, 255, 255, 255]);
+    add_solid_png(&mut doc, root, 71, [255, 0, 255, 255]);
+    let mut scene = SceneData::new("two-angle pixel acceptance");
+    let owner = NodeId::from_u128(200);
+    let root_a = NodeId::from_u128(210);
+    let art_a = NodeId::from_u128(211);
+    let root_b = NodeId::from_u128(220);
+    let art_b = NodeId::from_u128(221);
+    let rig_a = uuid::Uuid::from_u128(0xA001);
+    let rig_b = uuid::Uuid::from_u128(0xB002);
+    let node = |parent: Option<NodeId>, asset: Option<anim_core::AssetId>| NodeData {
+        name: String::new(),
+        parent,
+        asset,
+        properties: BTreeMap::new(),
+    };
+    let mut owner_node = node(None, None);
+    owner_node.properties.insert(
+        PROPERTY_CHARACTER_RIG.into(),
+        PropertyTrack {
+            default: Some(PropertyValue::Text(rig_a.to_string())),
+            keys: vec![PropertyKey {
+                time: Rational::new(1, 24).unwrap(),
+                value: PropertyValue::Text(rig_b.to_string()),
+                easing: Easing::Step,
+            }],
+        },
+    );
+    scene.nodes.insert(owner, owner_node);
+    scene.nodes.insert(root_a, node(Some(owner), None));
+    scene.nodes.insert(root_b, node(Some(owner), None));
+    let mut art_node_a = node(Some(root_a), Some(anim_core::AssetId::from_u128(70)));
+    art_node_a
+        .properties
+        .insert(PROPERTY_Z.into(), PropertyTrack::new(Some(PropertyValue::Float(1.0))));
+    let mut art_node_b = node(Some(root_b), Some(anim_core::AssetId::from_u128(71)));
+    art_node_b
+        .properties
+        .insert(PROPERTY_Z.into(), PropertyTrack::new(Some(PropertyValue::Float(1.0))));
+    scene.nodes.insert(art_a, art_node_a);
+    scene.nodes.insert(art_b, art_node_b);
+    let binding = |root: NodeId, art: NodeId, rig: uuid::Uuid| CharacterBinding {
+        version: CHARACTER_SCHEMA_VERSION,
+        rig_id: rig,
+        root,
+        bones: BTreeMap::from([(
+            root,
+            CharacterBone {
+                parent: None,
+                rest: BoneRest { x: 0.0, y: 0.0, rotation: 0.0, depth: 0.0 },
+                length: 0.0,
+                limit: WireJointLimit::Fixed,
+                deform: false,
+            },
+        )]),
+        sockets: BTreeMap::new(),
+        bindings: BTreeMap::from([(art, ArtBinding { bone: root })]),
+        skins: BTreeMap::new(),
+        chains: BTreeMap::new(),
+        targets: BTreeMap::new(),
+        contacts: BTreeMap::new(),
+        pelvis_correction_limit_world: 0.0,
+        mechanic: None,
+    };
+    scene.characters.insert(owner, binding(root_a, art_a, rig_a));
+    scene
+        .character_variants
+        .insert(owner, BTreeMap::from([(rig_b, binding(root_b, art_b, rig_b))]));
+    let scene_id = SceneId::from_u128(0x5202);
+    doc.scenes.insert(scene_id, scene);
+    let switched = root.join("switched.anim.json");
+    anim_project::save_atomic(&doc, &switched).unwrap();
+
+    let mut reference = doc.clone();
+    let scene = reference.scenes.get_mut(&scene_id).unwrap();
+    let variant = scene.character_variants.remove(&owner).unwrap().remove(&rig_b).unwrap();
+    scene.characters.insert(owner, variant);
+    scene.nodes.remove(&root_a);
+    scene.nodes.remove(&art_a);
+    scene.nodes.get_mut(&owner).unwrap().properties.remove(PROPERTY_CHARACTER_RIG);
+    let standalone = root.join("standalone.anim.json");
+    anim_project::save_atomic(&reference, &standalone).unwrap();
+    (switched, standalone)
+}
+
+fn decode_frames_rgba(path: &Path) -> Vec<u8> {
+    let decoded = Command::new(ffmpeg_path())
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-map", "0:v:0", "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1"])
+        .output()
+        .unwrap();
+    assert!(decoded.status.success(), "{}", String::from_utf8_lossy(&decoded.stderr));
+    decoded.stdout
+}
+
+fn frame_pixel_difference(a: &[u8], b: &[u8], frame: usize) -> (usize, u8) {
+    const WIDTH: usize = 64;
+    const HEIGHT: usize = 48;
+    const FRAME_BYTES: usize = WIDTH * HEIGHT * 4;
+    let start = frame * FRAME_BYTES;
+    let end = start + FRAME_BYTES;
+    let a = &a[start..end];
+    let b = &b[start..end];
+    let (a_pixels, a_tail) = a.as_chunks::<4>();
+    let (b_pixels, b_tail) = b.as_chunks::<4>();
+    assert!(a_tail.is_empty() && b_tail.is_empty());
+    let mut changed = 0;
+    let mut maximum = 0;
+    for (left, right) in a_pixels.iter().zip(b_pixels) {
+        if left != right {
+            changed += 1;
+        }
+        for (x, y) in left.iter().zip(right) {
+            maximum = maximum.max(x.abs_diff(*y));
+        }
+    }
+    (changed, maximum)
+}
+
 /// Mean row of cyan (G>120,B>120,R<80) or magenta (R>120,B>120,G<80) pixels.
 fn centroid(project: &Path, workdir: &Path, label: &str, cyan: bool) -> (f64, usize) {
     let destination = workdir.join(format!("{label}.mov"));
@@ -251,4 +387,35 @@ fn solved_rig_transform_moves_bound_artwork_in_pixels() {
     // The unbound prop must stay put (authored transform unchanged).
     let prop_delta = (b_prop - a_prop).abs();
     assert!(prop_delta < 1.0, "unbound prop moved: A={a_prop} B={b_prop}");
+}
+
+#[test]
+fn switched_rig_frame_matches_standalone_reference_pixels() {
+    let directory = tempfile::tempdir().unwrap();
+    let (switched, standalone) = two_rig_fixture(directory.path());
+    let switched_output = directory.path().join("switched.mov");
+    let standalone_output = directory.path().join("standalone.mov");
+    let (switched_ok, switched_error) = run_export_raw(&switched, &switched_output, &[]);
+    assert!(switched_ok, "switched export failed: {switched_error}");
+    let (standalone_ok, standalone_error) =
+        run_export_raw(&standalone, &standalone_output, &[]);
+    assert!(standalone_ok, "standalone export failed: {standalone_error}");
+
+    let switched_pixels = decode_frames_rgba(&switched_output);
+    let standalone_pixels = decode_frames_rgba(&standalone_output);
+    let expected_bytes = 2 * 64 * 48 * 4;
+    assert_eq!(switched_pixels.len(), expected_bytes);
+    assert_eq!(standalone_pixels.len(), expected_bytes);
+
+    let before_switch = frame_pixel_difference(&switched_pixels, &standalone_pixels, 0);
+    assert!(
+        before_switch.0 > 0 && before_switch.1 > 0,
+        "the pre-switch frame must differ from the standalone variant: {before_switch:?}"
+    );
+    let after_switch = frame_pixel_difference(&switched_pixels, &standalone_pixels, 1);
+    assert_eq!(
+        after_switch,
+        (0, 0),
+        "the switched frame must exactly match the standalone variant: {after_switch:?}"
+    );
 }

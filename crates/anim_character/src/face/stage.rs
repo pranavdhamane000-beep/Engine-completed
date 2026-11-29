@@ -170,9 +170,8 @@ impl FaceSolveStage {
             .performance
             .as_ref()
             .filter(|_| self.last == Some(at))
-            .ok_or_else(|| super::FaceError::StreamMismatch {
-                reason: "shared face performance must be solved at the requested position"
-                    .into(),
+            .ok_or(super::FaceError::StreamMismatch {
+                reason: "shared face performance must be solved at the requested position",
             })?;
         let (height, _, side) = framing.unwrap_or((
             self.context.screen_height,

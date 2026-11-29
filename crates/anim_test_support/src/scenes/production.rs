@@ -157,15 +157,14 @@ fn add_ortho_camera(scene: &mut SceneData, cam_id: NodeId, ortho_height: i128) {
 
 fn add_participant_rig(
     scene: &mut SceneData,
-    owner: NodeId,
+    participant: WireParticipant,
     bone: NodeId,
-    rig: Uuid,
-    participant: Uuid,
     socket: Option<Uuid>,
     name: &str,
     x: f64,
     asset: AssetId,
 ) {
+    let owner = participant.entity;
     scene.nodes.insert(
         owner,
         NodeData {
@@ -210,7 +209,7 @@ fn add_participant_rig(
         owner,
         CharacterBinding {
             version: anim_project::schema::character::CHARACTER_SCHEMA_VERSION,
-            rig_id: rig,
+            rig_id: participant.rig,
             root: bone,
             bones: [(
                 bone,
@@ -234,10 +233,12 @@ fn add_participant_rig(
             face: None,
         },
     );
-    scene.combat.participants.insert(
-        participant,
-        WireParticipant { id: participant, entity: owner, rig, root_override: None },
-    );
+    scene.combat.participants.insert(participant.id, participant);
+}
+
+struct SceneReview<'a> {
+    frames: serde_json::Value,
+    notes: &'a str,
 }
 
 fn write_scene_files(
@@ -247,8 +248,7 @@ fn write_scene_files(
     title: &str,
     duration_frames: u64,
     audio_mode: &str,
-    expected_frames: serde_json::Value,
-    review_notes: &str,
+    review: SceneReview<'_>,
 ) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let json_bytes = anim_project::canonical_json(doc).map_err(|e| e.to_string())?;
@@ -276,7 +276,7 @@ fn write_scene_files(
             "lights": 0,
         },
         "ticks_per_frame": doc.simulation.ticks_per_frame,
-        "review_frames": expected_frames,
+        "review_frames": review.frames,
         "image_tolerance": 2,
         "pcm_tolerance": 0,
     });
@@ -291,7 +291,7 @@ fn write_scene_files(
         "scene_id": scene_id_str,
         "status": "pending_human_review",
         "representative_art": true,
-        "notes": review_notes,
+        "notes": review.notes,
         "approved_by": serde_json::Value::Null,
         "approved_utc": serde_json::Value::Null,
     });
@@ -357,10 +357,8 @@ fn build_basic_weapon_attack(dir: &Path) -> Result<(), String> {
     let socket = Uuid::from_u128(0x2801_0204);
     add_participant_rig(
         &mut scene,
-        owner,
+        WireParticipant { id: participant, entity: owner, rig, root_override: None },
         bone,
-        rig,
-        participant,
         Some(socket),
         "attacker",
         -1.5,
@@ -537,8 +535,10 @@ fn build_basic_weapon_attack(dir: &Path) -> Result<(), String> {
         "Level 3 — Basic Weapon Attack",
         60,
         "pcm",
-        serde_json::json!({ "ready": 4, "swing_start": 12, "contact": 18, "follow_through": 30 }),
-        "Representative weapon attack scene with grip, trail, spark emitter, and contact audio cue.",
+        SceneReview {
+            frames: serde_json::json!({ "ready": 4, "swing_start": 12, "contact": 18, "follow_through": 30 }),
+            notes: "Representative weapon attack scene with grip, trail, spark emitter, and contact audio cue.",
+        },
     )
 }
 
@@ -565,10 +565,8 @@ fn build_two_character_exchange(dir: &Path) -> Result<(), String> {
     let sock_a = Uuid::from_u128(0x2802_0204);
     add_participant_rig(
         &mut scene,
-        owner_a,
+        WireParticipant { id: part_a, entity: owner_a, rig: rig_a, root_override: None },
         bone_a,
-        rig_a,
-        part_a,
         Some(sock_a),
         "actor_a",
         -2.0,
@@ -582,10 +580,8 @@ fn build_two_character_exchange(dir: &Path) -> Result<(), String> {
     let sock_b = Uuid::from_u128(0x2802_0304);
     add_participant_rig(
         &mut scene,
-        owner_b,
+        WireParticipant { id: part_b, entity: owner_b, rig: rig_b, root_override: None },
         bone_b,
-        rig_b,
-        part_b,
         Some(sock_b),
         "actor_b",
         2.0,
@@ -740,8 +736,10 @@ fn build_two_character_exchange(dir: &Path) -> Result<(), String> {
         "Level 3 — Two-Character Exchange",
         72,
         "none",
-        serde_json::json!({ "approach": 8, "contact": 18, "block_react": 22, "recovery": 42 }),
-        "Representative two-actor exchange with distinct participant IDs, synchronized contact, block and recovery.",
+        SceneReview {
+            frames: serde_json::json!({ "approach": 8, "contact": 18, "block_react": 22, "recovery": 42 }),
+            notes: "Representative two-actor exchange with distinct participant IDs, synchronized contact, block and recovery.",
+        },
     )
 }
 
@@ -767,10 +765,8 @@ fn build_dodge_roll_expression(dir: &Path) -> Result<(), String> {
     let part = Uuid::from_u128(0x2803_0203);
     add_participant_rig(
         &mut scene,
-        owner,
+        WireParticipant { id: part, entity: owner, rig, root_override: None },
         bone,
-        rig,
-        part,
         None,
         "dodge_actor",
         0.0,
@@ -831,8 +827,10 @@ fn build_dodge_roll_expression(dir: &Path) -> Result<(), String> {
         "Level 3 — Dodge, Roll and Expression",
         60,
         "none",
-        serde_json::json!({ "launch": 10, "mid_roll": 22, "expression_peak": 27, "land": 38 }),
-        "Representative dodge-roll scene with full root turn and cross-faded expression override.",
+        SceneReview {
+            frames: serde_json::json!({ "launch": 10, "mid_roll": 22, "expression_peak": 27, "land": 38 }),
+            notes: "Representative dodge-roll scene with full root turn and cross-faded expression override.",
+        },
     )
 }
 
@@ -905,10 +903,13 @@ fn build_cinematic_reaction(dir: &Path) -> Result<(), String> {
     let hero_bone = NodeId::from_u128(0x2804_0202);
     add_participant_rig(
         &mut scene,
-        hero,
+        WireParticipant {
+            id: Uuid::from_u128(0x2804_0204),
+            entity: hero,
+            rig: Uuid::from_u128(0x2804_0203),
+            root_override: None,
+        },
         hero_bone,
-        Uuid::from_u128(0x2804_0203),
-        Uuid::from_u128(0x2804_0204),
         None,
         "hero",
         0.0,
@@ -956,8 +957,10 @@ fn build_cinematic_reaction(dir: &Path) -> Result<(), String> {
         "Level 3 — Cinematic Reaction",
         72,
         "pcm",
-        serde_json::json!({ "wide": 10, "transition_mid": 32, "close_up": 48, "settled": 64 }),
-        "Representative cinematic reaction with 3 depth layers, spring follow-through, cross-fade camera transition, and timed audio cue.",
+        SceneReview {
+            frames: serde_json::json!({ "wide": 10, "transition_mid": 32, "close_up": 48, "settled": 64 }),
+            notes: "Representative cinematic reaction with 3 depth layers, spring follow-through, cross-fade camera transition, and timed audio cue.",
+        },
     )
 }
 

@@ -84,16 +84,6 @@ pub fn validate_character_variants(scene: &SceneData) -> ProjectResult<()> {
                 "variant actor {owner} has no default binding"
             )));
         }
-        if scene
-            .combat
-            .participants
-            .values()
-            .any(|participant| participant.entity == *owner)
-        {
-            return Err(validation(format!(
-                "character {owner} has rig variants; combat participants require one stable rig"
-            )));
-        }
     }
     validate_cut_overrides(scene)?;
     Ok(())

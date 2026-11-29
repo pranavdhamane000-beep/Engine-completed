@@ -14,6 +14,7 @@ use anim_assets::AssetManifestEntry;
 use anim_core::{AssetId, NodeId, SceneId};
 use anim_project::{NodeData, ProjectDocument, PropertyKey, SceneData};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -285,6 +286,12 @@ pub enum Command {
     SetCombatData {
         scene_id: SceneId,
         data: anim_project::schema::combat::CombatData,
+    },
+    /// Replace one participant's complete combat rig mapping catalog.
+    SetCombatRigBindings {
+        scene_id: SceneId,
+        participant: Uuid,
+        bindings: BTreeMap<Uuid, anim_project::schema::combat::CombatRigBindingV1>,
     },
     /// Replace a single combat sequence in a scene.
     SetCombatSequence {
@@ -698,6 +705,7 @@ impl Command {
             Command::RemoveSocket { .. } => "remove_socket",
             // ------------------------------------------------- combat (WP23 task 10)
             Command::SetCombatData { .. } => "set_combat_data",
+            Command::SetCombatRigBindings { .. } => "set_combat_rig_bindings",
             Command::SetCombatSequence { .. } => "set_combat_sequence",
             Command::RemoveCombatSequence { .. } => "remove_combat_sequence",
             Command::UpsertWeapon { .. } => "upsert_weapon",
@@ -980,6 +988,14 @@ impl Command {
             }
             Command::SetCombatData { scene_id, data } => {
                 crate::commands::combat::set_combat_data(txn, *scene_id, data.clone())
+            }
+            Command::SetCombatRigBindings { scene_id, participant, bindings } => {
+                crate::commands::combat::set_combat_rig_bindings(
+                    txn,
+                    *scene_id,
+                    *participant,
+                    bindings.clone(),
+                )
             }
             Command::SetCombatSequence { scene_id, sequence_id, sequence } => {
                 crate::commands::combat::set_combat_sequence(

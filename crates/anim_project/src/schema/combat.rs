@@ -24,6 +24,22 @@ fn finite(values: impl IntoIterator<Item = f64>) -> bool {
     values.into_iter().all(f64::is_finite)
 }
 
+fn participant_bindings<'a>(
+    scene: &'a crate::SceneData,
+    participant: &WireParticipant,
+) -> ProjectResult<BTreeMap<Uuid, &'a crate::schema::character::CharacterBinding>> {
+    let default = scene.characters.get(&participant.entity).ok_or_else(|| {
+        bad("participants", format!("character {} missing", participant.entity))
+    })?;
+    let mut bindings = BTreeMap::from([(default.rig_id, default)]);
+    if let Some(variants) = scene.character_variants.get(&participant.entity) {
+        for (rig_id, binding) in variants {
+            bindings.insert(*rig_id, binding);
+        }
+    }
+    Ok(bindings)
+}
+
 /// Wire mirror of `anim_combat::types::Weapon`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -199,6 +215,63 @@ pub struct WireParticipant {
     pub root_override: Option<WireRootTransform>,
 }
 
+pub const COMBAT_RIG_BINDING_VERSION: u32 = 1;
+
+/// Maps logical combat sockets/bones to one concrete character rig.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CombatRigBindingV1 {
+    pub version: u32,
+    pub rig_id: Uuid,
+    /// Grip hand socket id -> socket id on this rig.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub hand_sockets: BTreeMap<Uuid, Uuid>,
+    /// Contact/reaction bone id -> pivot node id on this rig.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bones: BTreeMap<Uuid, NodeId>,
+}
+
+impl CombatRigBindingV1 {
+    fn validate(
+        &self,
+        rig: &crate::schema::character::CharacterBinding,
+    ) -> ProjectResult<()> {
+        if self.version != COMBAT_RIG_BINDING_VERSION {
+            return Err(bad(
+                "rig_bindings",
+                format!("unsupported combat rig binding version {}", self.version),
+            ));
+        }
+        if self.rig_id != rig.rig_id {
+            return Err(bad("rig_bindings", "rig id does not match character binding"));
+        }
+        let mut sockets = std::collections::BTreeSet::new();
+        for (logical, actual) in &self.hand_sockets {
+            if logical.is_nil()
+                || actual.is_nil()
+                || !sockets.insert(*actual)
+                || !rig.sockets.contains_key(actual)
+            {
+                return Err(bad(
+                    "rig_bindings",
+                    "invalid or ambiguous hand socket mapping",
+                ));
+            }
+        }
+        let mut bones = std::collections::BTreeSet::new();
+        for (logical, actual) in &self.bones {
+            if logical.is_nil()
+                || actual.0.is_nil()
+                || !bones.insert(*actual)
+                || !rig.bones.contains_key(actual)
+            {
+                return Err(bad("rig_bindings", "invalid or ambiguous bone mapping"));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Wire mirror of `anim_character::motion::RootTransform`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -338,6 +411,9 @@ pub struct CombatData {
     /// Body capsule endpoints are in the corresponding bone's local space.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub body_capsules: BTreeMap<NodeId, Vec<WireCapsule2>>,
+    /// Participant id -> rig id -> logical combat socket/bone mapping.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub rig_bindings: BTreeMap<Uuid, BTreeMap<Uuid, CombatRigBindingV1>>,
 }
 
 impl CombatData {
@@ -353,6 +429,7 @@ impl CombatData {
             trajectories: BTreeMap::new(),
             arcs: BTreeMap::new(),
             body_capsules: BTreeMap::new(),
+            rig_bindings: BTreeMap::new(),
         }
     }
 
@@ -400,6 +477,8 @@ impl CombatData {
             }
         }
 
+        self.validate_rig_bindings(scene)?;
+
         // All weapon entities must exist in the scene
         let mut entities = std::collections::BTreeSet::new();
         for (wid, weapon) in &self.weapons {
@@ -418,14 +497,25 @@ impl CombatData {
                     ),
                 ));
             }
-            if scene.characters.iter().any(|(owner, binding)| {
-                *owner == weapon.entity
-                    || binding.bones.contains_key(&weapon.entity)
-                    || binding.bindings.contains_key(&weapon.entity)
-            }) || scene
-                .springs
-                .values()
-                .any(|s| s.a == weapon.entity || s.b == weapon.entity)
+            if scene.characters.contains_key(&weapon.entity)
+                || scene
+                    .characters
+                    .values()
+                    .chain(
+                        scene
+                            .character_variants
+                            .values()
+                            .flat_map(|variants| variants.values()),
+                    )
+                    .any(|binding| {
+                        binding.root == weapon.entity
+                            || binding.bones.contains_key(&weapon.entity)
+                            || binding.bindings.contains_key(&weapon.entity)
+                    })
+                || scene
+                    .springs
+                    .values()
+                    .any(|s| s.a == weapon.entity || s.b == weapon.entity)
             {
                 return Err(bad(
                     "weapons",
@@ -469,7 +559,16 @@ impl CombatData {
             }
         }
         for (bone, capsules) in &self.body_capsules {
-            if !scene.characters.values().any(|binding| binding.bones.contains_key(bone))
+            if !scene
+                .characters
+                .values()
+                .chain(
+                    scene
+                        .character_variants
+                        .values()
+                        .flat_map(|variants| variants.values()),
+                )
+                .any(|binding| binding.bones.contains_key(bone))
                 || !capsules.iter().all(WireCapsule2::is_valid)
             {
                 return Err(bad(
@@ -533,19 +632,21 @@ impl CombatData {
                 return Err(bad("grips", format!("grip {gid}: missing prop anchor")));
             }
             let owner = &self.participants[&weapon.owner];
-            let binding = scene.characters.get(&owner.entity).ok_or_else(|| {
-                bad("grips", format!("grip {gid}: owner character missing"))
-            })?;
-            if !binding.sockets.contains_key(&grip.hand)
-                || grip
+            for (rig_id, binding) in participant_bindings(scene, owner)? {
+                let hand = self.hand_socket_for_rig(owner.id, rig_id, grip.hand)?;
+                let second = grip
                     .second_hand
-                    .is_some_and(|socket| !binding.sockets.contains_key(&socket))
-                || grip.hand_pose.is_some_and(|pose| pose.is_nil())
-            {
-                return Err(bad(
-                    "grips",
-                    format!("grip {gid}: unresolved hand socket or pose"),
-                ));
+                    .map(|socket| self.hand_socket_for_rig(owner.id, rig_id, socket))
+                    .transpose()?;
+                if !binding.sockets.contains_key(&hand)
+                    || second.is_some_and(|socket| !binding.sockets.contains_key(&socket))
+                    || grip.hand_pose.is_some_and(|pose| pose.is_nil())
+                {
+                    return Err(bad(
+                        "grips",
+                        format!("grip {gid}: unresolved hand socket or pose"),
+                    ));
+                }
             }
             if grip.blend < Rational::zero() || grip.blend > Rational::new(1, 1).unwrap() {
                 return Err(bad("grips", format!("grip {gid}: blend out of range [0, 1]")));
@@ -642,31 +743,31 @@ impl CombatData {
                     ));
                 }
                 let target = &self.participants[&contact.target.participant];
-                let bones = &scene.characters[&target.entity].bones;
-                if !bones.contains_key(&NodeId(contact.target.bone))
-                    || !finite(contact.attacker.position)
-                    || !finite(contact.target.position)
-                {
-                    return Err(bad(
-                        "sequences",
-                        format!("contact {cid}: invalid bone or point"),
-                    ));
+                self.validate_participant_bone(
+                    scene,
+                    target,
+                    NodeId(contact.target.bone),
+                    "target bone",
+                )?;
+                if !finite(contact.attacker.position) || !finite(contact.target.position) {
+                    return Err(bad("sequences", format!("contact {cid}: invalid point")));
                 }
                 let attacker = &self.weapons[&contact.attacker.weapon];
                 let attacker_owner = &self.participants[&attacker.owner];
-                let attacker_bones = &scene.characters[&attacker_owner.entity].bones;
-                if !attacker_bones.contains_key(&NodeId(contact.attacker.bone))
-                    || contact.effect_cue.is_some_and(|cue| {
-                        !scene.events.contains_key(&EventDefinitionId(cue))
-                    })
+                self.validate_participant_bone(
+                    scene,
+                    attacker_owner,
+                    NodeId(contact.attacker.bone),
+                    "attacker bone",
+                )?;
+                if contact
+                    .effect_cue
+                    .is_some_and(|cue| !scene.events.contains_key(&EventDefinitionId(cue)))
                     || contact.audio_cue.is_some_and(|cue| {
                         !scene.events.contains_key(&EventDefinitionId(cue))
                     })
                 {
-                    return Err(bad(
-                        "sequences",
-                        format!("contact {cid}: unresolved attacker bone or cue"),
-                    ));
+                    return Err(bad("sequences", format!("contact {cid}: unresolved cue")));
                 }
                 if let Some(reaction) = &contact.reaction {
                     if !reaction.intensity.is_finite()
@@ -680,15 +781,31 @@ impl CombatData {
                             ),
                         ));
                     }
+                    self.validate_participant_bone(
+                        scene,
+                        target,
+                        NodeId(reaction.target),
+                        "reaction target bone",
+                    )?;
+                    if let Some(WireReactionMotion::BoneAngles { offsets }) =
+                        &reaction.motion
+                    {
+                        for bone in offsets.keys() {
+                            self.validate_participant_bone(
+                                scene,
+                                target,
+                                NodeId(*bone),
+                                "reaction motion bone",
+                            )?;
+                        }
+                    }
                     let motion_valid = match (&reaction.kind, &reaction.motion) {
                         (
                             WireReactionKind::Hit | WireReactionKind::Block,
                             Some(WireReactionMotion::BoneAngles { offsets }),
                         ) => {
                             !offsets.is_empty()
-                                && offsets.iter().all(|(id, a)| {
-                                    bones.contains_key(&NodeId(*id)) && a.is_finite()
-                                })
+                                && offsets.values().all(|value| value.is_finite())
                         }
                         (
                             WireReactionKind::Dodge,
@@ -706,7 +823,6 @@ impl CombatData {
                         _ => false,
                     };
                     if !motion_valid
-                        || !bones.contains_key(&NodeId(reaction.target))
                         || reaction.recovery.is_some_and(|t| t < Rational::zero())
                     {
                         return Err(bad(
@@ -826,6 +942,136 @@ impl CombatData {
                     "accepted_corrections",
                     format!("multiple accepted proposals for contact {}", proposal.contact),
                 ));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_rig_bindings(&self, scene: &crate::SceneData) -> ProjectResult<()> {
+        for (participant_id, mappings) in &self.rig_bindings {
+            let participant = self.participants.get(participant_id).ok_or_else(|| {
+                bad("rig_bindings", format!("unknown participant {participant_id}"))
+            })?;
+            let bindings = participant_bindings(scene, participant)?;
+            if bindings.len() == 1 {
+                return Err(bad(
+                    "rig_bindings",
+                    format!("participant {participant_id} has no rig variants"),
+                ));
+            }
+            if mappings.len() != bindings.len() {
+                return Err(bad(
+                    "rig_bindings",
+                    format!("participant {participant_id} must map every rig"),
+                ));
+            }
+            for (rig_id, mapping) in mappings {
+                let binding = bindings
+                    .get(rig_id)
+                    .ok_or_else(|| bad("rig_bindings", format!("unknown rig {rig_id}")))?;
+                mapping.validate(binding)?;
+            }
+        }
+        for participant in self.participants.values() {
+            let bindings = participant_bindings(scene, participant)?;
+            if bindings.len() == 1 {
+                continue;
+            }
+            let mappings = self.rig_bindings.get(&participant.id).ok_or_else(|| {
+                bad(
+                    "rig_bindings",
+                    format!("participant {} must map every rig", participant.id),
+                )
+            })?;
+            for grip in self.grips.values().filter(|grip| {
+                self.weapons
+                    .get(&grip.weapon)
+                    .is_some_and(|weapon| weapon.owner == participant.id)
+            }) {
+                for rig_id in bindings.keys() {
+                    let mapping = &mappings[rig_id];
+                    if !mapping.hand_sockets.contains_key(&grip.hand)
+                        || grip
+                            .second_hand
+                            .is_some_and(|hand| !mapping.hand_sockets.contains_key(&hand))
+                    {
+                        return Err(bad(
+                            "rig_bindings",
+                            format!(
+                                "participant {} rig {rig_id} is missing a grip hand socket",
+                                participant.id
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn hand_socket_for_rig(
+        &self,
+        participant: Uuid,
+        rig: Uuid,
+        logical: Uuid,
+    ) -> ProjectResult<Uuid> {
+        match self.rig_bindings.get(&participant) {
+            None => Ok(logical),
+            Some(mappings) => mappings
+                .get(&rig)
+                .and_then(|mapping| mapping.hand_sockets.get(&logical))
+                .copied()
+                .ok_or_else(|| {
+                    bad(
+                        "rig_bindings",
+                        format!(
+                            "participant {participant} rig {rig} has no hand {logical}"
+                        ),
+                    )
+                }),
+        }
+    }
+
+    pub fn bone_for_rig(
+        &self,
+        participant: Uuid,
+        rig: Uuid,
+        logical: NodeId,
+    ) -> ProjectResult<NodeId> {
+        match self.rig_bindings.get(&participant) {
+            None => Ok(logical),
+            Some(mappings) => mappings
+                .get(&rig)
+                .and_then(|mapping| mapping.bones.get(&logical.0))
+                .copied()
+                .ok_or_else(|| {
+                    bad(
+                        "rig_bindings",
+                        format!(
+                            "participant {participant} rig {rig} has no bone {logical}"
+                        ),
+                    )
+                }),
+        }
+    }
+
+    fn validate_participant_bone(
+        &self,
+        scene: &crate::SceneData,
+        participant: &WireParticipant,
+        logical: NodeId,
+        context: &str,
+    ) -> ProjectResult<()> {
+        let explicit_mapping = self.rig_bindings.contains_key(&participant.id);
+        for (rig_id, binding) in participant_bindings(scene, participant)? {
+            let bone = self.bone_for_rig(participant.id, rig_id, logical)?;
+            if !binding.bones.contains_key(&bone) {
+                let detail = format!("{context} {logical} is not owned by rig {rig_id}");
+                return Err(if explicit_mapping {
+                    bad("rig_bindings", detail)
+                } else {
+                    bad("participant_bones", detail)
+                });
             }
         }
         Ok(())
@@ -1070,6 +1316,7 @@ impl CombatData {
             && self.trajectories.is_empty()
             && self.arcs.is_empty()
             && self.body_capsules.is_empty()
+            && self.rig_bindings.is_empty()
     }
 }
 

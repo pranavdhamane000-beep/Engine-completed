@@ -53,11 +53,12 @@ pub use character_variant::{
     validate_character_variants, validate_no_face_target_on_variants,
 };
 pub use combat::{
-    CombatData, WireActionRecord, WireAttachState, WireAttackerPoint, WireCapsule2,
-    WireCombatSequence, WireContactMarker, WireGripDefinition, WireLocalTransform,
-    WireParticipant, WireReactionEvent, WireReactionKind, WireRootCorrectionProposal,
-    WireRootTransform, WireTargetPoint, WireTimingLink, WireTrailSpec, WireWeapon,
-    WireWeaponAction, WireWeaponAnchor, WireWeaponTrack, COMBAT_SCHEMA_VERSION,
+    CombatData, CombatRigBindingV1, WireActionRecord, WireAttachState, WireAttackerPoint,
+    WireCapsule2, WireCombatSequence, WireContactMarker, WireGripDefinition,
+    WireLocalTransform, WireParticipant, WireReactionEvent, WireReactionKind,
+    WireRootCorrectionProposal, WireRootTransform, WireTargetPoint, WireTimingLink,
+    WireTrailSpec, WireWeapon, WireWeaponAction, WireWeaponAnchor, WireWeaponTrack,
+    COMBAT_RIG_BINDING_VERSION, COMBAT_SCHEMA_VERSION,
 };
 pub use deformation::{
     validate_skin_deformations, FfdControlV1, FfdLatticeV1, MorphTargetV1,

@@ -428,3 +428,108 @@ fn replacing_combat_data_preserves_unrelated_explicit_event_times() {
     );
     assert_eq!(document.scenes[&SceneId::from_u128(SCENE)].events, before);
 }
+
+#[test]
+fn combat_rig_bindings_dispatch_and_undo_as_one_catalog_transaction() {
+    let mut document = combat_document();
+    let scene_id = SceneId::from_u128(SCENE);
+    let owner = NodeId::from_u128(OWNER);
+    let root_b = NodeId::from_u128(0xA104);
+    let hand_b = Uuid::from_u128(0xA204);
+    let hand_c = Uuid::from_u128(0xA205);
+    let rig_a = Uuid::from_u128(0xA400);
+    let rig_b = Uuid::from_u128(0xA500);
+    {
+        let scene = document.scenes.get_mut(&scene_id).unwrap();
+        scene.nodes.insert(root_b, node("root_b", Some(owner)));
+        let mut variant = scene.characters[&owner].clone();
+        variant.rig_id = rig_b;
+        variant.root = root_b;
+        variant.bones.clear();
+        variant.bones.insert(
+            root_b,
+            CharacterBone {
+                parent: None,
+                rest: BoneRest { x: 0.0, y: 0.0, rotation: 0.0, depth: 0.0 },
+                length: 0.0,
+                limit: WireJointLimit::Fixed,
+                deform: false,
+            },
+        );
+        variant.sockets.clear();
+        variant.sockets.insert(
+            hand_b,
+            SocketSpec {
+                bone: root_b,
+                local: SocketLocal {
+                    x: 0.0,
+                    y: 0.0,
+                    rotation: 0.0,
+                    scale_x: 1.0,
+                    scale_y: 1.0,
+                    depth: 0.0,
+                },
+                kind: WireSocketKind::Hand { is_left: false },
+            },
+        );
+        variant.sockets.insert(hand_c, variant.sockets[&hand_b].clone());
+        scene.character_variants.insert(owner, BTreeMap::from([(rig_b, variant)]));
+    }
+    let participant = Uuid::from_u128(PARTICIPANT);
+    let mapping = |rig, hand, bone| CombatRigBindingV1 {
+        version: COMBAT_RIG_BINDING_VERSION,
+        rig_id: rig,
+        hand_sockets: BTreeMap::from([(Uuid::from_u128(HAND), hand)]),
+        bones: BTreeMap::from([(NodeId::from_u128(ROOT).0, bone)]),
+    };
+    let command = |bindings| {
+        let value = serde_json::json!({
+            "type": "set_combat_rig_bindings",
+            "scene_id": scene_id,
+            "participant": participant,
+            "bindings": bindings,
+        });
+        registry::command_from_value(&value).unwrap()
+    };
+    let bindings = BTreeMap::from([
+        (rig_a, mapping(rig_a, Uuid::from_u128(HAND), NodeId::from_u128(ROOT))),
+        (rig_b, mapping(rig_b, hand_b, root_b)),
+    ]);
+    document
+        .scenes
+        .get_mut(&scene_id)
+        .unwrap()
+        .combat
+        .rig_bindings
+        .insert(participant, bindings.clone());
+    let mut replacement = bindings.clone();
+    replacement.get_mut(&rig_b).unwrap().hand_sockets.insert(Uuid::from_u128(HAND), hand_c);
+    let mut processor = CommandProcessor::new(document);
+    let envelope = CommandEnvelope::new(
+        &processor.document().clone(),
+        "set combat rigs",
+        vec![command(replacement)],
+    );
+    processor.apply(envelope).unwrap();
+    let saved = processor.document().scenes[&scene_id].combat.clone();
+    assert_eq!(saved.rig_bindings[&participant].len(), 2);
+    processor.undo().unwrap();
+    assert_eq!(
+        processor.document().scenes[&scene_id].combat.rig_bindings[&participant],
+        bindings
+    );
+    processor.redo().unwrap();
+    assert_eq!(processor.document().scenes[&scene_id].combat, saved);
+
+    let revision = processor.document().revision;
+    let invalid = CommandEnvelope::new(
+        &processor.document().clone(),
+        "invalid combat rig",
+        vec![command(BTreeMap::from([(
+            Uuid::from_u128(0xDEAD),
+            mapping(Uuid::from_u128(0xDEAD), hand_b, root_b),
+        )]))],
+    );
+    assert!(processor.apply(invalid).is_err());
+    assert_eq!(processor.document().revision, revision);
+}

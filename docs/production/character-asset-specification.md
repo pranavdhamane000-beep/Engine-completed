@@ -1,6 +1,6 @@
 # Character Asset Specification
 
-- **Revision:** 2.12
+- **Revision:** 2.13
 - **Date:** 2026-11-29
 - **Engine baseline:** `964068a`
 - **Scope:** Character-pack authoring, validation and export for `animation_engine`. Engine features marked **Missing** or **Partial** in §9 are requirements, not current capabilities.
@@ -303,6 +303,7 @@ The first command performs full pack validation. The second is a migration check
 | Character skinning | Weighted 2D linear-blend plus rest-space morph targets and FFD lattices implemented |
 | Perspective projection and depth | Implemented; optional inherited `physical_depth` is independent of painter `z` |
 | Multi-angle rig switching | Implemented; default plus variant bindings, Step/cut selection, active-only simulation and render topology invalidation |
+| Multi-rig combat mapping | Implemented with global combat timing and active-rig grip sockets, reaction bones and contact-capsule targets |
 
 ### 9.1 General per-part cel swapping — Implemented
 
@@ -354,7 +355,7 @@ Evaluation resolves one pure active-rig map, keeps every pivot available for sim
 
 Rendering compares active rig identities with the previous successful submission and publishes `topology_changed`. A switch disables velocity and previous-mesh history for that frame; the next frame starts from the newly submitted topology. Rigid and skinned attachments use only the active binding. Optional `physical_depth` is inherited separately from painter `z`; snapshot hash extensions `0xD1`/`0xD2` are omitted when unused, preserving legacy snapshot hashes.
 
-Combat participants on multi-rig actors remain refused until combat reaction mapping is defined. The all-rig importer resolves every asset before publication, so the incoming rig has no lazy asset-load gap; explicit pack-side face metadata remains a separate extension.
+Multi-rig combat participants use the complete logical-to-rig mapping catalog in §9.8. The all-rig importer resolves every asset before publication, so the incoming rig has no lazy asset-load gap; explicit pack-side face metadata remains a separate extension.
 
 **Acceptance covered by regression tests:** exact Step/cut/shot selection; shared actor transform preservation; inactive-art culling; active-only solve; contact clip/reacquisition; gated checkpoint identity; topology/velocity invalidation; active variant attachment; inherited perspective depth independent of painter order; deterministic all-rig import and persistence. A synthetic headless export test compares a two-rig Step switch with a standalone render of the same variant and requires exact pixel equality; forcing the selector to stay on the first rig fails that assertion. The real-art two-screen-pixel standalone comparison remains a visual acceptance task, not a claim made by these technical tests.
 
@@ -370,6 +371,16 @@ The active rig map selects one coherent `{target, parts}` pair for camera framin
 
 **Acceptance covered by regression tests:** legacy binding JSON omits `face`; per-rig round-trip and source-exclusivity refusals; complete-catalog and wrong-rig checks; one-owner enforcement; atomic default/variant command undo; playback target/part switching on one stream; strict missing-oracle and missing-rig refusals; and a real exported-pixel switched-face/standalone-reference comparison. Forcing the default face mapping on every frame makes the switched-frame test fail.
 
+### 9.8 Multi-rig combat mapping — Implemented
+
+Combat action timing, participant identity, contact occurrence IDs, trails and reaction state remain global. For a participant bound to more than one rig, `CombatData.rig_bindings` MUST contain one `CombatRigBindingV1` for every rig in that actor's configured catalog. Each entry carries `version: 1`, its matching `rig_id`, a `hand_sockets` map from each logical grip-hand UUID to one actual rig socket UUID, and a `bones` map from each logical contact/reaction `NodeId` to one actual bone node on that rig. Logical IDs are participant-scoped, so two participants MAY reuse a logical hand or bone UUID with different actual targets. Single-rig participants omit `rig_bindings`; an explicit catalog for them is refused. Empty inner and outer maps are omitted from canonical JSON. Characters that are not combat participants remain ordinary simulated characters and require no combat mapping.
+
+Validation requires every configured rig and every authored logical grip/contact/reaction bone to resolve exactly once. Actual sockets and bones MUST exist in the named rig's artwork-bound skeleton, and an actual socket or bone MUST NOT serve as the target of another logical mapping on that rig. Weapon transform ownership, body capsules and participant bone ownership are checked against default and variant bindings rather than only the default rig. An incomplete or wrong-rig catalog fails whole-document validation; it is never repaired by silently falling back to the default rig.
+
+The active rig map resolves logical IDs on every simulation tick before grip attachment, dominant/off-hand IK, reaction rotation and contact-capsule penetration. Swapping the selected socket or bone does not create a new action, contact, trail or participant. Existing checkpoint state therefore continues through A→B→A without a new simulation-state field or checkpoint marker. `SetCombatRigBindings` replaces one participant's complete catalog atomically and returns the exact previous catalog as its undo inverse.
+
+**Acceptance covered by regression tests:** canonical omission/round-trip; missing-rig, missing-hand and missing-bone refusals; wrong-rig and ambiguous-target refusals; atomic command undo/redo; default/switched grip attachment; switched reaction and contact-capsule behavior; participant-scoped reuse of logical hand IDs; ordinary non-participant characters; stable action/contact IDs; seek, checkpoint, save/reopen and fresh-run parity; and a real exported-pixel switched-combat/standalone-reference comparison. Bypassing active-rig socket resolution fails grip compilation with a missing-input error. Rig-qualified close-up cel identity remains separate from combat mapping.
+
 ### Recommended implementation order
 
 1. **Complete:** read-only validator, pure one-rig importer, persistence CLI, straight-alpha enforcement and the §8 QA gates.
@@ -377,7 +388,7 @@ The active rig map selects one coherent `{target, parts}` pair for camera framin
 3. **Complete:** multi-angle rig switching and layer/depth separation.
 4. **Complete:** deterministic atlas paging with multiple bindings.
 5. **Complete:** rest-space FFD/morph deformation; optional Bezier shaping remains.
-6. **Complete:** per-rig face target/parts on one face stream; multi-rig combat and rig-qualified close-up cel identity remain.
+6. **Complete:** per-rig face target/parts on one face stream and global combat timing with active-rig socket/bone mappings; rig-qualified close-up cel identity remains.
 7. **Complete in memory:** native rig/deformation authoring controls; project Save/reopen remains outside the panel.
 
 ---
@@ -398,3 +409,4 @@ The active rig map selects one coherent `{target, parts}` pair for camera framin
 * **v2.10 (2026-11-29):** Recorded the synthetic switched-rig standalone pixel-parity test and its no-switch negative control while keeping real-angle art approval explicitly open.
 * **v2.11 (2026-11-29):** Documented the native in-memory Character authoring window, its exact-playhead rig keys and morph/FFD draft/Apply flow, and the unchanged command/undo/export boundaries.
 * **v2.12 (2026-11-29):** Added per-rig face node bindings, active-target/part resolution on one face stream, atomic authoring commands, validation rules, and playback/export pixel acceptance. Multi-rig combat and rig-qualified close-up cel identity remain open.
+* **v2.13 (2026-11-29):** Added complete per-rig combat socket/bone catalogs, participant-scoped logical IDs, non-participant character safety, active-rig attachment/reaction/contact resolution, atomic exact undo, stable global combat identity across switches, and schema/simulation/export acceptance. Rig-qualified close-up cel identity remains open.

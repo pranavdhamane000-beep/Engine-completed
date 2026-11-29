@@ -1,6 +1,6 @@
 # FILE INDEX — 2D/2.5D Animation Engine
 
-Last refreshed: 2026-11-29 (character-pack pipeline, multi-rig switching, per-rig faces, atlas paging, FFD/morph deformation and native authoring controls; runtime baseline `964068a`)
+Last refreshed: 2026-11-29 (character-pack pipeline, multi-rig switching, per-rig faces/combat, atlas paging, FFD/morph deformation and native authoring controls; runtime baseline `964068a`)
 Root: Fight animation/animation_engine/
 
 ## TOP-LEVEL
@@ -78,6 +78,7 @@ Directories:
 - `src/schema/character_pack.rs` — shared strict authoring-pack, rig, part, joint, key-cel and trim DTOs
 - `src/schema/character_variant.rs` — multi-rig catalog validation, Step/cut/shot selection and active intervals
 - `src/schema/cel.rs` — general per-art-node cel tables, local transform deltas and validation
+- `src/schema/combat.rs` — global combat data plus complete per-participant/per-rig grip-socket and bone mappings
 - `src/schema/dialogue.rs`
 - `src/schema/deformation.rs` — versioned morph targets and bounded FFD lattices with exact-time channel validation
 - `src/schema/expression_library.rs`
@@ -105,6 +106,7 @@ Directories:
 - `src/registry.rs`
 - `src/commands/actions.rs`
 - `src/commands/character.rs` — character/binding/IK/contact/socket commands and undoable `SetSkinDeformation`
+- `src/commands/combat.rs` — combat operands and atomic `SetCombatRigBindings` catalog replacement with exact inverse
 - `src/commands/face.rs`
 - `src/commands/mod.rs`
 - `src/commands/timing.rs`
@@ -155,7 +157,7 @@ Directories:
 - `src/steps/vfx_step.rs`
 - `src/stages/action_phase.rs`
 - `src/stages/character.rs` — compiled default/variant rigs, active-only solve, contact interval clipping and replay packets
-- `src/stages/combat.rs`
+- `src/stages/combat.rs` — active-rig grip sockets, reaction bones and contact-capsule targets on the global combat timeline
 - `src/stages/mod.rs`
 
 ### anim_render
@@ -451,7 +453,7 @@ Directories:
 - `face_commands.rs` (18 tests)
 - `vfx_commands.rs` (12 tests)
 - `character_commands.rs` (10 tests)
-- `combat_commands.rs` (5 tests)
+- `combat_commands.rs` (registry dispatch, candidate validation, exact inverses and atomic rig-catalog replacement)
 
 ### anim_vfx/tests/
 - `determinism.rs` (15 tests)
@@ -482,6 +484,7 @@ Directories:
 - `character_replay.rs` (7 tests)
 - `character_variants.rs` (active-only solve, contact reacquisition and gated checkpoint rig identity)
 - `combat_replay.rs` (14 tests)
+- `combat_rig_variants.rs` (active-rig grips, reactions and contact capsules; participant-scoped hands, non-participant characters, stable identities and checkpoint/seek/fresh-run parity)
 - `checkpoint_versions.rs` (6 tests)
 
 ### anim_editor/tests/
@@ -504,6 +507,7 @@ Directories:
 - `determinism.rs` (2 tests)
 - `export_pipeline.rs` (38 tests: 37 passed / 1 ignored regeneration test; includes real multi-page artwork export)
 - `rig_pixel.rs` (decoded rigid-attachment pixel proof)
+- `combat_rig_pixel.rs` (real production switched-combat export against a standalone active-rig reference)
 
 ### anim_audio/tests/
 - `offline.rs` (6 tests)
@@ -516,6 +520,7 @@ Directories:
 - `character_variants.rs` (catalog validation, Step/cut/shot selection, intervals and legacy JSON omission)
 - `deformation.rs` (morph/FFD schema, persistence, bounds/count/type refusals and live-skin requirement)
 - `combat_schema.rs` (10 tests)
+- `combat_rig_bindings.rs` (complete-catalog persistence, missing/wrong-rig/ambiguous-target refusals and legacy omission)
 
 ### anim_character/tests/
 - `face_blink_gaze.rs` (13 tests)
@@ -771,3 +776,10 @@ sections above predate the WP23 face line, so these entries are the delta it lan
 - [Playback face oracle](crates/anim_playback/src/face.rs) and [frame assembly](crates/anim_playback/src/frame.rs) select active target/parts for framing, deform, cel and cull on one face stream.
 - `SetCharacterFaceBinding` in [character commands](crates/anim_commands/src/commands/character.rs) provides exact default/variant undo/redo.
 - [Frame parity](crates/anim_playback/tests/frame_parity.rs) and [rig pixels](crates/anim_headless/tests/rig_pixel.rs) prove A→B target/part switching, stream continuity and exported-pixel parity.
+
+### Multi-rig combat mapping (2026-11-29)
+
+- [Combat schema](crates/anim_project/src/schema/combat.rs) defines `CombatRigBindingV1` and complete participant/rig catalogs; [variant validation](crates/anim_project/src/schema/character_variant.rs) and document validation allow multi-rig participants only when every logical hand/bone resolves.
+- `SetCombatRigBindings` in [combat commands](crates/anim_commands/src/commands/combat.rs) replaces one participant catalog atomically with exact undo/redo.
+- [Combat simulation](crates/anim_sim/src/stages/combat.rs) resolves active-rig sockets and bones for grips, off-hand solve, reactions and contact capsules while preserving global action/contact IDs and checkpoint state.
+- [Schema tests](crates/anim_project/tests/combat_rig_bindings.rs), [command tests](crates/anim_commands/tests/combat_commands.rs), [replay tests](crates/anim_sim/tests/combat_rig_variants.rs) and [exported-pixel parity](crates/anim_headless/tests/combat_rig_pixel.rs) cover validation, exact undo, switched behavior, participant-scoped logical hands, non-participant characters, seek/checkpoint/save/reopen/fresh-run parity and standalone-reference pixels.

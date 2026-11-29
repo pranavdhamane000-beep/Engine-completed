@@ -74,8 +74,6 @@ pub(crate) struct CompiledCombat {
     rate: FrameRate,
     timelines: BTreeMap<Uuid, CompiledTimeline>,
     grips: BTreeMap<GripId, GripDefinition>,
-    /// Unique owner of each used hand socket, validated at compile time.
-    hands: BTreeMap<Uuid, NodeId>,
 }
 
 pub(crate) struct ContactOnset<'a> {
@@ -250,38 +248,48 @@ impl CompiledCombat {
                 return Err(fail(format!("overlapping actions on weapon {weapon}")));
             }
         }
-        let mut hands = BTreeMap::new();
         for grip in loaded.grips.values() {
-            let mut owners = scene
+            let weapon = &data.weapons[&grip.weapon.0];
+            let participant = &data.participants[&weapon.owner];
+            let default = scene
                 .characters
-                .iter()
-                .filter(|(_, rig)| rig.sockets.contains_key(&grip.hand.0));
-            let Some((&owner, rig)) = owners.next() else {
-                return Err(fail(format!("grip {} has no hand {}", grip.id, grip.hand)));
-            };
-            if owners.next().is_some() {
-                return Err(fail(format!("grip {} has an ambiguous hand", grip.id)));
+                .get(&participant.entity)
+                .ok_or_else(|| fail(format!("grip {} owner character missing", grip.id)))?;
+            let mut bindings = vec![default];
+            if let Some(variants) = scene.character_variants.get(&participant.entity) {
+                bindings.extend(variants.values());
             }
-            if let Some(second) = grip.second_hand {
-                let socket = rig.sockets.get(&second.0).ok_or_else(|| {
-                    fail(format!(
-                        "grip {} off-hand socket is on another rig or missing",
-                        grip.id
-                    ))
-                })?;
-                if rig.chains.values().filter(|chain| chain.effector == socket.bone).count()
-                    != 1
-                {
-                    return Err(fail(format!(
-                        "grip {} needs exactly one off-hand chain",
-                        grip.id
-                    )));
+            for binding in bindings {
+                let hand = data
+                    .hand_socket_for_rig(participant.id, binding.rig_id, grip.hand.0)
+                    .map_err(fail)?;
+                if !binding.sockets.contains_key(&hand) {
+                    return Err(fail(format!("grip {} has no hand {hand}", grip.id)));
+                }
+                if let Some(second) = grip.second_hand {
+                    let socket_id = data
+                        .hand_socket_for_rig(participant.id, binding.rig_id, second.0)
+                        .map_err(fail)?;
+                    let socket = binding.sockets.get(&socket_id).ok_or_else(|| {
+                        fail(format!("grip {} off-hand socket missing", grip.id))
+                    })?;
+                    if binding
+                        .chains
+                        .values()
+                        .filter(|chain| chain.effector == socket.bone)
+                        .count()
+                        != 1
+                    {
+                        return Err(fail(format!(
+                            "grip {} needs exactly one off-hand chain",
+                            grip.id
+                        )));
+                    }
                 }
             }
-            hands.insert(grip.hand.0, owner);
         }
         let grips = loaded.grips;
-        Ok(Some(Self { data: data.clone(), rate, timelines, grips, hands }))
+        Ok(Some(Self { data: data.clone(), rate, timelines, grips }))
     }
 
     pub(crate) fn contact_onsets(&self) -> impl Iterator<Item = ContactOnset<'_>> {
@@ -320,6 +328,25 @@ impl CompiledCombat {
         let seconds_per_frame =
             Rational::new(self.rate.den as i128, self.rate.num as i128).map_err(fail)?;
         frames.checked_mul(seconds_per_frame).map_err(fail)
+    }
+
+    fn participant_for_owner(&self, owner: NodeId) -> SimResult<&WireParticipant> {
+        self.data
+            .participants
+            .values()
+            .find(|participant| participant.entity == owner)
+            .ok_or_else(|| fail(format!("participant for character {owner} missing")))
+    }
+
+    fn rig_id_for_snapshot(
+        &self,
+        owner: NodeId,
+        snapshot: &SceneSnapshot,
+    ) -> SimResult<Uuid> {
+        if let Some(rig) = snapshot.character_rigs.get(&owner) {
+            return Ok(Uuid::from_u128(*rig));
+        }
+        Ok(self.participant_for_owner(owner)?.rig)
     }
 
     fn trajectory(&self, id: Uuid, at: FramePos) -> SimResult<WorldTransform> {
@@ -545,10 +572,17 @@ fn solve_rigs(
         .collect();
     rigs.iter()
         .map(|rig| {
+            let active = rig.active_for_snapshot(snapshot).map_err(fail)?;
             let mut seeded = character::seed_frame(rig, snapshot).map_err(fail)?;
             if let Some(d) = deltas.get(&rig.owner) {
+                let participant = combat.participant_for_owner(rig.owner)?;
                 seeded.root_transform.position += d.root;
-                for (&bone, &angle) in &d.angles {
+                for (&logical, &angle) in &d.angles {
+                    let actual = combat
+                        .data
+                        .bone_for_rig(participant.id, active.rig_id, logical.0)
+                        .map_err(fail)?;
+                    let bone = BoneId(actual);
                     let mut local =
                         seeded.current_pose.get(bone).copied().ok_or_else(|| fail(bone))?;
                     let updated = local.rotation + angle;
@@ -666,7 +700,10 @@ impl CompiledCombat {
                     AttachState::Detached { .. } => unreachable!(),
                 };
                 let saved = &self.data.grips[&grip_id.0];
-                let owner = self.hands[&saved.hand];
+                let weapon_owner = &self.data.weapons[&saved.weapon];
+                let participant = &self.data.participants[&weapon_owner.owner];
+                let owner = participant.entity;
+                let participant_id = participant.id;
                 if let Some(interval) = interval {
                     if self.data.participants[&interval.participant.0].entity != owner {
                         return Err(fail(format!(
@@ -700,6 +737,21 @@ impl CompiledCombat {
                 let solved = rigs
                     .get(&owner)
                     .ok_or_else(|| fail(format!("missing pose {owner}")))?;
+                let hand = self
+                    .data
+                    .hand_socket_for_rig(participant_id, rig.rig_id, saved.hand)
+                    .map_err(fail)?;
+                let second = saved
+                    .second_hand
+                    .map(|socket| {
+                        self.data
+                            .hand_socket_for_rig(participant_id, rig.rig_id, socket)
+                            .map_err(fail)
+                    })
+                    .transpose()?;
+                let mut grip = self.grips[&grip_id].clone();
+                grip.hand = SocketId(hand);
+                grip.second_hand = second.map(SocketId);
                 let domain_track = WeaponTrack {
                     weapon: WeaponId(id),
                     state,
@@ -713,7 +765,7 @@ impl CompiledCombat {
                     &solved.world_pose,
                     &rig.state.skeleton,
                     &domain_track,
-                    &self.grips,
+                    &std::collections::BTreeMap::from([(grip_id, grip)]),
                     &rig.state.sockets,
                     &free,
                 )
@@ -721,10 +773,10 @@ impl CompiledCombat {
                 .ok_or_else(|| fail(format!("weapon {id} has no attached pose")))?;
                 let weight = blend.unwrap_or(1.0);
                 if weight > 0.0 {
-                    dominant_hands.entry(owner).or_default().insert(saved.hand);
+                    dominant_hands.entry(owner).or_default().insert(hand);
                 }
                 if let (Some(second), Some(anchor)) =
-                    (saved.second_hand.filter(|_| weight > 0.0), saved.second_anchor)
+                    (second.filter(|_| weight > 0.0), saved.second_anchor)
                 {
                     let anchor = weapon
                         .anchors
@@ -847,11 +899,16 @@ impl CompiledCombat {
         contacts: &[(&WireCombatSequence, &WireContactMarker)],
         rigs: &BTreeMap<NodeId, ResolvedCharacter>,
         props: &BTreeMap<Uuid, PosedProp>,
+        snapshot: &SceneSnapshot,
     ) -> SimResult<Vec<Penetration>> {
         let mut penetrations = Vec::new();
         for (_, marker) in contacts {
             let target = &self.data.participants[&marker.target.participant];
-            let id = NodeId(marker.target.bone);
+            let rig_id = self.rig_id_for_snapshot(target.entity, snapshot)?;
+            let id = self
+                .data
+                .bone_for_rig(target.id, rig_id, NodeId(marker.target.bone))
+                .map_err(fail)?;
             let Some(body) = self.data.body_capsules.get(&id) else { continue };
             let bone =
                 rigs[&target.entity].world_pose.get(BoneId(id)).ok_or_else(|| fail(id))?;
@@ -910,7 +967,7 @@ pub(crate) fn sample(
         combat.resolve_props(context, &snapshot, at, &plan.active, &mut rig_frames)?;
     let mut diagnostics = BTreeMap::new();
     for pass in 0..=max_passes {
-        let hits = combat.contacts(&plan.contacts, &rig_frames, &poses)?;
+        let hits = combat.contacts(&plan.contacts, &rig_frames, &poses, &snapshot)?;
         let mut changed = false;
         for hit in hits {
             diagnostics.insert(hit.contact, hit.clone());

@@ -1,6 +1,6 @@
 ﻿# Program Status — 2D/2.5D Animation Engine
 
-**Current status (2026-11-29; runtime baseline `964068a`).** The production character pipeline is implemented through FFD/morph deformation, native rig/deformation authoring controls and per-rig face binding. The code and Markdown updates are committed locally, and nothing has been pushed. This is engineering/test evidence, not a new release certification.
+**Current status (2026-11-29).** The character pipeline includes native rig and deformation authoring, per-rig face binding, and multi-rig combat mapping. The combat slice and its verification are complete and committed locally.
 
 Completed and committed:
 - Character-asset specification, read-only pack validator, deterministic single/all-rig import and asset-first persistence CLI.
@@ -11,8 +11,9 @@ Completed and committed:
 - Deterministic multi-atlas pages with per-draw bind-group switching, unchanged instance/WGSL ABI and accounted GPU pages.
 - Persistent morph targets and FFD lattices with exact-time snapshot resolution, pre-skinning CPU/GPU deformation, unchanged UVs, triangle-flip refusal and undoable `set_skin_deformation` authoring.
 - Native desktop Character authoring window with rig selection, exact-playhead Step keys, morph/FFD drafts, Apply/Clear, undo/redo and preview invalidation. The panel is in-memory only and does not add Save/reopen.
+- Multi-rig combat mapping: global action/contact timing stays shared while active-rig maps resolve grip hands, reaction bones and contact capsules without resetting combat state. Logical hand/bone IDs are participant-scoped, non-participant characters require no mapping, and an audit of the runtime path corrected both an unrelated-character failure and cross-participant socket collision.
 
-Affected suites pass: **923 tests** across core project/scene/command/simulation/playback (374), renderer (261), headless (139, 1 ignored), editor (133) and app (16). This includes export pipeline 37 active tests, rig-pixel 2 with switched-face standalone parity, all eight render goldens, and unchanged determinism digests. Workspace all-target compilation and formatting pass. Clippy reports only pre-existing warnings (`anim_commands` large-enum, existing test `chunks_exact`/dead-code/type-complexity warnings). Task 28's five-scene production-verifier evidence belongs to checkpoint `7bc2aca`, predates these later upgrades, and is not current-tree certification.
+The combined suites across project, scene, commands, simulation, playback, renderer, headless, editor and app finished with **932 passed, 1 ignored**, including the switched-rig exported-pixel comparison. The rerun confirmed the attacker-bone validation diagnostic. Workspace Clippy passed with 27 warnings after fixes in the shared face code and production fixture helpers. The workspace all-targets check, formatting and Git whitespace check passed. Task 28's five-scene verifier ran at checkpoint `7bc2aca`, before these character upgrades.
 
 Remaining work is listed in [Remaining work](#remaining-work-2026-11-29). The full unskipped `verify_release.ps1` run and human visual review remain open. The E3 certification below applies only to commit `81415aa`.
 
@@ -169,7 +170,7 @@ This table is retained as the WP23 historical record. Its “uncommitted” labe
 
 1. Author real front/rear/close-up character packs and approve the first switched-rig frame against its standalone reference within two screen pixels.
 2. Author approved morph/FFD bend shapes and verify the `90°`/`135°` ±10% joint-width criterion numerically and by human visual review.
-3. Define multi-rig combat reaction mapping. Combat participants on rig-variant actors remain intentionally refused; per-rig face binding is now implemented.
+3. Add rig-qualified close-up cel identity so each per-rig face binding can select angle-specific close-up artwork; global `CelRef` lookup is still shared.
 4. Rerun the five-scene production verifier and the full unskipped release gate on the same final committed tree. Existing production-verifier evidence belongs to `7bc2aca`, before the later character upgrades.
 5. Complete human visual review and fill `approved_by`/`approved_utc` in all five scene review records. No current-tree release certification is claimed.
 

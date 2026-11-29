@@ -1,9 +1,9 @@
 # HANDOVER — 2D/2.5D Animation Engine (spec v3.2)
 
 **Project root**: `Fight animation/animation_engine/`
-**Branch** main. Runtime baseline `964068a` (morph/FFD deformation), plus native desktop rig/deformation authoring controls and per-rig face binding. The code and Markdown updates are committed locally, and nothing has been pushed. Current engineering evidence covers the committed character-pack pipeline through multi-rig switching, atlas paging, FFD/morph deformation, the in-memory editor panel and active-rig face target/part selection; no full release gate has certified this tree.
+**Branch** main. The committed character-pack pipeline includes multi-rig switching, atlas paging, FFD and morph deformation, native authoring, per-rig face binding and multi-rig combat mapping.
 
-**Current production capability (2026-11-29).** Committed upgrades are `eea4828` pack import/persistence/cels, `466af6f` multi-rig switching and physical depth, `5b8ce90` cel/face velocity history, `0d622fa` deterministic atlas paging, and `964068a` morph/FFD deformation. The desktop app has a native in-memory Character authoring window, and each character rig can now carry its own face target/parts while one face/blink stream continues across switches. Affected suites pass 923 tests with one ignored fixture generator, including real GPU mesh deformation, multi-page artwork export, switched-face pixel parity and unchanged determinism digests. Workspace all-target compilation and formatting pass; remaining work is visual art approval, multi-rig combat mapping, rig-qualified close-up cel identity, optional per-shot paging, and the full unskipped release gate.
+**Current production capability (2026-11-29).** Committed upgrades are `eea4828` pack import/persistence/cels, `466af6f` multi-rig switching and physical depth, `5b8ce90` cel/face velocity history, `0d622fa` deterministic atlas paging, `7644688` native authoring controls, and `5f0d344` per-rig face binding. The desktop app has a native in-memory Character authoring window, and each character rig can carry its own face target/parts while one face/blink stream continues across switches. Active-rig combat mapping resolves grip sockets and bones while preserving global combat timing. The combined affected suites passed 932 tests with 1 ignored, including switched-rig export parity. Workspace Clippy completed with 27 warnings. The workspace all-targets and formatting checks passed.
 
 **Historical WP23 phase detail (through 2026-11-26).** The list below is retained as the original task evidence. Its “working tree” and “uncommitted” labels describe that earlier snapshot, not current HEAD. Tasks 05–28 added:
 - Task 05: Pure full-body IK solve (`solve_full_body`, 4 solver kinds)
@@ -129,7 +129,7 @@ and contacts without cues. Headless export passed all 36 active tests (one
 fixture generator ignored). Workspace compilation across all targets,
 formatting, and the Git whitespace check passed.
 
-**Next action:** author and review real multi-angle/deformation assets, define multi-rig combat mapping and rig-qualified close-up cel identity, then rerun the five-scene production verifier and full unskipped release gate on the same final committed tree. Product approval still needs the two-screen-pixel rig-switch comparison, the `90°`/`135°` ±10% joint-width check, a manual live-viewport inspection, and completed human review records.
+**Next action:** author and review real multi-angle/deformation assets and add rig-qualified close-up cel identity. After that, rerun the five-scene production verifier and full unskipped release gate on the same final committed tree. Product approval still needs the two-screen-pixel rig-switch comparison, the `90°`/`135°` ±10% joint-width check, a manual live-viewport inspection, and completed human review records.
 
 **Release certification:** no current-tree certification is claimed. The E3 certification at `81415aa` remains historical. The latest affected suites and workspace compilation pass, but the full unskipped gate and human visual review remain open.
 
@@ -146,6 +146,7 @@ formatting, and the Git whitespace check passed.
 - Tasks 10–13: combat schema/timeline/simulation/contact-cue suites recorded in STATUS; `combat_replay` 14/14 and `export_pipeline` 30 passed / 1 ignored
 - Task 14: `crates/anim_headless/tests/export_pipeline.rs::combat_trail_renders_curve_in_painter_order_and_replays`; checkpoint-policy regression in `combat_replay.rs`
 - Task 15: `crates/anim_render/tests/skin_reference.rs` 11/11; `ik_truth.rs` 18/18; `character_replay.rs` 7/7; rigid-depth unit test in `draw_bones.rs`
+- Multi-rig combat mapping: `crates/anim_project/tests/combat_rig_bindings.rs`, `crates/anim_commands/tests/combat_commands.rs`, `crates/anim_sim/tests/combat_rig_variants.rs` and `crates/anim_headless/tests/combat_rig_pixel.rs`
 
 **Known issues from Tasks 01–09 (all resolved):**
 1. ✅ `SetCharacterBinding` apply path lost `rig_id` — fixed: `None` now removes instead of inserting a nil binding

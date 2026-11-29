@@ -6,10 +6,11 @@
 
 use crate::CommandError;
 use anim_project::schema::combat::{
-    CombatData, WireCombatSequence, WireGripDefinition, WireRootCorrectionProposal,
-    WireWeapon, WireWeaponTrack,
+    CombatData, CombatRigBindingV1, WireCombatSequence, WireGripDefinition,
+    WireRootCorrectionProposal, WireWeapon, WireWeaponTrack,
 };
 use anim_project::{ProjectDocument, SceneData};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 /// Replace the entire CombatData section for a scene (atomic replace).
@@ -23,6 +24,35 @@ pub fn set_combat_data(
     let previous = scene.combat.clone();
     commit(scene, data)?;
     Ok(crate::Command::SetCombatData { scene_id, data: previous })
+}
+
+/// Replace one participant's complete rig mapping catalog atomically.
+/// Inverse: the previous mapping catalog (empty when absent).
+pub fn set_combat_rig_bindings(
+    doc: &mut ProjectDocument,
+    scene_id: anim_core::SceneId,
+    participant: Uuid,
+    bindings: BTreeMap<Uuid, CombatRigBindingV1>,
+) -> Result<crate::Command, CommandError> {
+    let scene = scene_mut(doc, scene_id)?;
+    if !scene.combat.participants.contains_key(&participant) {
+        return Err(CommandError::Validation(format!(
+            "participant {participant} not found"
+        )));
+    }
+    for (rig_id, binding) in &bindings {
+        if binding.rig_id != *rig_id {
+            return Err(CommandError::Validation("combat rig binding id mismatch".into()));
+        }
+    }
+    let mut candidate = scene.combat.clone();
+    let previous = if bindings.is_empty() {
+        candidate.rig_bindings.remove(&participant).unwrap_or_default()
+    } else {
+        candidate.rig_bindings.insert(participant, bindings).unwrap_or_default()
+    };
+    commit(scene, candidate)?;
+    Ok(crate::Command::SetCombatRigBindings { scene_id, participant, bindings: previous })
 }
 
 /// Replace a single combat sequence in a scene.

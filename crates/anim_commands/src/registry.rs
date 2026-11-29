@@ -283,6 +283,25 @@ pub fn command_from_value(value: &Value) -> CommandResult<Command> {
             serde_json::from_value::<Payload>(payload)
                 .map(|p| Command::SetCombatData { scene_id: p.scene_id, data: p.data })
         }
+        "set_combat_rig_bindings" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Payload {
+                scene_id: anim_core::SceneId,
+                participant: Uuid,
+                bindings: std::collections::BTreeMap<
+                    Uuid,
+                    anim_project::schema::combat::CombatRigBindingV1,
+                >,
+            }
+            serde_json::from_value::<Payload>(payload).map(|p| {
+                Command::SetCombatRigBindings {
+                    scene_id: p.scene_id,
+                    participant: p.participant,
+                    bindings: p.bindings,
+                }
+            })
+        }
         "set_combat_sequence" => {
             #[derive(serde::Deserialize)]
             #[serde(deny_unknown_fields)]

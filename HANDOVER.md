@@ -1,7 +1,7 @@
 # HANDOVER — 2D/2.5D Animation Engine (spec v3.2)
 
 **Project root**: `Fight animation/animation_engine/`
-**Branch** main. Code HEAD `964068a` (morph/FFD deformation). The code upgrades are committed locally; this Markdown reconciliation is uncommitted, and nothing has been pushed. Current engineering evidence covers the committed character-pack pipeline through multi-rig switching, atlas paging and FFD/morph deformation; no full release gate has certified this tree.
+**Branch** main. Code HEAD `964068a` (morph/FFD deformation). The code and Markdown updates are committed locally, and nothing has been pushed. Current engineering evidence covers the committed character-pack pipeline through multi-rig switching, atlas paging and FFD/morph deformation; no full release gate has certified this tree.
 
 **Current production capability (2026-11-29).** Committed upgrades are `eea4828` pack import/persistence/cels, `466af6f` multi-rig switching and physical depth, `5b8ce90` cel/face velocity history, `0d622fa` deterministic atlas paging, and `964068a` morph/FFD deformation. Full affected project/scene/command/simulation/renderer/export/app suites pass, including real GPU mesh deformation and multi-page artwork export. Workspace all-target compilation passes; remaining work is visual art approval, per-rig face/combat semantics, editor authoring UI, optional per-shot paging, and the full unskipped release gate.
 

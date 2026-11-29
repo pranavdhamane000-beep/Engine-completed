@@ -1,6 +1,6 @@
 ﻿# Program Status — 2D/2.5D Animation Engine
 
-**Current status (2026-11-29; code HEAD `964068a`).** The production character pipeline is implemented, tested and committed through FFD/morph deformation. The code upgrades are committed locally; this Markdown reconciliation is uncommitted, and nothing has been pushed. This is engineering/test evidence, not a new release certification.
+**Current status (2026-11-29; code HEAD `964068a`).** The production character pipeline is implemented, tested and committed through FFD/morph deformation. The code and Markdown updates are committed locally, and nothing has been pushed. This is engineering/test evidence, not a new release certification.
 
 Completed and committed:
 - Character-asset specification, read-only pack validator, deterministic single/all-rig import and asset-first persistence CLI.

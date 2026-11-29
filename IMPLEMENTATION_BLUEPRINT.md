@@ -8,7 +8,7 @@ Task procedures, numbers, tolerances and proposed wire formats remain design dec
 
 Code HEAD is `964068a`. WP23 Tasks 01–28 are committed in `7bc2aca`; the Task 28 five-scene engineering verifier passed at that checkpoint, while all five human reviews and the strict current-tree release gate remain pending. Later committed upgrades are `eea4828` character-pack import/persistence/general cels, `466af6f` multi-rig switching and physical depth, `5b8ce90` cel/face velocity-history invalidation, `0d622fa` deterministic atlas paging, and `964068a` morph/FFD deformation.
 
-Affected project, scene, command, simulation, renderer, export and app suites pass, including real GPU deformation and multi-page artwork export. Remaining production work is real extra-angle/deformation art approval, the two-screen-pixel switch comparison, the `90°`/`135°` ±10% joint-width review, dedicated editor authoring UI, and per-rig face/combat semantics. Per-shot paging and Bezier easing are optional. The code commits are local; this Markdown reconciliation is uncommitted and nothing has been pushed.
+Affected project, scene, command, simulation, renderer, export and app suites pass, including real GPU deformation and multi-page artwork export. Remaining production work is real extra-angle/deformation art approval, the two-screen-pixel switch comparison, the `90°`/`135°` ±10% joint-width review, dedicated editor authoring UI, and per-rig face/combat semantics. Per-shot paging and Bezier easing are optional. The code and Markdown commits are local and nothing has been pushed.
 
 ## Starting baseline (22 November 2026)
 

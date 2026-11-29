@@ -1,6 +1,6 @@
 # Level 3 scenario readiness
 
-The five §44 production scenes pass the engineering verifier at Task 28 checkpoint `7bc2aca`, but all five review records remain `pending_human_review`; production approval is not complete. The A–E fixtures exercise individual engine paths. Current code HEAD `964068a` adds committed character-pack, multi-rig, atlas-paging and morph/FFD capabilities. This Markdown reconciliation is committed locally, and no current-tree release gate has run.
+The five §44 production scenes pass the engineering verifier at Task 28 checkpoint `7bc2aca`, but all five review records remain `pending_human_review`; production approval is not complete. The A–E fixtures exercise individual engine paths. Runtime baseline `964068a` provides committed character-pack, multi-rig, atlas-paging and morph/FFD capabilities, with native in-memory authoring controls layered above it. This Markdown reconciliation is committed locally, and no current-tree release gate has run.
 
 | Required scenario | Current evidence | Remaining production evidence |
 | --- | --- | --- |

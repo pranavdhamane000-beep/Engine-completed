@@ -8,6 +8,7 @@
 //! letterboxing to project aspect, resize/zero-size suspension, and typed
 //! surface error recovery (`Lost`/`Outdated`, `Timeout`, `OutOfMemory`).
 
+use crate::editor_ui::UiRender;
 use anim_assets::ContentHash;
 use anim_core::{Rational, Revision, SceneId};
 use anim_playback::{CameraSampler, PlaybackConfig, PlaybackResult, PlaybackSession};
@@ -71,6 +72,7 @@ struct SurfaceState {
     bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     uniform_buffer: wgpu::Buffer,
+    egui: egui_wgpu::Renderer,
     suspended: bool,
 }
 
@@ -375,6 +377,22 @@ impl Preview {
     /// Render at `target` and blit into the window surface if attached.
     /// Never holds a `SurfaceTexture` across event-loop iterations.
     pub(crate) fn present(&mut self, target: i64) -> Result<PresentOutcome, PresentError> {
+        self.present_internal(target, None)
+    }
+
+    pub(crate) fn present_with_ui(
+        &mut self,
+        target: i64,
+        ui: &UiRender,
+    ) -> Result<PresentOutcome, PresentError> {
+        self.present_internal(target, Some(ui))
+    }
+
+    fn present_internal(
+        &mut self,
+        target: i64,
+        ui: Option<&UiRender>,
+    ) -> Result<PresentOutcome, PresentError> {
         self.render_at(target)?;
 
         let Some(surface) = &mut self.surface else {
@@ -442,10 +460,32 @@ impl Preview {
             ],
         });
 
+        if let Some(ui) = ui {
+            for (id, delta) in &ui.textures.set {
+                surface.egui.update_texture(&self.device, &self.queue, *id, delta);
+            }
+        }
+
         let mut encoder =
             self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("anim_app.present.encoder"),
             });
+        let screen_descriptor = ui.map(|ui| egui_wgpu::ScreenDescriptor {
+            size_in_pixels: [surface.config.width, surface.config.height],
+            pixels_per_point: ui.pixels_per_point,
+        });
+        let user_command_buffers =
+            if let (Some(ui), Some(descriptor)) = (ui, &screen_descriptor) {
+                surface.egui.update_buffers(
+                    &self.device,
+                    &self.queue,
+                    &mut encoder,
+                    &ui.primitives,
+                    descriptor,
+                )
+            } else {
+                Vec::new()
+            };
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("anim_app.present.pass"),
@@ -465,8 +505,18 @@ impl Preview {
             pass.set_pipeline(&surface.pipeline);
             pass.set_bind_group(0, &bind_group, &[]);
             pass.draw(0..4, 0..1);
+            if let (Some(ui), Some(descriptor)) = (ui, &screen_descriptor) {
+                let mut pass = pass.forget_lifetime();
+                surface.egui.render(&mut pass, &ui.primitives, descriptor);
+            }
         }
-        self.queue.submit(Some(encoder.finish()));
+        let encoded = encoder.finish();
+        self.queue.submit(user_command_buffers.into_iter().chain([encoded]));
+        if let Some(ui) = ui {
+            for id in &ui.textures.free {
+                surface.egui.free_texture(id);
+            }
+        }
         frame_tex.present();
         Ok(PresentOutcome::Presented)
     }
@@ -626,6 +676,7 @@ fn create_surface_state(
         bind_group_layout,
         sampler,
         uniform_buffer,
+        egui: egui_wgpu::Renderer::new(device, format, Default::default()),
         suspended: false,
     })
 }

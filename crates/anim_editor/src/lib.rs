@@ -27,7 +27,11 @@ pub use ink::{
     MAX_STROKE_POINTS,
 };
 pub use overlays::{MechanicPreview, PreviewTick};
-pub use panels::{MechanicBrowser, MechanicBrowserEntry, MechanicInspector, ParameterRow};
+pub use panels::{
+    active_rig, deformation_command, rig_choices, rig_key_command, weighted_art_choices,
+    MechanicBrowser, MechanicBrowserEntry, MechanicInspector, ParameterRow, RigChoice,
+    WeightedArtChoice,
+};
 pub use preview_quality::{
     PreviewQuality, PreviewQualityController, QualityScale, EMA_ALPHA,
     OVER_BUDGET_DOWNGRADE_FRAMES, UNDER_BUDGET_FRACTION, UNDER_BUDGET_UPGRADE_FRAMES,

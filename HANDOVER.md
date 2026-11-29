@@ -1,9 +1,9 @@
 # HANDOVER — 2D/2.5D Animation Engine (spec v3.2)
 
 **Project root**: `Fight animation/animation_engine/`
-**Branch** main. Code HEAD `964068a` (morph/FFD deformation). The code and Markdown updates are committed locally, and nothing has been pushed. Current engineering evidence covers the committed character-pack pipeline through multi-rig switching, atlas paging and FFD/morph deformation; no full release gate has certified this tree.
+**Branch** main. Runtime baseline `964068a` (morph/FFD deformation), plus native desktop rig/deformation authoring controls. The code and Markdown updates are committed locally, and nothing has been pushed. Current engineering evidence covers the committed character-pack pipeline through multi-rig switching, atlas paging, FFD/morph deformation and the in-memory editor panel; no full release gate has certified this tree.
 
-**Current production capability (2026-11-29).** Committed upgrades are `eea4828` pack import/persistence/cels, `466af6f` multi-rig switching and physical depth, `5b8ce90` cel/face velocity history, `0d622fa` deterministic atlas paging, and `964068a` morph/FFD deformation. Full affected project/scene/command/simulation/renderer/export/app suites pass, including real GPU mesh deformation and multi-page artwork export. Workspace all-target compilation passes; remaining work is visual art approval, per-rig face/combat semantics, editor authoring UI, optional per-shot paging, and the full unskipped release gate.
+**Current production capability (2026-11-29).** Committed upgrades are `eea4828` pack import/persistence/cels, `466af6f` multi-rig switching and physical depth, `5b8ce90` cel/face velocity history, `0d622fa` deterministic atlas paging, and `964068a` morph/FFD deformation. The desktop app now has a native Character authoring window for rig keys and morph/FFD drafts through the existing command/undo boundary; it is in-memory only. Full affected project/scene/command/simulation/renderer/export/editor/app suites pass, including real GPU mesh deformation, multi-page artwork export and a live panel render. Workspace all-target compilation passes; remaining work is visual art approval, per-rig face/combat semantics, optional per-shot paging, and the full unskipped release gate.
 
 **Historical WP23 phase detail (through 2026-11-26).** The list below is retained as the original task evidence. Its “working tree” and “uncommitted” labels describe that earlier snapshot, not current HEAD. Tasks 05–28 added:
 - Task 05: Pure full-body IK solve (`solve_full_body`, 4 solver kinds)
@@ -129,7 +129,7 @@ and contacts without cues. Headless export passed all 36 active tests (one
 fixture generator ignored). Workspace compilation across all targets,
 formatting, and the Git whitespace check passed.
 
-**Next action:** author and review real multi-angle/deformation assets, add dedicated editor UI and per-rig face/combat semantics, then rerun the five-scene production verifier and full unskipped release gate on the same final committed tree. Product approval still needs the two-screen-pixel rig-switch comparison, the `90°`/`135°` ±10% joint-width check, a manual live-viewport inspection, and completed human review records.
+**Next action:** author and review real multi-angle/deformation assets, define per-rig face/combat semantics, then rerun the five-scene production verifier and full unskipped release gate on the same final committed tree. Product approval still needs the two-screen-pixel rig-switch comparison, the `90°`/`135°` ±10% joint-width check, a manual live-viewport inspection, and completed human review records.
 
 **Release certification:** no current-tree certification is claimed. The E3 certification at `81415aa` remains historical. The latest affected suites and workspace compilation pass, but the full unskipped gate and human visual review remain open.
 

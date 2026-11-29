@@ -19,12 +19,14 @@
 //! seek (`Home`), step (`ArrowLeft`/`ArrowRight`), play/pause (`Space`), and
 //! undo/redo (`Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y`).
 
+mod editor_ui;
 mod preview;
 pub mod settings;
 pub mod win32_ink;
 pub mod window;
 
 use anim_editor::{EditorSession, SnapshotReader, Tool};
+use editor_ui::{EditorUi, UiAction};
 use preview::{PresentError, PresentOutcome};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -86,6 +88,7 @@ struct App {
     session: Option<EditorSession>,
     window: Option<Arc<Window>>,
     preview: Option<preview::Preview>,
+    editor_ui: Option<EditorUi>,
     pending_project: Option<PendingProject>,
     /// Last revision the preview was built from.
     last_revision: Option<anim_core::Revision>,
@@ -119,6 +122,7 @@ impl App {
             session: Some(session),
             window: None,
             preview: None,
+            editor_ui: None,
             pending_project,
             last_revision: Some(revision),
             last_generation: 0,
@@ -133,6 +137,7 @@ impl App {
             session.transport_pause();
         }
         self.preview = None;
+        self.editor_ui = None;
         self.session = None;
         if let Some(w) = self.window.take() {
             w.set_visible(false);
@@ -176,6 +181,7 @@ impl ApplicationHandler for App {
             match event_loop.create_window(attrs) {
                 Ok(w) => {
                     let window = Arc::new(w);
+                    self.editor_ui = Some(EditorUi::new(&window));
                     if let (Some(pending), Some(session)) =
                         (self.pending_project.take(), &self.session)
                     {
@@ -212,10 +218,30 @@ impl ApplicationHandler for App {
         _window_id: WindowId,
         event: WindowEvent,
     ) {
+        let consumed =
+            if let (Some(editor_ui), Some(window)) = (&mut self.editor_ui, &self.window) {
+                let response = editor_ui.on_window_event(window, &event);
+                if response.repaint || response.consumed {
+                    window.request_redraw();
+                }
+                response.consumed
+            } else {
+                false
+            };
+        if consumed
+            && !matches!(
+                event,
+                WindowEvent::RedrawRequested
+                    | WindowEvent::Resized(_)
+                    | WindowEvent::CloseRequested
+                    | WindowEvent::ModifiersChanged { .. }
+            )
+        {
+            return;
+        }
         let action = match event {
             WindowEvent::CloseRequested => self.router.route(AppEvent::CloseRequested),
             WindowEvent::RedrawRequested => {
-                // Sync preview with live document before rendering.
                 self.sync_preview();
 
                 let playing = self
@@ -224,37 +250,85 @@ impl ApplicationHandler for App {
                     .is_some_and(|s| s.current().transport.playing);
                 self.router.set_paused(!playing);
 
-                if let (Some(preview), Some(session), Some(window)) =
-                    (&mut self.preview, &self.session, &self.window)
-                {
+                if let Some(session) = &self.session {
                     let mut frame = session.current().transport.position_frame;
                     if playing {
                         frame += 1;
                         session.transport_seek(frame);
                     }
-                    match preview.present(frame) {
-                        Ok(PresentOutcome::Presented | PresentOutcome::OffscreenOnly) => {
-                            let state_tag = if playing { "Playing" } else { "Paused" };
-                            window.set_title(&format!(
-                                "The Arena — {state_tag} frame {frame} (scene {})",
-                                preview.scene_id()
-                            ));
+                    let ui_update = if let (
+                        Some(session),
+                        Some(window),
+                        Some(editor_ui),
+                        Some(preview),
+                    ) =
+                        (&self.session, &self.window, &mut self.editor_ui, &self.preview)
+                    {
+                        let document = session.document();
+                        Some(editor_ui.update(window, &document, preview.scene_id(), frame))
+                    } else {
+                        None
+                    };
+                    let mut submitted = false;
+                    if let Some(update) = &ui_update {
+                        for action in &update.actions {
+                            let UiAction::Submit { label, commands, clear_draft } = action;
+                            match session.submit_commands(*label, commands.clone()) {
+                                Ok(_) => {
+                                    submitted = true;
+                                    if *clear_draft {
+                                        if let Some(editor_ui) = &mut self.editor_ui {
+                                            editor_ui.clear_draft();
+                                        }
+                                    }
+                                }
+                                Err(error) => {
+                                    if let Some(editor_ui) = &mut self.editor_ui {
+                                        editor_ui.set_error(error.to_string());
+                                    }
+                                }
+                            }
                         }
-                        Ok(PresentOutcome::Reconfigured) => {
+                    }
+                    if submitted {
+                        self.sync_preview();
+                        if let Some(window) = &self.window {
                             window.request_redraw();
                         }
-                        Ok(PresentOutcome::Suspended | PresentOutcome::Timeout) => {}
-                        Err(PresentError::OutOfMemory) => {
-                            eprintln!("GPU surface out of memory, shutting down");
-                            self.shutdown_orderly();
-                            event_loop.exit();
-                            return;
-                        }
-                        Err(PresentError::Other(error)) => {
-                            eprintln!("preview frame {frame}: {error}");
-                            window.set_title(&format!(
-                                "The Arena — Preview failed at frame {frame}"
-                            ));
+                    }
+                    if let (Some(preview), Some(window)) = (&mut self.preview, &self.window)
+                    {
+                        let result = if let Some(update) = &ui_update {
+                            preview.present_with_ui(frame, &update.render)
+                        } else {
+                            preview.present(frame)
+                        };
+                        match result {
+                            Ok(
+                                PresentOutcome::Presented | PresentOutcome::OffscreenOnly,
+                            ) => {
+                                let state_tag = if playing { "Playing" } else { "Paused" };
+                                window.set_title(&format!(
+                                    "The Arena — {state_tag} frame {frame} (scene {})",
+                                    preview.scene_id()
+                                ));
+                            }
+                            Ok(PresentOutcome::Reconfigured) => {
+                                window.request_redraw();
+                            }
+                            Ok(PresentOutcome::Suspended | PresentOutcome::Timeout) => {}
+                            Err(PresentError::OutOfMemory) => {
+                                eprintln!("GPU surface out of memory, shutting down");
+                                self.shutdown_orderly();
+                                event_loop.exit();
+                                return;
+                            }
+                            Err(PresentError::Other(error)) => {
+                                eprintln!("preview frame {frame}: {error}");
+                                window.set_title(&format!(
+                                    "The Arena — Preview failed at frame {frame}"
+                                ));
+                            }
                         }
                     }
                     self.router.route(AppEvent::RedrawRequested)

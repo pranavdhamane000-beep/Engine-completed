@@ -13,7 +13,7 @@ use crate::preview_quality::{PreviewQuality, PreviewQualityController};
 use crate::transport::EditorTransport;
 use crate::{CommandReceipt, CommandSink, EditorSnapshot, SnapshotReader};
 use anim_commands::{Command, CommandEnvelope, CommandError, CommandProcessor};
-use anim_core::{Rational, Revision};
+use anim_core::{CommandId, Rational, Revision};
 use anim_project::{Easing, ProjectDocument, PropertyKey, PropertyValue};
 use std::sync::{Arc, Mutex};
 
@@ -60,8 +60,8 @@ impl EditorSession {
             project_revision: doc.revision,
             transport: transport.snapshot(),
             quality: quality.snapshot(),
-            undo_depth: 0,
-            redo_depth: 0,
+            undo_depth: processor.undo_depth(),
+            redo_depth: processor.redo_depth(),
             last_command_id: None,
             last_transaction_label: None,
         });
@@ -274,6 +274,33 @@ impl EditorSession {
     /// whether a `PlaybackSession` must be rebuilt.
     pub fn playback_generation(&self) -> u64 {
         self.inner.lock().expect("session poisoned").playback_generation
+    }
+
+    /// Submit one atomic panel transaction against the current document revision.
+    pub fn submit_commands(
+        &self,
+        label: impl Into<String>,
+        commands: Vec<Command>,
+    ) -> Result<CommandReceipt, CommandError> {
+        if commands.is_empty() {
+            return Err(CommandError::Validation("command batch must not be empty".into()));
+        }
+        let mut inner = self.inner.lock().expect("session poisoned");
+        let doc = inner.processor.document();
+        let envelope = CommandEnvelope {
+            schema_version: anim_commands::COMMAND_SCHEMA_VERSION,
+            project_id: doc.project_id,
+            command_id: CommandId::new_v4(),
+            expected_scene_revision: doc.revision,
+            transaction_label: label.into(),
+            commands,
+        };
+        let command_id = envelope.command_id;
+        let outcome = inner.processor.apply(envelope)?;
+        inner.last_transaction_label = Some(outcome.transaction_label.clone());
+        inner.playback_generation += 1;
+        Self::publish(&mut inner);
+        Ok(CommandReceipt { command_id, new_revision: outcome.new_revision })
     }
 
     /// Build ONE deterministic envelope from the pending commit spec. The

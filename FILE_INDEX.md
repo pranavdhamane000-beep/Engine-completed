@@ -1,6 +1,6 @@
 # FILE INDEX — 2D/2.5D Animation Engine
 
-Last refreshed: 2026-11-29 (character-pack pipeline, multi-rig switching, atlas paging and FFD/morph deformation; code HEAD `964068a`)
+Last refreshed: 2026-11-29 (character-pack pipeline, multi-rig switching, atlas paging, FFD/morph deformation and native authoring controls; runtime baseline `964068a`)
 Root: Fight animation/animation_engine/
 
 ## TOP-LEVEL
@@ -756,3 +756,10 @@ sections above predate the WP23 face line, so these entries are the delta it lan
 - [Rig catalog](crates/anim_project/src/schema/character_variant.rs), [scene evaluator](crates/anim_scene/src/evaluator.rs), [simulation character stage](crates/anim_sim/src/stages/character.rs) and [render draw list](crates/anim_render/src/draw_list.rs) implement one-actor rig switching, active-only solving and topology/history invalidation.
 - [Atlas paging](crates/anim_render/src/texture.rs) and [render device](crates/anim_render/src/device.rs) implement deterministic pages, per-draw bind-group switching and GPU memory accounting.
 - [Deformation schema](crates/anim_project/src/schema/deformation.rs), [scene resolver](crates/anim_scene/src/deformation.rs), [skinning](crates/anim_render/src/skinning.rs) and `SetSkinDeformation` implement rest-space morph/FFD deformation before weighted skinning with exact undo/redo.
+
+### Native character authoring controls (2026-11-29)
+
+- [Character panel helpers](crates/anim_editor/src/panels/character.rs) provide deterministic rig/weighted-art choices, exact-playhead Step keys and validated deformation commands.
+- [Editor session](crates/anim_editor/src/session.rs) submits atomic panel transactions and initializes undo/redo depth from the processor.
+- [Character authoring window](crates/anim_app/src/editor_ui.rs) renders the native egui panel and keeps deformation drafts local until Apply/Clear.
+- [App event loop](crates/anim_app/src/main.rs) and [surface presentation](crates/anim_app/src/preview.rs) route UI events, redraw consumed input, and render egui after the viewport blit without changing export/offscreen recipes.

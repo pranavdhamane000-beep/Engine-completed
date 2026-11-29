@@ -1,6 +1,6 @@
 # Character Asset Specification
 
-- **Revision:** 2.10
+- **Revision:** 2.11
 - **Date:** 2026-11-29
 - **Engine baseline:** `964068a`
 - **Scope:** Character-pack authoring, validation and export for `animation_engine`. Engine features marked **Missing** or **Partial** in §9 are requirements, not current capabilities.
@@ -358,6 +358,10 @@ Face targets/parts and combat participants on multi-rig actors are rejected unti
 
 **Acceptance covered by regression tests:** exact Step/cut/shot selection; shared actor transform preservation; inactive-art culling; active-only solve; contact clip/reacquisition; gated checkpoint identity; topology/velocity invalidation; active variant attachment; inherited perspective depth independent of painter order; deterministic all-rig import and persistence. A synthetic headless export test compares a two-rig Step switch with a standalone render of the same variant and requires exact pixel equality; forcing the selector to stay on the first rig fails that assertion. The real-art two-screen-pixel standalone comparison remains a visual acceptance task, not a claim made by these technical tests.
 
+### 9.6 Desktop authoring controls — Implemented in memory
+
+The `anim_app` Character authoring window lists character owners, rig choices and weighted artwork. It keys the selected rig at the exact rational playhead with `Step` easing, drafts morph targets and `2×2` FFD lattices locally, validates them against the selected skin, and submits Apply/Clear as one undoable command transaction. Undo/redo and preview revision invalidation use the existing editor session. The panel does not save or reopen documents; persistence remains the command/CLI path.
+
 ### Recommended implementation order
 
 1. **Complete:** read-only validator, pure one-rig importer, persistence CLI, straight-alpha enforcement and the §8 QA gates.
@@ -382,3 +386,4 @@ Face targets/parts and combat participants on multi-rig actors are rejected unti
 * **v2.8 (2026-11-28):** Added persistent morph targets and FFD lattices, exact-time snapshot resolution, pre-skinning CPU/GPU deformation, unchanged UVs/ABI, mesh-history continuity, and undoable authoring commands.
 * **v2.9 (2026-11-29):** Rebased the engine-status header on `964068a` and aligned remaining production evidence with the committed multi-rig, atlas and FFD/morph implementation. No schema or runtime contract changed in this documentation revision.
 * **v2.10 (2026-11-29):** Recorded the synthetic switched-rig standalone pixel-parity test and its no-switch negative control while keeping real-angle art approval explicitly open.
+* **v2.11 (2026-11-29):** Documented the native in-memory Character authoring window, its exact-playhead rig keys and morph/FFD draft/Apply flow, and the unchanged command/undo/export boundaries.

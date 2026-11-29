@@ -350,3 +350,55 @@ fn preview_quality_hysteresis_downgrade_upgrade_reset() {
     assert_eq!(session2.current().quality.over_budget_frames, 0);
     assert_eq!(session2.current().quality.under_budget_frames, 0);
 }
+
+#[test]
+fn panel_command_batch_is_atomic_revisioned_and_undoable() {
+    let doc = ProjectDocument::new(FrameRate::new(24, 1).expect("fps"));
+    let mut processor = CommandProcessor::new(doc);
+    let (scene_id, node_id) = create_scene_and_node(&mut processor);
+    let session = EditorSession::new(processor, 0, 16_666.0, Tool::Disabled);
+    let before_revision = session.revision();
+    let before_generation = session.playback_generation();
+    let before_undo = session.current().undo_depth;
+    let key = anim_project::PropertyKey {
+        time: anim_core::Rational::zero(),
+        value: anim_project::PropertyValue::Float(1.0),
+        easing: anim_project::Easing::Step,
+    };
+    let receipt = session
+        .submit_commands(
+            "character.panel.test",
+            vec![Command::SetNodeProperty {
+                scene_id,
+                node_id,
+                property: "panel.test".into(),
+                key: key.clone(),
+            }],
+        )
+        .expect("submit panel command");
+    assert_eq!(receipt.new_revision.0, before_revision.0 + 1);
+    assert_eq!(session.playback_generation(), before_generation + 1);
+    assert_eq!(session.current().undo_depth, before_undo + 1);
+    assert_eq!(
+        session.current().last_transaction_label.as_deref(),
+        Some("character.panel.test")
+    );
+    let document = session.document();
+    let track = &document.scenes[&scene_id].nodes[&node_id].properties["panel.test"];
+    assert_eq!(track.key_at(&key.time), Some(&key));
+
+    session.undo().expect("undo panel command");
+    let document = session.document();
+    let track = &document.scenes[&scene_id].nodes[&node_id].properties["panel.test"];
+    assert!(track.key_at(&key.time).is_none());
+    session.redo().expect("redo panel command");
+    let document = session.document();
+    let track = &document.scenes[&scene_id].nodes[&node_id].properties["panel.test"];
+    assert_eq!(track.key_at(&key.time), Some(&key));
+
+    let revision = session.revision();
+    let generation = session.playback_generation();
+    assert!(session.submit_commands("empty", vec![]).is_err());
+    assert_eq!(session.revision(), revision);
+    assert_eq!(session.playback_generation(), generation);
+}

@@ -96,6 +96,7 @@ fn valid_nonconsecutive_uuids_passes() {
         pelvis_correction_limit_world: 0.0,
         skins: BTreeMap::new(),
         mechanic: None,
+        face: None,
     };
 
     binding.bones.insert(
@@ -231,6 +232,7 @@ fn missing_bone_parent_fails() {
         pelvis_correction_limit_world: 0.0,
         skins: BTreeMap::new(),
         mechanic: None,
+        face: None,
     };
 
     binding.bones.insert(
@@ -298,6 +300,7 @@ fn cyclic_bone_fails() {
         pelvis_correction_limit_world: 0.0,
         skins: BTreeMap::new(),
         mechanic: None,
+        face: None,
     };
 
     binding.bones.insert(
@@ -376,6 +379,7 @@ fn zero_segment_on_active_chain_fails() {
         pelvis_correction_limit_world: 0.0,
         skins: BTreeMap::new(),
         mechanic: None,
+        face: None,
     };
 
     binding.bones.insert(
@@ -468,6 +472,7 @@ fn duplicate_pivot_ownership_fails() {
         pelvis_correction_limit_world: 0.0,
         skins: BTreeMap::new(),
         mechanic: None,
+        face: None,
     };
     b1.bones.insert(
         shared,
@@ -487,6 +492,7 @@ fn duplicate_pivot_ownership_fails() {
         pelvis_correction_limit_world: 0.0,
         skins: BTreeMap::new(),
         mechanic: None,
+        face: None,
     };
     b2.bones.insert(
         shared,
@@ -548,6 +554,7 @@ fn reversed_target_keys_fails() {
         pelvis_correction_limit_world: 0.0,
         skins: BTreeMap::new(),
         mechanic: None,
+        face: None,
     };
 
     binding.bones.insert(
@@ -667,6 +674,7 @@ fn bad_solver_params_fail() {
         pelvis_correction_limit_world: 0.0,
         skins: BTreeMap::new(),
         mechanic: None,
+        face: None,
     };
 
     binding.bones.insert(
@@ -765,6 +773,7 @@ fn wrong_foot_contact_fails() {
         pelvis_correction_limit_world: 0.0,
         skins: BTreeMap::new(),
         mechanic: None,
+        face: None,
     };
 
     binding.bones.insert(
@@ -925,6 +934,7 @@ fn valid_fixture_saves_and_loads() {
         pelvis_correction_limit_world: 0.0,
         skins: BTreeMap::new(),
         mechanic: None,
+        face: None,
     };
 
     // Rotated root (not at origin, has rotation)
@@ -1077,6 +1087,7 @@ fn skin_fixture() -> (ProjectDocument, SceneId, NodeId, NodeId, NodeId, NodeId, 
         pelvis_correction_limit_world: 0.0,
         skins: BTreeMap::new(),
         mechanic: None,
+        face: None,
     };
     binding.bones.insert(
         root,

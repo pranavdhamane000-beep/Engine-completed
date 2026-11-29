@@ -16,6 +16,10 @@ use anim_project::schema::character::{
 use anim_project::schema::deformation::{
     MorphTargetV1, SkinDeformationV1, SKIN_DEFORMATION_VERSION,
 };
+use anim_project::schema::face_data::{
+    CharacterFaceBindingV1, FacePartBinding, CHARACTER_FACE_BINDING_VERSION,
+};
+use anim_project::schema::face_rig::FaceZone;
 use anim_project::schema::skin::{
     SkinBindingV1, SkinBone, SkinInfluence, SkinVertex, WireMatrix3, SKIN_BINDING_VERSION,
 };
@@ -73,6 +77,7 @@ fn valid_binding(
         pelvis_correction_limit_world: 0.0,
         skins: BTreeMap::new(),
         mechanic: None,
+        face: None,
     };
 
     binding.bones.insert(
@@ -234,6 +239,121 @@ fn set_character_binding_round_trips() {
 
     processor.redo().unwrap();
     assert_eq!(processor.document().scenes[&scene_id], saved_scene);
+}
+
+#[test]
+fn character_face_bindings_dispatch_and_undo_as_one_catalog_transaction() {
+    let mut document = base_doc();
+    let scene_id = SceneId::from_u128(0xF100);
+    let owner = pivot(0x1000);
+    let root = pivot(0x1100);
+    let thigh = pivot(0x1200);
+    let shin = pivot(0x1300);
+    let foot = pivot(0x1400);
+    let art = pivot(0x1401);
+    let root_b = pivot(0x1500);
+    let art_b = pivot(0x1501);
+    let rig_b = Uuid::from_u128(2);
+    let mut sc = scene("character faces");
+    for (id, name, parent) in [
+        (owner, "owner", None),
+        (root, "root", Some(owner)),
+        (thigh, "thigh", Some(root)),
+        (shin, "shin", Some(thigh)),
+        (foot, "foot", Some(shin)),
+        (art, "face_a", Some(foot)),
+        (root_b, "root_b", Some(owner)),
+        (art_b, "face_b", Some(root_b)),
+    ] {
+        sc.nodes.insert(
+            id,
+            NodeData {
+                name: name.into(),
+                parent,
+                asset: None,
+                properties: BTreeMap::new(),
+            },
+        );
+    }
+    let mut default = valid_binding(owner, root, thigh, shin, foot);
+    let rig_a = default.rig_id;
+    default
+        .bindings
+        .insert(art, anim_project::schema::character::ArtBinding { bone: foot });
+    let variant = CharacterBinding {
+        version: CHARACTER_SCHEMA_VERSION,
+        rig_id: rig_b,
+        root: root_b,
+        bones: BTreeMap::from([(
+            root_b,
+            bone(None, rest(0.0, 0.0, 0.0, 0.0), 0.0, WireJointLimit::Fixed, false),
+        )]),
+        sockets: BTreeMap::new(),
+        bindings: BTreeMap::from([(
+            art_b,
+            anim_project::schema::character::ArtBinding { bone: root_b },
+        )]),
+        skins: BTreeMap::new(),
+        chains: BTreeMap::new(),
+        targets: BTreeMap::new(),
+        contacts: BTreeMap::new(),
+        pelvis_correction_limit_world: 0.0,
+        mechanic: None,
+        face: None,
+    };
+    sc.characters.insert(owner, default);
+    sc.character_variants.insert(owner, BTreeMap::from([(rig_b, variant)]));
+    document.scenes.insert(scene_id, sc);
+    let mut processor = CommandProcessor::new(document);
+    let face_a = CharacterFaceBindingV1 {
+        version: CHARACTER_FACE_BINDING_VERSION,
+        target_node: Some(art),
+        parts: vec![FacePartBinding { node: art, mask_bit: 0, zone: FaceZone::Jaw }],
+    };
+    let face_b = CharacterFaceBindingV1 {
+        version: CHARACTER_FACE_BINDING_VERSION,
+        target_node: Some(art_b),
+        parts: vec![FacePartBinding { node: art_b, mask_bit: 0, zone: FaceZone::Jaw }],
+    };
+    let command = |rig_id, binding| {
+        let value = serde_json::json!({
+            "type": "set_character_face_binding",
+            "scene_id": scene_id,
+            "owner": owner,
+            "rig_id": rig_id,
+            "binding": binding,
+        });
+        registry::command_from_value(&value).unwrap()
+    };
+    let envelope = CommandEnvelope::new(
+        &processor.document().clone(),
+        "set character faces",
+        vec![command(rig_a, Some(face_a.clone())), command(rig_b, Some(face_b.clone()))],
+    );
+    processor.apply(envelope).unwrap();
+    let saved = processor.document().scenes[&scene_id].clone();
+    assert_eq!(saved.characters[&owner].face.as_ref(), Some(&face_a));
+    assert_eq!(saved.character_variants[&owner][&rig_b].face.as_ref(), Some(&face_b));
+    processor.undo().unwrap();
+    let cleared = processor.document().scenes[&scene_id].clone();
+    assert!(cleared.characters[&owner].face.is_none());
+    assert!(cleared.character_variants[&owner][&rig_b].face.is_none());
+    processor.redo().unwrap();
+    assert_eq!(processor.document().scenes[&scene_id], saved);
+
+    let revision = processor.document().revision;
+    let depth = processor.undo_depth();
+    assert!(apply(&mut processor, command(Uuid::from_u128(99), Some(face_a))).is_err());
+    assert_eq!(processor.document().revision, revision);
+    assert_eq!(processor.undo_depth(), depth);
+    let invalid = CharacterFaceBindingV1 {
+        version: CHARACTER_FACE_BINDING_VERSION,
+        target_node: Some(root),
+        parts: Vec::new(),
+    };
+    assert!(apply(&mut processor, command(rig_a, Some(invalid))).is_err());
+    assert_eq!(processor.document().revision, revision);
+    assert_eq!(processor.undo_depth(), depth);
 }
 
 #[test]
@@ -922,6 +1042,7 @@ fn set_character_binding_rejects_invalid_bone_parent() {
         pelvis_correction_limit_world: 0.0,
         skins: BTreeMap::new(),
         mechanic: None,
+        face: None,
     };
     binding.bones.insert(
         root,

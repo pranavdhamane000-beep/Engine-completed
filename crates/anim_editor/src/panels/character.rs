@@ -220,6 +220,7 @@ mod tests {
             contacts: BTreeMap::new(),
             pelvis_correction_limit_world: 0.0,
             mechanic: None,
+            face: None,
         };
         scene.characters.insert(owner, binding(root_a, rig_a));
         scene

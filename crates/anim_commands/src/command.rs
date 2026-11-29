@@ -206,6 +206,14 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         binding: Option<anim_project::schema::character::CharacterBinding>,
     },
+    /// Set or remove the face node mapping on one concrete character rig.
+    SetCharacterFaceBinding {
+        scene_id: SceneId,
+        owner: NodeId,
+        rig_id: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        binding: Option<anim_project::schema::face_data::CharacterFaceBindingV1>,
+    },
     /// Set or remove rest-space morph/FFD channels on weighted artwork.
     SetSkinDeformation {
         scene_id: SceneId,
@@ -678,6 +686,7 @@ impl Command {
             Command::SetBlinkEpoch { .. } => "set_blink_epoch",
             // ------------------------------------------------- character (WP23)
             Command::SetCharacterBinding { .. } => "set_character_binding",
+            Command::SetCharacterFaceBinding { .. } => "set_character_face_binding",
             Command::SetSkinDeformation { .. } => "set_skin_deformation",
             Command::SetBoneControl { .. } => "set_bone_control",
             Command::SetIkTarget { .. } => "set_ik_target",
@@ -892,6 +901,15 @@ impl Command {
                     txn,
                     *scene_id,
                     *owner,
+                    binding.clone(),
+                )
+            }
+            Command::SetCharacterFaceBinding { scene_id, owner, rig_id, binding } => {
+                crate::commands::character::set_character_face_binding(
+                    txn,
+                    *scene_id,
+                    *owner,
+                    *rig_id,
                     binding.clone(),
                 )
             }

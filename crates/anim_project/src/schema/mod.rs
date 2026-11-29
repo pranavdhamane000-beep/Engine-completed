@@ -49,8 +49,8 @@ pub use character::{
     CHARACTER_SCHEMA_VERSION,
 };
 pub use character_variant::{
-    art_rig_owners, binding_for_rig, resolve_active_rigs, validate_character_variants,
-    validate_no_face_target_on_variants,
+    art_rig_owners, binding_for_rig, character_face_owner, resolve_active_rigs,
+    validate_character_variants, validate_no_face_target_on_variants,
 };
 pub use combat::{
     CombatData, WireActionRecord, WireAttachState, WireAttackerPoint, WireCapsule2,
@@ -76,7 +76,9 @@ pub use face_blink::{
     blink_event, blink_key, blink_stream_signature, interval_frames, regenerate_blinks,
     BlinkEvent, BlinkKind, BlinkProfile, BLINK_STREAM_DOMAIN, BLINK_STREAM_VERSION,
 };
-pub use face_data::FaceData;
+pub use face_data::{
+    CharacterFaceBindingV1, FaceData, FacePartBinding, CHARACTER_FACE_BINDING_VERSION,
+};
 pub use face_gaze::{GazeFixation, GazeTarget};
 pub use face_override::{
     CelRef, DeformMask, FaceCelBlend, FaceCelLayer, FaceCelLibrary, FaceCelOverride,
@@ -284,7 +286,8 @@ pub fn validate_document(doc: &ProjectDocument) -> Result<(), ProjectError> {
     // WP19 face data invariants (spec §41): a missing rig is allowed, an
     // invalid rig or a non-canonical timeline aborts the load.
     doc.face.validate().map_err(|e| ProjectError::Validation(format!("face: {e}")))?;
-    for scene in doc.scenes.values() {
+    let mut face_owners = std::collections::BTreeSet::new();
+    for (scene_id, scene) in &doc.scenes {
         crate::schema::character_variant::validate_no_face_target_on_variants(
             scene,
             doc.face.target_node,
@@ -295,6 +298,23 @@ pub fn validate_document(doc: &ProjectDocument) -> Result<(), ProjectError> {
                 Some(part.node),
             )?;
         }
+        if let Some(owner) = crate::schema::character_variant::character_face_owner(scene)?
+        {
+            face_owners.insert((*scene_id, owner));
+        }
+    }
+    if face_owners.len() > 1 {
+        return Err(ProjectError::Validation(
+            "the document face stream supports only one character face owner".into(),
+        ));
+    }
+    if !face_owners.is_empty()
+        && (doc.face.target_node.is_some() || !doc.face.parts.is_empty())
+    {
+        return Err(ProjectError::Validation(
+            "global face target/parts cannot be mixed with per-rig character face bindings"
+                .into(),
+        ));
     }
 
     Ok(())

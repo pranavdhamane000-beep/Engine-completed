@@ -568,10 +568,15 @@ fn run_export(
     // Task 24: the production driver type now lives in `anim_playback`, which
     // sits above the solver. `anim_export::FaceOracle` is a re-export of the
     // same trait, so the job field type is unchanged.
-    let face_strict = strict && !document.face.is_empty();
+    let scene_id = *document
+        .scenes
+        .keys()
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("project has no scene"))?;
+    let face = anim_playback::SolverFaceOracle::from_document(&document, scene_id)?;
+    let face_strict = strict && face.is_some();
     let face_oracle: Option<Box<dyn anim_export::FaceOracle>> =
-        anim_playback::SolverFaceOracle::from_face_data(&document.face)?
-            .map(|oracle| Box::new(oracle) as Box<dyn anim_export::FaceOracle>);
+        face.map(|oracle| Box::new(oracle) as Box<dyn anim_export::FaceOracle>);
     let job = anim_export::ExportJob {
         manifest,
         resolved,

@@ -108,6 +108,24 @@ pub fn command_from_value(value: &Value) -> CommandResult<Command> {
                 }
             })
         }
+        "set_character_face_binding" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Payload {
+                scene_id: anim_core::SceneId,
+                owner: anim_core::NodeId,
+                rig_id: Uuid,
+                binding: Option<anim_project::schema::face_data::CharacterFaceBindingV1>,
+            }
+            serde_json::from_value::<Payload>(payload).map(|p| {
+                Command::SetCharacterFaceBinding {
+                    scene_id: p.scene_id,
+                    owner: p.owner,
+                    rig_id: p.rig_id,
+                    binding: p.binding,
+                }
+            })
+        }
         "set_skin_deformation" => {
             #[derive(serde::Deserialize)]
             #[serde(deny_unknown_fields)]

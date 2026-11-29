@@ -86,8 +86,17 @@ pub fn publish_face_cel(
     index: &CelAssetIndex,
     at: FramePos,
 ) -> Result<Option<PublishedCelOverride>, CelOverrideError> {
+    publish_face_cel_to(face, index, face.target_node, at)
+}
+
+pub fn publish_face_cel_to(
+    face: &FaceData,
+    index: &CelAssetIndex,
+    target: Option<NodeId>,
+    at: FramePos,
+) -> Result<Option<PublishedCelOverride>, CelOverrideError> {
     select_covering(&face.overrides, at)?
-        .map(|record| publish_record(face, index, at, record))
+        .map(|record| publish_record(index, target, at, record))
         .transpose()
 }
 
@@ -98,19 +107,28 @@ pub fn publish_keyed_face_cel(
     at: FramePos,
     key: FaceKey,
 ) -> Result<Option<PublishedCelOverride>, CelOverrideError> {
+    publish_keyed_face_cel_to(face, index, face.target_node, at, key)
+}
+
+pub fn publish_keyed_face_cel_to(
+    face: &FaceData,
+    index: &CelAssetIndex,
+    target: Option<NodeId>,
+    at: FramePos,
+    key: FaceKey,
+) -> Result<Option<PublishedCelOverride>, CelOverrideError> {
     select_matching(&face.overrides, at, |record| record.key == key)?
-        .map(|record| publish_record(face, index, at, record))
+        .map(|record| publish_record(index, target, at, record))
         .transpose()
 }
 
 fn publish_record(
-    face: &FaceData,
     index: &CelAssetIndex,
+    target: Option<NodeId>,
     at: FramePos,
     record: &FaceCelOverride,
 ) -> Result<PublishedCelOverride, CelOverrideError> {
-    let target =
-        face.target_node.ok_or(CelOverrideError::NoTargetNode { record: record.id })?;
+    let target = target.ok_or(CelOverrideError::NoTargetNode { record: record.id })?;
     let (asset, kind) = match index.lookup(&record.cel) {
         [] => {
             return Err(CelOverrideError::CelUnresolved {

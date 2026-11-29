@@ -1,17 +1,18 @@
 ﻿# Program Status — 2D/2.5D Animation Engine
 
-**Current status (2026-11-29; runtime baseline `964068a`).** The production character pipeline is implemented, tested and committed through FFD/morph deformation, and the desktop app now has native rig/deformation authoring controls. The code and Markdown updates are committed locally, and nothing has been pushed. This is engineering/test evidence, not a new release certification.
+**Current status (2026-11-29; runtime baseline `964068a`).** The production character pipeline is implemented through FFD/morph deformation, native rig/deformation authoring controls and per-rig face binding. The code and Markdown updates are committed locally, and nothing has been pushed. This is engineering/test evidence, not a new release certification.
 
 Completed and committed:
 - Character-asset specification, read-only pack validator, deterministic single/all-rig import and asset-first persistence CLI.
 - General per-part cel tables with exact Step selection and one-frame velocity-history invalidation on cel/face asset changes.
 - Multi-angle rig variants on one shared actor, selected by Step keys or camera cuts/shots, with inactive-art culling, active-only simulation, contact reacquisition and render topology invalidation.
+- Per-rig face node bindings: the active rig selects one coherent target/parts pair for framing, deform, cel publication and culling while the existing single face/blink stream continues.
 - Inherited `physical_depth` independent of painter-order `z`.
 - Deterministic multi-atlas pages with per-draw bind-group switching, unchanged instance/WGSL ABI and accounted GPU pages.
 - Persistent morph targets and FFD lattices with exact-time snapshot resolution, pre-skinning CPU/GPU deformation, unchanged UVs, triangle-flip refusal and undoable `set_skin_deformation` authoring.
 - Native desktop Character authoring window with rig selection, exact-playhead Step keys, morph/FFD drafts, Apply/Clear, undo/redo and preview invalidation. The panel is in-memory only and does not add Save/reopen.
 
-Affected suites pass: full `anim_project`, `anim_scene`, `anim_commands`, `anim_sim`, `anim_render`, `anim_export`, `anim_editor` and `anim_app`; renderer GPU/post/skin tests; validator 6, persistence CLI 13, export pipeline 37 passed / 1 ignored, rig-pixel 2 (including switched-frame standalone parity), `anim_editor` 133 and `anim_app` 16. Workspace all-target compilation passes. Strict Clippy passes for the changed project/scene/render libraries and new tests; `anim_commands` retains its pre-existing large-enum warning and the weighted-mesh test helper retains its pre-existing `chunks_exact` warning. Task 28's five-scene production-verifier evidence belongs to checkpoint `7bc2aca`, predates these later upgrades, and is not current-tree certification.
+Affected suites pass: **923 tests** across core project/scene/command/simulation/playback (374), renderer (261), headless (139, 1 ignored), editor (133) and app (16). This includes export pipeline 37 active tests, rig-pixel 2 with switched-face standalone parity, all eight render goldens, and unchanged determinism digests. Workspace all-target compilation and formatting pass. Clippy reports only pre-existing warnings (`anim_commands` large-enum, existing test `chunks_exact`/dead-code/type-complexity warnings). Task 28's five-scene production-verifier evidence belongs to checkpoint `7bc2aca`, predates these later upgrades, and is not current-tree certification.
 
 Remaining work is listed in [Remaining work](#remaining-work-2026-11-29). The full unskipped `verify_release.ps1` run and human visual review remain open. The E3 certification below applies only to commit `81415aa`.
 
@@ -168,7 +169,7 @@ This table is retained as the WP23 historical record. Its “uncommitted” labe
 
 1. Author real front/rear/close-up character packs and approve the first switched-rig frame against its standalone reference within two screen pixels.
 2. Author approved morph/FFD bend shapes and verify the `90°`/`135°` ±10% joint-width criterion numerically and by human visual review.
-3. Define per-rig face binding and multi-rig combat reaction mapping. Multi-rig face targets/parts and combat participants are intentionally refused until those semantics exist.
+3. Define multi-rig combat reaction mapping. Combat participants on rig-variant actors remain intentionally refused; per-rig face binding is now implemented.
 4. Rerun the five-scene production verifier and the full unskipped release gate on the same final committed tree. Existing production-verifier evidence belongs to `7bc2aca`, before the later character upgrades.
 5. Complete human visual review and fill `approved_by`/`approved_utc` in all five scene review records. No current-tree release certification is claimed.
 

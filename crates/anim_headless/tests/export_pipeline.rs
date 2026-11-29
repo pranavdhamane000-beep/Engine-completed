@@ -1709,6 +1709,7 @@ fn weighted_mesh_keeps_atlas_uvs_and_painter_order_in_export() {
             ]
             .into(),
             mechanic: None,
+            face: None,
         },
     );
     let scene_id = SceneId::from_u128(16);
@@ -2809,6 +2810,7 @@ fn combat_cue_fixture(root: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
                 pelvis_correction_limit_world: 0.0,
                 skins: BTreeMap::new(),
                 mechanic: None,
+                face: None,
             },
         );
         scene.combat.participants.insert(

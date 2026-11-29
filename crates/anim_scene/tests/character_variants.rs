@@ -62,6 +62,7 @@ fn binding(root: u128, art: u128, rig: u128) -> CharacterBinding {
         contacts: BTreeMap::new(),
         pelvis_correction_limit_world: 0.0,
         mechanic: None,
+        face: None,
     }
 }
 

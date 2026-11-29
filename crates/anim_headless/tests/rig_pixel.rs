@@ -144,6 +144,7 @@ fn rigged_fixture(
         pelvis_correction_limit_world: 0.0,
         skins: BTreeMap::new(),
         mechanic: None,
+        face: None,
     };
     let bone = |parent: Option<u128>, x: f64, len: f64, deform: bool| CharacterBone {
         parent: parent.map(anim_core::NodeId::from_u128),
@@ -197,11 +198,21 @@ fn set_target(root: &Path, x: f64, y: f64) {
 }
 
 fn two_rig_fixture(root: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
-    use anim_core::{FrameRate, NodeId, ProjectId, Rational, SceneId};
+    use anim_core::{FramePos, FrameRate, NodeId, ProjectId, Rational, SceneId};
     use anim_project::property::{PROPERTY_CHARACTER_RIG, PROPERTY_Z};
     use anim_project::schema::character::{
         ArtBinding, BoneRest, CharacterBinding, CharacterBone, WireJointLimit,
         CHARACTER_SCHEMA_VERSION,
+    };
+    use anim_project::schema::face_data::{
+        CharacterFaceBindingV1, FacePartBinding, CHARACTER_FACE_BINDING_VERSION,
+    };
+    use anim_project::schema::face_override::{
+        CelRef, DeformMask, FaceCelBlend, FaceCelLayer, FaceCelOverride, FaceKey,
+        OverrideId,
+    };
+    use anim_project::schema::face_rig::{
+        FaceChannel, FaceChannelId, FaceRig, FaceRigId, FaceZone, FACE_RIG_VERSION,
     };
     use anim_project::{
         Easing, NodeData, ProjectDocument, PropertyKey, PropertyTrack, PropertyValue,
@@ -214,12 +225,17 @@ fn two_rig_fixture(root: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
     );
     add_solid_png(&mut doc, root, 70, [0, 255, 255, 255]);
     add_solid_png(&mut doc, root, 71, [255, 0, 255, 255]);
+    add_solid_png(&mut doc, root, 72, [255, 255, 255, 128]);
+    add_solid_png(&mut doc, root, 73, [0, 255, 0, 255]);
+    add_solid_png(&mut doc, root, 74, [255, 255, 0, 255]);
     let mut scene = SceneData::new("two-angle pixel acceptance");
     let owner = NodeId::from_u128(200);
     let root_a = NodeId::from_u128(210);
     let art_a = NodeId::from_u128(211);
+    let mouth_a = NodeId::from_u128(212);
     let root_b = NodeId::from_u128(220);
     let art_b = NodeId::from_u128(221);
+    let mouth_b = NodeId::from_u128(222);
     let rig_a = uuid::Uuid::from_u128(0xA001);
     let rig_b = uuid::Uuid::from_u128(0xB002);
     let node = |parent: Option<NodeId>, asset: Option<anim_core::AssetId>| NodeData {
@@ -253,33 +269,77 @@ fn two_rig_fixture(root: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
         .insert(PROPERTY_Z.into(), PropertyTrack::new(Some(PropertyValue::Float(1.0))));
     scene.nodes.insert(art_a, art_node_a);
     scene.nodes.insert(art_b, art_node_b);
-    let binding = |root: NodeId, art: NodeId, rig: uuid::Uuid| CharacterBinding {
-        version: CHARACTER_SCHEMA_VERSION,
-        rig_id: rig,
-        root,
-        bones: BTreeMap::from([(
+    scene
+        .nodes
+        .insert(mouth_a, node(Some(root_a), Some(anim_core::AssetId::from_u128(73))));
+    scene
+        .nodes
+        .insert(mouth_b, node(Some(root_b), Some(anim_core::AssetId::from_u128(74))));
+    let binding =
+        |root: NodeId, art: NodeId, mouth: NodeId, rig: uuid::Uuid| CharacterBinding {
+            version: CHARACTER_SCHEMA_VERSION,
+            rig_id: rig,
             root,
-            CharacterBone {
-                parent: None,
-                rest: BoneRest { x: 0.0, y: 0.0, rotation: 0.0, depth: 0.0 },
-                length: 0.0,
-                limit: WireJointLimit::Fixed,
-                deform: false,
-            },
-        )]),
-        sockets: BTreeMap::new(),
-        bindings: BTreeMap::from([(art, ArtBinding { bone: root })]),
-        skins: BTreeMap::new(),
-        chains: BTreeMap::new(),
-        targets: BTreeMap::new(),
-        contacts: BTreeMap::new(),
-        pelvis_correction_limit_world: 0.0,
-        mechanic: None,
-    };
-    scene.characters.insert(owner, binding(root_a, art_a, rig_a));
+            bones: BTreeMap::from([(
+                root,
+                CharacterBone {
+                    parent: None,
+                    rest: BoneRest { x: 0.0, y: 0.0, rotation: 0.0, depth: 0.0 },
+                    length: 0.0,
+                    limit: WireJointLimit::Fixed,
+                    deform: false,
+                },
+            )]),
+            sockets: BTreeMap::new(),
+            bindings: BTreeMap::from([
+                (art, ArtBinding { bone: root }),
+                (mouth, ArtBinding { bone: root }),
+            ]),
+            skins: BTreeMap::new(),
+            chains: BTreeMap::new(),
+            targets: BTreeMap::new(),
+            contacts: BTreeMap::new(),
+            pelvis_correction_limit_world: 0.0,
+            mechanic: None,
+            face: Some(CharacterFaceBindingV1 {
+                version: CHARACTER_FACE_BINDING_VERSION,
+                target_node: Some(art),
+                parts: vec![FacePartBinding {
+                    node: mouth,
+                    mask_bit: 0,
+                    zone: FaceZone::Jaw,
+                }],
+            }),
+        };
+    scene.characters.insert(owner, binding(root_a, art_a, mouth_a, rig_a));
     scene
         .character_variants
-        .insert(owner, BTreeMap::from([(rig_b, binding(root_b, art_b, rig_b))]));
+        .insert(owner, BTreeMap::from([(rig_b, binding(root_b, art_b, mouth_b, rig_b))]));
+    doc.face.rig = Some(FaceRig {
+        id: FaceRigId::from_u64(1),
+        version: FACE_RIG_VERSION,
+        channels: vec![FaceChannel {
+            id: FaceChannelId::from_u8(0),
+            name: "jaw_open".into(),
+            zone: FaceZone::Jaw,
+            mirror: None,
+        }],
+        zones: vec![FaceZone::Jaw],
+        mirrors: vec![],
+    });
+    let key = FaceKey::simple(0, 0, 0);
+    let cel = CelRef("solid72.png".into());
+    doc.face.cels.insert(key, cel.clone());
+    doc.face.overrides.push(FaceCelOverride {
+        id: OverrideId::from_u64(1),
+        range: (FramePos::zero(), FramePos::new(2, Rational::zero()).unwrap()),
+        key,
+        cel,
+        layer: FaceCelLayer::Mouth,
+        blend: FaceCelBlend::Replace,
+        cull_mask: DeformMask::ALL,
+        priority: 0,
+    });
     let scene_id = SceneId::from_u128(0x5202);
     doc.scenes.insert(scene_id, scene);
     let switched = root.join("switched.anim.json");
@@ -291,6 +351,7 @@ fn two_rig_fixture(root: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
     scene.characters.insert(owner, variant);
     scene.nodes.remove(&root_a);
     scene.nodes.remove(&art_a);
+    scene.nodes.remove(&mouth_a);
     scene.nodes.get_mut(&owner).unwrap().properties.remove(PROPERTY_CHARACTER_RIG);
     let standalone = root.join("standalone.anim.json");
     anim_project::save_atomic(&reference, &standalone).unwrap();
@@ -390,7 +451,7 @@ fn solved_rig_transform_moves_bound_artwork_in_pixels() {
 }
 
 #[test]
-fn switched_rig_frame_matches_standalone_reference_pixels() {
+fn switched_rig_face_frame_matches_standalone_reference_pixels() {
     let directory = tempfile::tempdir().unwrap();
     let (switched, standalone) = two_rig_fixture(directory.path());
     let switched_output = directory.path().join("switched.mov");

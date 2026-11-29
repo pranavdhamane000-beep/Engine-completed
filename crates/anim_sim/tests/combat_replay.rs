@@ -94,6 +94,7 @@ fn document() -> ProjectDocument {
             pelvis_correction_limit_world: 0.0,
             skins: BTreeMap::new(),
             mechanic: None,
+            face: None,
         };
         if id == ATTACKER {
             binding.sockets.insert(

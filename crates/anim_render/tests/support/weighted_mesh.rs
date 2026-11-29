@@ -142,6 +142,7 @@ impl Rig {
                 pelvis_correction_limit_world: 0.0,
                 skins,
                 mechanic: None,
+                face: None,
             },
         );
         let scene_id = SceneId::from_u128(26);

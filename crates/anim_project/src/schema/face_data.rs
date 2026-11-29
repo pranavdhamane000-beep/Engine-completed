@@ -37,6 +37,46 @@ pub struct FacePartBinding {
     pub zone: crate::schema::face_rig::FaceZone,
 }
 
+pub const CHARACTER_FACE_BINDING_VERSION: u32 = 1;
+
+/// Node mapping for one concrete character rig. Face performance data remains
+/// document-level; only the target and deform/cull parts follow the active rig.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CharacterFaceBindingV1 {
+    pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_node: Option<anim_core::NodeId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<FacePartBinding>,
+}
+
+impl CharacterFaceBindingV1 {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.version != CHARACTER_FACE_BINDING_VERSION {
+            return Err(format!(
+                "unsupported character face binding version {}",
+                self.version
+            ));
+        }
+        validate_face_parts(&self.parts)
+    }
+}
+
+fn validate_face_parts(parts: &[FacePartBinding]) -> Result<(), String> {
+    let mut nodes = std::collections::BTreeSet::new();
+    let mut bits = std::collections::BTreeSet::new();
+    for part in parts {
+        if part.mask_bit >= 32 {
+            return Err(format!("face part mask bit {} is outside 0..32", part.mask_bit));
+        }
+        if !nodes.insert(part.node) || !bits.insert(part.mask_bit) {
+            return Err("face part nodes and mask bits must be unique".into());
+        }
+    }
+    Ok(())
+}
+
 /// All face data of one project.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FaceData {
@@ -197,19 +237,7 @@ impl FaceData {
     /// rig aborts the load (spec §41 Error handling: a missing rig, an
     /// invalid channel index or a non-canonical row order aborts load).
     pub fn validate(&self) -> Result<(), String> {
-        let mut nodes = std::collections::BTreeSet::new();
-        let mut bits = std::collections::BTreeSet::new();
-        for part in &self.parts {
-            if part.mask_bit >= 32 {
-                return Err(format!(
-                    "face part mask bit {} is outside 0..32",
-                    part.mask_bit
-                ));
-            }
-            if !nodes.insert(part.node) || !bits.insert(part.mask_bit) {
-                return Err("face part nodes and mask bits must be unique".into());
-            }
-        }
+        validate_face_parts(&self.parts)?;
         if let Some(rig) = &self.rig {
             rig.validate()?;
             // The rig's channel count bounds every channel id used by the

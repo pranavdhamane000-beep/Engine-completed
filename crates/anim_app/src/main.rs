@@ -244,10 +244,8 @@ impl ApplicationHandler for App {
             WindowEvent::RedrawRequested => {
                 self.sync_preview();
 
-                let playing = self
-                    .session
-                    .as_ref()
-                    .is_some_and(|s| s.current().transport.playing);
+                let playing =
+                    self.session.as_ref().is_some_and(|s| s.current().transport.playing);
                 self.router.set_paused(!playing);
 
                 if let Some(session) = &self.session {
@@ -358,10 +356,7 @@ impl ApplicationHandler for App {
                     let shift = self.modifiers.shift_key();
 
                     // Undo: Ctrl+Z
-                    if event.logical_key == Key::Character("z".into())
-                        && ctrl
-                        && !shift
-                    {
+                    if event.logical_key == Key::Character("z".into()) && ctrl && !shift {
                         if let Some(session) = &self.session {
                             if let Err(error) = session.undo() {
                                 eprintln!("undo: {error}");
@@ -374,9 +369,7 @@ impl ApplicationHandler for App {
                     }
 
                     // Redo: Ctrl+Shift+Z or Ctrl+Y
-                    if (event.logical_key == Key::Character("z".into())
-                        && ctrl
-                        && shift)
+                    if (event.logical_key == Key::Character("z".into()) && ctrl && shift)
                         || (event.logical_key == Key::Character("y".into()) && ctrl)
                     {
                         if let Some(session) = &self.session {

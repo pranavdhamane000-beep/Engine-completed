@@ -16,8 +16,10 @@ anim_render = { path = "../anim_render" }
 glam.workspace = true
 thiserror.workspace = true
 serde.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
+anim_assets = { path = "../anim_assets" }
 anim_test_support = { path = "../anim_test_support" }
 serde_json.workspace = true
 tempfile.workspace = true

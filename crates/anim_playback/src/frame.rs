@@ -15,10 +15,12 @@
 use crate::camera::{CameraSampler, CameraSession, ViewId};
 use crate::composite::{Transition, WipeShape};
 use crate::error::{PlaybackError, PlaybackResult};
-use crate::face::{resolve_face_cel, FaceFraming, FaceOracle, FaceSolveOutput};
+use crate::face::{resolve_face_cel_to, FaceFraming, FaceOracle, FaceSolveOutput};
 use anim_camera::authored::sample_authored_camera;
 use anim_core::{FramePos, FrameRate, NodeId, Rational, SceneId};
 use anim_project::schema::camera::{ShotTransitionV1, ShotV1, WipeShapeV1};
+use anim_project::schema::character_variant::{binding_for_rig, character_face_owner};
+use anim_project::schema::face_data::FacePartBinding;
 use anim_project::{MarkerKind, ProjectDocument, SceneData};
 use anim_render::camera::CameraView;
 use anim_render::draw_list::{extract_project_frame_for_view, DrawItem, RenderFrame};
@@ -144,8 +146,15 @@ struct PlaybackInputs {
     aspect: Rational,
     config: PlaybackConfig,
     cel_index: anim_scene::face_state::CelAssetIndex,
+    face_owner: Option<NodeId>,
     cut_markers: Vec<FramePos>,
     impacts: std::collections::BTreeMap<SimTick, Vec<anim_sim::state::ContactImpact>>,
+}
+
+#[derive(Debug, Clone)]
+struct FaceNodes {
+    target: Option<NodeId>,
+    parts: Vec<FacePartBinding>,
 }
 
 struct SimCore {
@@ -212,6 +221,8 @@ impl PlaybackSession {
             project.scenes.get(&scene_id).cloned().ok_or_else(|| {
                 PlaybackError::Invalid("playback scene is missing".into())
             })?;
+        let face_owner = character_face_owner(&scene)
+            .map_err(|error| PlaybackError::Invalid(error.to_string()))?;
         let mut context = SimulationContext::build(project.clone(), scene_id, 120, 8)
             .map_err(|error| PlaybackError::Simulation(error.to_string()))?;
         let schedule = context.schedule.clone();
@@ -266,6 +277,7 @@ impl PlaybackSession {
                 aspect,
                 config,
                 cel_index,
+                face_owner,
                 cut_markers,
                 impacts,
             },
@@ -493,6 +505,7 @@ impl PlaybackSession {
                 self.inputs.cut_markers.iter().any(|at| last < *at && *at <= position)
             });
         let previous_tick = SimTick(target.0 - self.ticks_per_frame());
+        let nodes = face_nodes(&self.inputs, &snapshot)?;
         let mut views = Vec::with_capacity(active.views.len());
         for spec in &active.views {
             let mut frame = {
@@ -514,9 +527,10 @@ impl PlaybackSession {
                 anim_render::draw_bones::apply_face_deform(&mut frame, &out.deform)
                     .map_err(|error| PlaybackError::FaceDeform(error.to_string()))?;
             }
-            let cel = resolve_face_cel(
+            let cel = resolve_face_cel_to(
                 &self.inputs.project.face,
                 &self.inputs.cel_index,
+                nodes.target,
                 position,
                 out.is_some(),
                 out,
@@ -527,18 +541,14 @@ impl PlaybackSession {
                     let (replacement, weight) = anim_render::face_draw::face_render_parts(
                         &frame,
                         &cel,
-                        &self.inputs.project.face.parts,
+                        &nodes.parts,
                     )
                     .map_err(|error| PlaybackError::FaceDraw(error.to_string()))?;
                     Some(FaceBlend { replacement, weight })
                 }
                 Some(cel) => {
-                    anim_render::face_draw::apply_face_cel(
-                        &mut frame,
-                        &cel,
-                        &self.inputs.project.face.parts,
-                    )
-                    .map_err(|error| PlaybackError::FaceDraw(error.to_string()))?;
+                    anim_render::face_draw::apply_face_cel(&mut frame, &cel, &nodes.parts)
+                        .map_err(|error| PlaybackError::FaceDraw(error.to_string()))?;
                     None
                 }
                 None => None,
@@ -727,14 +737,19 @@ impl WarmObserver<'_> {
             resolve_views(self.inputs, &self.view.camera, position, snapshot, Some(state))?;
         let primary = primary_view(&active.views);
         let framing = active.views.get(primary).and_then(|view| view.framing);
+        let nodes = face_nodes(self.inputs, snapshot)?;
         let Some(oracle) = self.view.face.as_mut() else {
-            if self.inputs.config.face_strict && !self.inputs.project.face.is_empty() {
+            if self.inputs.config.face_strict
+                && (self.inputs.face_owner.is_some()
+                    || !self.inputs.project.face.is_empty())
+            {
                 return Err(PlaybackError::Invalid(
                     "strict playback requires a face solve oracle".into(),
                 ));
             }
             return Ok(());
         };
+        oracle.set_parts(nodes.parts);
         let primary_id = active.views[primary].view;
         let previous_face = if self.inputs.scene.shot_board.is_empty() {
             // Legacy single-view camera cuts preserve the authored face stream
@@ -1002,13 +1017,35 @@ fn view_for_shot(
     })
 }
 
+fn face_nodes(
+    inputs: &PlaybackInputs,
+    snapshot: &SceneSnapshot,
+) -> PlaybackResult<FaceNodes> {
+    let Some(owner) = inputs.face_owner else {
+        return Ok(FaceNodes {
+            target: inputs.project.face.target_node,
+            parts: inputs.project.face.parts.clone(),
+        });
+    };
+    let binding = if let Some(rig) = snapshot.character_rigs.get(&owner) {
+        binding_for_rig(&inputs.scene, owner, uuid::Uuid::from_u128(*rig))
+    } else {
+        inputs.scene.characters.get(&owner)
+    }
+    .ok_or_else(|| PlaybackError::Invalid("active character face rig is missing".into()))?;
+    let face = binding.face.as_ref().ok_or_else(|| {
+        PlaybackError::Invalid("active character rig has no face binding".into())
+    })?;
+    Ok(FaceNodes { target: face.target_node, parts: face.parts.clone() })
+}
+
 fn face_framing(
     inputs: &PlaybackInputs,
     camera: &CameraView,
     snapshot: &SceneSnapshot,
     sim_state: Option<&anim_sim::state::SimState>,
 ) -> PlaybackResult<Option<FaceFraming>> {
-    let Some(target) = inputs.project.face.target_node else {
+    let Some(target) = face_nodes(inputs, snapshot)?.target else {
         return Ok(None);
     };
     let node = snapshot.nodes.iter().find(|node| node.id == target).ok_or_else(|| {

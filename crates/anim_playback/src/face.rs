@@ -7,11 +7,13 @@
 
 use crate::error::{PlaybackError, PlaybackResult};
 use anim_character::face::stage::FaceSolveStage;
-use anim_core::FramePos;
+use anim_core::{FramePos, SceneId};
+use anim_project::schema::character_variant::character_face_owner;
 use anim_project::schema::face_data::{FaceData, FacePartBinding};
 use anim_project::schema::face_override::FaceKey;
+use anim_project::ProjectDocument;
 use anim_scene::face_state::{
-    publish_face_cel, publish_keyed_face_cel, CelAssetIndex, PublishedCelOverride,
+    publish_face_cel_to, publish_keyed_face_cel_to, CelAssetIndex, PublishedCelOverride,
 };
 
 /// One frame's solver output, reduced to what the gate can act on.
@@ -56,6 +58,7 @@ pub struct FaceFraming {
 
 pub trait FaceOracle {
     fn set_view_lod(&mut self, _lod: Option<u8>) {}
+    fn set_parts(&mut self, _parts: Vec<FacePartBinding>) {}
     /// Solve one frame position. The playback loop calls this for EVERY frame
     /// of the range, not only frames an authored record covers, because the
     /// blink stream is stateful per position.
@@ -104,6 +107,32 @@ impl SolverFaceOracle {
         Ok(Some(Self { stage, parts: data.parts.clone() }))
     }
 
+    pub fn from_document(
+        document: &ProjectDocument,
+        scene_id: SceneId,
+    ) -> PlaybackResult<Option<Self>> {
+        let scene = document
+            .scenes
+            .get(&scene_id)
+            .ok_or_else(|| PlaybackError::Invalid("playback scene is missing".into()))?;
+        let face_owner = character_face_owner(scene)
+            .map_err(|error| PlaybackError::Invalid(error.to_string()))?;
+        if document.face.is_empty() && face_owner.is_none() {
+            return Ok(None);
+        }
+        let stage = FaceSolveStage::from_face_data(&document.face).ok_or_else(|| {
+            PlaybackError::Invalid(
+                "the project carries face data but declares no face rig".into(),
+            )
+        })?;
+        let parts = face_owner
+            .and_then(|owner| scene.characters.get(&owner))
+            .and_then(|binding| binding.face.as_ref())
+            .map(|face| face.parts.clone())
+            .unwrap_or_else(|| document.face.parts.clone());
+        Ok(Some(Self { stage, parts }))
+    }
+
     pub fn parts(&self) -> &[FacePartBinding] {
         &self.parts
     }
@@ -133,6 +162,9 @@ impl SolverFaceOracle {
 impl FaceOracle for SolverFaceOracle {
     fn set_view_lod(&mut self, lod: Option<u8>) {
         self.stage.set_view_lod(lod);
+    }
+    fn set_parts(&mut self, parts: Vec<FacePartBinding>) {
+        self.parts = parts;
     }
     fn solve_at(
         &mut self,
@@ -186,11 +218,23 @@ pub fn resolve_face_cel(
     solved: Option<&FaceSolveOutput>,
     strict: bool,
 ) -> PlaybackResult<Option<PublishedCelOverride>> {
+    resolve_face_cel_to(face, index, face.target_node, at, framed, solved, strict)
+}
+
+pub fn resolve_face_cel_to(
+    face: &FaceData,
+    index: &CelAssetIndex,
+    target: Option<anim_core::NodeId>,
+    at: FramePos,
+    framed: bool,
+    solved: Option<&FaceSolveOutput>,
+    strict: bool,
+) -> PlaybackResult<Option<PublishedCelOverride>> {
     if let (true, Some(out)) = (framed, solved) {
         if out.verdict.lod == FaceVerdict::L0 {
             // Solver selected L0: try the keyed override path first.
             let picked = match out.cel_key {
-                Some(key) => publish_keyed_face_cel(face, index, at, key)
+                Some(key) => publish_keyed_face_cel_to(face, index, target, at, key)
                     .map_err(|error| PlaybackError::FaceDraw(error.to_string()))?,
                 None => None,
             };
@@ -221,7 +265,7 @@ pub fn resolve_face_cel(
 
     // Non-framed path, or framed with LOD > 0 in non-strict mode, or framed L0 with no key in non-strict:
     // check for any authored override covering this frame.
-    let picked = publish_face_cel(face, index, at)
+    let picked = publish_face_cel_to(face, index, target, at)
         .map_err(|error| PlaybackError::FaceDraw(error.to_string()))?;
     if strict {
         if let (Some(cel), Some(out)) = (&picked, solved) {

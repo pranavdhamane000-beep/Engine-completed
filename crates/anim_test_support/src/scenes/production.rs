@@ -231,6 +231,7 @@ fn add_participant_rig(
             pelvis_correction_limit_world: 0.5,
             skins: BTreeMap::new(),
             mechanic: None,
+            face: None,
         },
     );
     scene.combat.participants.insert(

@@ -14,6 +14,10 @@ use anim_project::schema::character::{
 use anim_project::schema::character_variant::{
     active_rig_intervals, resolve_active_rigs, validate_character_variants,
 };
+use anim_project::schema::face_data::{
+    CharacterFaceBindingV1, FacePartBinding, CHARACTER_FACE_BINDING_VERSION,
+};
+use anim_project::schema::face_rig::FaceZone;
 use anim_project::{
     Easing, MarkerKind, NodeData, ProjectDocument, PropertyKey, PropertyTrack,
     PropertyValue, SceneData, SceneMarker,
@@ -61,6 +65,19 @@ fn binding(root: u128, art: u128, rig: u128) -> CharacterBinding {
         contacts: BTreeMap::new(),
         pelvis_correction_limit_world: 0.0,
         mechanic: None,
+        face: None,
+    }
+}
+
+fn face_binding(target: u128) -> CharacterFaceBindingV1 {
+    CharacterFaceBindingV1 {
+        version: CHARACTER_FACE_BINDING_VERSION,
+        target_node: Some(NodeId::from_u128(target)),
+        parts: vec![FacePartBinding {
+            node: NodeId::from_u128(target),
+            mask_bit: 0,
+            zone: FaceZone::Jaw,
+        }],
     }
 }
 
@@ -290,6 +307,141 @@ fn variant_validation_rejects_bad_roots_selectors_overrides_and_face_targets() {
 }
 
 #[test]
+fn per_rig_face_bindings_validate_and_round_trip_without_global_nodes() {
+    let mut doc = document();
+    let scene_id = SceneId::from_u128(0x5CE0);
+    {
+        let scene = doc.scenes.get_mut(&scene_id).unwrap();
+        scene.characters.get_mut(&NodeId::from_u128(OWNER)).unwrap().face =
+            Some(face_binding(ART_A));
+        scene
+            .character_variants
+            .get_mut(&NodeId::from_u128(OWNER))
+            .unwrap()
+            .get_mut(&Uuid::from_u128(RIG_B))
+            .unwrap()
+            .face = Some(face_binding(ART_B));
+    }
+    anim_project::validate_document(&doc).unwrap();
+    let bytes = anim_project::canonical_json(&doc).unwrap();
+    let restored: ProjectDocument = anim_project::parse_document(&bytes).unwrap();
+    assert_eq!(restored, doc);
+    assert!(bytes.windows(6).any(|window| window == b"\"face\""));
+
+    let mut missing_variant = doc.clone();
+    missing_variant
+        .scenes
+        .get_mut(&scene_id)
+        .unwrap()
+        .character_variants
+        .get_mut(&NodeId::from_u128(OWNER))
+        .unwrap()
+        .get_mut(&Uuid::from_u128(RIG_B))
+        .unwrap()
+        .face = None;
+    assert!(anim_project::validate_document(&missing_variant)
+        .unwrap_err()
+        .to_string()
+        .contains("every rig"));
+
+    let mut wrong_root = doc.clone();
+    wrong_root
+        .scenes
+        .get_mut(&scene_id)
+        .unwrap()
+        .characters
+        .get_mut(&NodeId::from_u128(OWNER))
+        .unwrap()
+        .face = Some(face_binding(ART_B));
+    assert!(anim_project::validate_document(&wrong_root)
+        .unwrap_err()
+        .to_string()
+        .contains("not bound artwork"));
+
+    let mut duplicate_bit = doc.clone();
+    let face = duplicate_bit
+        .scenes
+        .get_mut(&scene_id)
+        .unwrap()
+        .characters
+        .get_mut(&NodeId::from_u128(OWNER))
+        .unwrap()
+        .face
+        .as_mut()
+        .unwrap();
+    face.parts.push(FacePartBinding {
+        node: NodeId::from_u128(ROOT_A),
+        mask_bit: 0,
+        zone: FaceZone::Jaw,
+    });
+    assert!(anim_project::validate_document(&duplicate_bit).is_err());
+
+    let mut mixed = doc;
+    mixed
+        .scenes
+        .get_mut(&scene_id)
+        .unwrap()
+        .nodes
+        .insert(NodeId::from_u128(999), node(999, "unrelated", None));
+    mixed.face.target_node = Some(NodeId::from_u128(999));
+    assert!(anim_project::validate_document(&mixed)
+        .unwrap_err()
+        .to_string()
+        .contains("cannot be mixed"));
+}
+
+#[test]
+fn an_explicit_empty_face_binding_is_valid_for_every_rig() {
+    let mut doc = document();
+    let scene = doc.scenes.get_mut(&SceneId::from_u128(0x5CE0)).unwrap();
+    let empty = CharacterFaceBindingV1 {
+        version: CHARACTER_FACE_BINDING_VERSION,
+        target_node: None,
+        parts: Vec::new(),
+    };
+    scene.characters.get_mut(&NodeId::from_u128(OWNER)).unwrap().face = Some(empty.clone());
+    scene
+        .character_variants
+        .get_mut(&NodeId::from_u128(OWNER))
+        .unwrap()
+        .get_mut(&Uuid::from_u128(RIG_B))
+        .unwrap()
+        .face = Some(empty);
+    anim_project::validate_document(&doc).unwrap();
+}
+
+#[test]
+fn only_one_character_can_own_the_document_face_stream() {
+    let mut doc = document();
+    let scene_id = SceneId::from_u128(0x5CE0);
+    {
+        let scene = doc.scenes.get_mut(&scene_id).unwrap();
+        scene.characters.get_mut(&NodeId::from_u128(OWNER)).unwrap().face =
+            Some(face_binding(ART_A));
+        scene
+            .character_variants
+            .get_mut(&NodeId::from_u128(OWNER))
+            .unwrap()
+            .get_mut(&Uuid::from_u128(RIG_B))
+            .unwrap()
+            .face = Some(face_binding(ART_B));
+        let owner = NodeId::from_u128(300);
+        let root = NodeId::from_u128(310);
+        let art = NodeId::from_u128(311);
+        scene.nodes.insert(owner, node(300, "second_actor", None));
+        scene.nodes.insert(root, node(310, "second_root", Some(300)));
+        scene.nodes.insert(art, node(311, "second_art", Some(310)));
+        let mut binding = binding(310, 311, 0xC300);
+        binding.face = Some(face_binding(311));
+        scene.characters.insert(owner, binding);
+    }
+    assert!(anim_project::validate_document(&doc)
+        .unwrap_err()
+        .to_string()
+        .contains("only one character face owner"));
+}
+
+#[test]
 fn additive_fields_remain_absent_from_legacy_json() {
     let doc = document();
     let scene_json = serde_json::to_value(scene(&doc)).unwrap();
@@ -302,6 +454,8 @@ fn additive_fields_remain_absent_from_legacy_json() {
     let legacy_json = serde_json::to_value(scene(&legacy)).unwrap();
     assert!(legacy_json.get("character_variants").is_none());
     assert!(legacy_json["markers"][0].get("rig_override").is_none());
+    let binding = legacy_json["characters"].as_object().unwrap().values().next().unwrap();
+    assert!(binding.get("face").is_none());
 
     let shot = ShotV1 {
         id: Uuid::from_u128(1),

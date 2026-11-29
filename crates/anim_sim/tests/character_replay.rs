@@ -65,6 +65,7 @@ fn test_document() -> ProjectDocument {
         pelvis_correction_limit_world: 0.0,
         skins: BTreeMap::new(),
         mechanic: None,
+        face: None,
     };
     let bone = |parent: Option<u128>, x, y, len| CharacterBone {
         parent: parent.map(NodeId::from_u128),

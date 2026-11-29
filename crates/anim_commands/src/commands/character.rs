@@ -186,6 +186,45 @@ pub fn set_character_binding(
     Ok(Command::SetCharacterBinding { scene_id, owner, binding: previous })
 }
 
+pub fn set_character_face_binding(
+    txn: &mut ProjectDocument,
+    scene_id: SceneId,
+    owner: NodeId,
+    rig_id: Uuid,
+    binding: Option<anim_project::schema::face_data::CharacterFaceBindingV1>,
+) -> Result<Command, CommandError> {
+    let scene = scene_mut(txn, scene_id)?;
+    let is_default =
+        scene.characters.get(&owner).is_some_and(|default| default.rig_id == rig_id);
+    let target = if is_default {
+        scene.characters.get_mut(&owner)
+    } else {
+        scene
+            .character_variants
+            .get_mut(&owner)
+            .and_then(|variants| variants.get_mut(&rig_id))
+    }
+    .ok_or_else(|| {
+        CommandError::Validation(format!(
+            "character {owner} has no rig {rig_id} in scene {scene_id}"
+        ))
+    })?;
+    if let Some(face) = &binding {
+        face.validate().map_err(CommandError::Validation)?;
+        for node in face.target_node.iter().chain(face.parts.iter().map(|part| &part.node))
+        {
+            if !target.bindings.contains_key(node) {
+                return Err(CommandError::Validation(format!(
+                    "face node {node} is not bound artwork on character rig {rig_id}"
+                )));
+            }
+        }
+    }
+    let previous = target.face.take();
+    target.face = binding;
+    Ok(Command::SetCharacterFaceBinding { scene_id, owner, rig_id, binding: previous })
+}
+
 pub fn set_skin_deformation(
     txn: &mut ProjectDocument,
     scene_id: SceneId,

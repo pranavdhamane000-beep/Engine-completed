@@ -16,6 +16,13 @@
 #   * an entry HERE that no longer orphaned fails the gate, so the register must
 #     be pruned and can only shrink deliberately.
 #
+# Measured 2026-11-29 after per-rig face binding with: tools/verify_release.ps1 -DeadSurfaceReport
+#   declared pub items      3109
+#   consumed cross-crate    1564
+#   internal-only           1457
+#   orphans (this file)      88
+# Identity: 1564 + 1457 + 88 = 3109. Orphan-name diff: pruned
+# anim_actions::contact_end and anim_export::stats; added anim_render::load_project_atlas.
 # Measured 2026-11-25 after Task 28 with: tools/verify_release.ps1 -DeadSurfaceReport
 #   declared pub items      3018
 #   consumed cross-crate    1489
@@ -389,7 +396,6 @@
 #   * -2 (anim_camera::set_override, anim_camera::clear_override) after
 #     crates/anim_camera/tests/planner_surface.rs started exercising them - the
 #     first real consumers those two planner APIs ever had.
-anim_actions::contact_end
 anim_actions::contact_phase
 anim_actions::from_name
 anim_actions::is_clean
@@ -453,13 +459,13 @@ anim_export::build_ffprobe_args
 anim_export::frame_done
 anim_export::is_timed_out
 anim_export::mark_error
-anim_export::stats
 anim_export::submit_slot
 anim_export::try_ready
 anim_project::channel_by_name
 anim_project::cues_at
 anim_project::normal_at
 anim_render::bake_vfx_plan
+anim_render::load_project_atlas
 anim_render::readback_source
 anim_render::reload_required_unknown
 anim_scene::ChainWarmup

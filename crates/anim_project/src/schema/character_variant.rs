@@ -66,6 +66,16 @@ pub fn validate_character_variants(scene: &SceneData) -> ProjectResult<()> {
                 }
             }
             validate_selector_track(scene, *owner, default, variants)?;
+            let uses_face = default.face.is_some()
+                || variants.values().any(|binding| binding.face.is_some());
+            if uses_face
+                && (default.face.is_none()
+                    || variants.values().any(|binding| binding.face.is_none()))
+            {
+                return Err(validation(format!(
+                    "character {owner} face binding must be configured for every rig"
+                )));
+            }
         }
     }
     for owner in scene.character_variants.keys() {
@@ -445,6 +455,26 @@ pub fn binding_for_rig(
     })
 }
 
+pub fn character_face_owner(scene: &SceneData) -> ProjectResult<Option<NodeId>> {
+    let mut owners = BTreeSet::new();
+    for (owner, default) in &scene.characters {
+        if default.face.is_some()
+            || scene.character_variants.get(owner).is_some_and(|variants| {
+                variants.values().any(|binding| binding.face.is_some())
+            })
+        {
+            owners.insert(*owner);
+        }
+    }
+    match owners.len() {
+        0 => Ok(None),
+        1 => Ok(owners.into_iter().next()),
+        _ => Err(validation(
+            "the document face stream supports only one character face owner",
+        )),
+    }
+}
+
 pub fn art_rig_owners(scene: &SceneData) -> BTreeMap<NodeId, (NodeId, Uuid)> {
     let mut owners = BTreeMap::new();
     for (owner, binding) in &scene.characters {
@@ -478,7 +508,7 @@ pub fn validate_no_face_target_on_variants(
                     .any(|binding| descends_from(scene, target, binding.root))
             {
                 return Err(validation(format!(
-                    "face target {target} belongs to multi-rig actor {actor}; per-rig face targets are not supported"
+                    "face target {target} belongs to multi-rig actor {actor}; author it on CharacterBinding.face for each rig"
                 )));
             }
         }

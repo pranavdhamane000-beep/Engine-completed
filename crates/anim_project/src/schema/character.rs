@@ -267,6 +267,9 @@ pub struct CharacterBinding {
     /// Art node → bound bone.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub bindings: BTreeMap<NodeId, ArtBinding>,
+    /// Rig-local close-up target and deform/cull parts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face: Option<crate::schema::face_data::CharacterFaceBindingV1>,
     /// Art node → optional weighted mesh. Missing entries remain rigid.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skins: BTreeMap<NodeId, crate::schema::skin::SkinBindingV1>,
@@ -478,6 +481,21 @@ impl CharacterBinding {
                         binding.bone
                     ),
                 ));
+            }
+        }
+
+        if let Some(face) = &self.face {
+            face.validate().map_err(|error| bad(owner, "face", error))?;
+            for node in
+                face.target_node.iter().chain(face.parts.iter().map(|part| &part.node))
+            {
+                if !self.bindings.contains_key(node) {
+                    return Err(bad(
+                        owner,
+                        "face",
+                        format!("face node {node} is not bound artwork on this rig"),
+                    ));
+                }
             }
         }
 

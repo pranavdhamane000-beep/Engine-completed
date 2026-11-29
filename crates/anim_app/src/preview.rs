@@ -686,7 +686,7 @@ fn preview_session(
     scene: SceneId,
     aspect: Rational,
 ) -> PlaybackResult<PlaybackSession> {
-    let face = anim_playback::SolverFaceOracle::from_face_data(&document.face)?
+    let face = anim_playback::SolverFaceOracle::from_document(document, scene)?
         .map(|face| Box::new(face) as Box<dyn anim_playback::FaceOracle>);
     PlaybackSession::new(
         document.clone(),

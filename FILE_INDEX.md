@@ -1,6 +1,6 @@
 # FILE INDEX — 2D/2.5D Animation Engine
 
-Last refreshed: 2026-11-29 (character-pack pipeline, multi-rig switching, atlas paging, FFD/morph deformation and native authoring controls; runtime baseline `964068a`)
+Last refreshed: 2026-11-29 (character-pack pipeline, multi-rig switching, per-rig faces, atlas paging, FFD/morph deformation and native authoring controls; runtime baseline `964068a`)
 Root: Fight animation/animation_engine/
 
 ## TOP-LEVEL
@@ -82,7 +82,7 @@ Directories:
 - `src/schema/deformation.rs` — versioned morph targets and bounded FFD lattices with exact-time channel validation
 - `src/schema/expression_library.rs`
 - `src/schema/face_blink.rs`
-- `src/schema/face_data.rs`
+- `src/schema/face_data.rs` — global face performance/data plus versioned per-rig `CharacterFaceBindingV1` target/parts mappings
 - `src/schema/face_gaze.rs`
 - `src/schema/face_override.rs`
 - `src/schema/face_rig.rs`
@@ -656,7 +656,7 @@ sections above predate the WP23 face line, so these entries are the delta it lan
 - `crates/anim_sim/tests/character_replay.rs` — Task 07: 7 tests covering tick-zero pose, cold/warm-up/seek/checkpoint parity, legacy bytes and solved depth
 - `crates/anim_render/src/draw_bones.rs` — Task 08: `rigid_attachment`, `character_affine_to_mat4`, `apply_character_attachments`; `apply_face_deform`
 - `crates/anim_export/src/execution.rs` — Task 08: applies attachments after `extract_frame_with_camera`, before face deform/cel
-- `crates/anim_headless/tests/rig_pixel.rs` — Task 08 decoded-pixel acceptance plus synthetic two-rig Step-switch parity against a standalone variant render; suppressing the switch fails the exact-pixel assertion
+- `crates/anim_headless/tests/rig_pixel.rs` — Task 08 decoded-pixel acceptance plus synthetic two-rig body/face Step-switch parity against a standalone variant render; suppressing the switch fails the exact-pixel assertion
 - `crates/anim_test_support/src/scenes/clip.rs` — Task 09: `build_character_binding` (15 articulated bones / 26 art bindings, child-directed segment lengths, TwoBone IK chains, ten heel/toe contact spans measured from opaque sole pixels, 384 airborne targets, valid phase-linked bakes); `write_fixture` writes the document and measured manifest
 - `crates/anim_test_support/tests/character_acceptance.rs` — Task 09: 480-tick contact/flight/landing trace, exact review frames, independently recomputed bake digests, and lock/target/binding/pelvis-limit mutation plants
 - `crates/anim_headless/tests/export_pipeline.rs` — Task 09: 120-frame 1080p production export, six decoded review frames, exact frame-86 range mapping, and a binding-removal pixel control
@@ -763,3 +763,11 @@ sections above predate the WP23 face line, so these entries are the delta it lan
 - [Editor session](crates/anim_editor/src/session.rs) submits atomic panel transactions and initializes undo/redo depth from the processor.
 - [Character authoring window](crates/anim_app/src/editor_ui.rs) renders the native egui panel and keeps deformation drafts local until Apply/Clear.
 - [App event loop](crates/anim_app/src/main.rs) and [surface presentation](crates/anim_app/src/preview.rs) route UI events, redraw consumed input, and render egui after the viewport blit without changing export/offscreen recipes.
+
+### Per-rig face binding (2026-11-29)
+
+- [Face data schema](crates/anim_project/src/schema/face_data.rs) defines `CharacterFaceBindingV1`; [character validation](crates/anim_project/src/schema/character.rs) and the [variant catalog](crates/anim_project/src/schema/character_variant.rs) enforce rig-local nodes, complete catalogs and one document face owner.
+- [Face publication](crates/anim_scene/src/face_state.rs) accepts an explicit target while preserving the legacy global-target wrappers.
+- [Playback face oracle](crates/anim_playback/src/face.rs) and [frame assembly](crates/anim_playback/src/frame.rs) select active target/parts for framing, deform, cel and cull on one face stream.
+- `SetCharacterFaceBinding` in [character commands](crates/anim_commands/src/commands/character.rs) provides exact default/variant undo/redo.
+- [Frame parity](crates/anim_playback/tests/frame_parity.rs) and [rig pixels](crates/anim_headless/tests/rig_pixel.rs) prove A→B target/part switching, stream continuity and exported-pixel parity.

@@ -268,6 +268,257 @@ fn transition_views_select_separate_face_lods_on_one_blink_stream() {
 }
 
 #[test]
+fn active_rig_switches_face_target_and_parts_on_one_stream() {
+    use anim_assets::{AssetKind, AssetManifestEntry, ContentHash};
+    use anim_playback::SolverFaceOracle;
+    use anim_project::property::{PROPERTY_CAMERA, PROPERTY_CHARACTER_RIG};
+    use anim_project::schema::character::{
+        ArtBinding, BoneRest, CharacterBinding, CharacterBone, WireJointLimit,
+        CHARACTER_SCHEMA_VERSION,
+    };
+    use anim_project::schema::face_data::{
+        CharacterFaceBindingV1, FacePartBinding, CHARACTER_FACE_BINDING_VERSION,
+    };
+    use anim_project::schema::face_override::{
+        CelRef, DeformMask, FaceCelBlend, FaceCelLayer, FaceCelOverride, FaceKey,
+    };
+    use anim_project::schema::face_rig::{
+        FaceChannel, FaceChannelId, FaceRig, FaceRigId, FaceZone, FACE_RIG_VERSION,
+    };
+    use anim_project::schema::face_timeline::FaceKeyframe;
+    use std::collections::BTreeMap;
+    use uuid::Uuid;
+
+    let mut project = ProjectDocument::new(FrameRate::new(24, 1).unwrap());
+    let scene_id = SceneId::from_u128(0xFACE);
+    let camera = NodeId::from_u128(1);
+    let owner = NodeId::from_u128(10);
+    let root_a = NodeId::from_u128(11);
+    let art_a = NodeId::from_u128(12);
+    let mouth_a = NodeId::from_u128(13);
+    let root_b = NodeId::from_u128(14);
+    let art_b = NodeId::from_u128(15);
+    let mouth_b = NodeId::from_u128(16);
+    let rig_a = Uuid::from_u128(0xA001);
+    let rig_b = Uuid::from_u128(0xB002);
+    let mut scene = SceneData::new("per-rig face");
+    let node = |name: &str, parent: Option<NodeId>, asset: Option<anim_core::AssetId>| {
+        NodeData { name: name.into(), parent, asset, properties: BTreeMap::new() }
+    };
+    let mut camera_node = node("camera", None, None);
+    camera_node.properties.insert(
+        PROPERTY_CAMERA.into(),
+        anim_project::PropertyTrack::new(Some(anim_project::PropertyValue::Bool(true))),
+    );
+    scene.nodes.insert(camera, camera_node);
+    scene.nodes.insert(owner, node("actor", None, None));
+    scene.nodes.insert(root_a, node("root_a", Some(owner), None));
+    scene.nodes.insert(
+        art_a,
+        node("face_a", Some(root_a), Some(anim_core::AssetId::from_u128(100))),
+    );
+    scene.nodes.insert(
+        mouth_a,
+        node("mouth_a", Some(root_a), Some(anim_core::AssetId::from_u128(103))),
+    );
+    scene.nodes.insert(root_b, node("root_b", Some(owner), None));
+    scene.nodes.insert(
+        art_b,
+        node("face_b", Some(root_b), Some(anim_core::AssetId::from_u128(101))),
+    );
+    scene.nodes.insert(
+        mouth_b,
+        node("mouth_b", Some(root_b), Some(anim_core::AssetId::from_u128(104))),
+    );
+    scene.nodes.get_mut(&owner).unwrap().properties.insert(
+        PROPERTY_CHARACTER_RIG.into(),
+        anim_project::PropertyTrack {
+            default: Some(anim_project::PropertyValue::Text(rig_a.to_string())),
+            keys: vec![anim_project::PropertyKey {
+                time: Rational::new(1, 24).unwrap(),
+                value: anim_project::PropertyValue::Text(rig_b.to_string()),
+                easing: Easing::Step,
+            }],
+        },
+    );
+    scene.authored_cameras.insert(
+        camera,
+        AuthoredCamera {
+            projection: ProjectionMode::Orthographic,
+            ortho_height: Rational::new(10, 1).unwrap(),
+            near: 0.5,
+            far: 30.0,
+            close_up: false,
+            keys: vec![CameraKey {
+                at: FramePos::zero(),
+                position: [0.0, 0.0, -5.0],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                roll: 0.0,
+                fov_vertical: Rational::new(45, 1).unwrap(),
+                easing: Easing::Linear,
+            }],
+            movement: None,
+            plan: None,
+        },
+    );
+    let binding = |rig, root, art, mouth| CharacterBinding {
+        version: CHARACTER_SCHEMA_VERSION,
+        rig_id: rig,
+        root,
+        bones: BTreeMap::from([(
+            root,
+            CharacterBone {
+                parent: None,
+                rest: BoneRest { x: 0.0, y: 0.0, rotation: 0.0, depth: 0.0 },
+                length: 0.0,
+                limit: WireJointLimit::Fixed,
+                deform: false,
+            },
+        )]),
+        sockets: BTreeMap::new(),
+        bindings: BTreeMap::from([
+            (art, ArtBinding { bone: root }),
+            (mouth, ArtBinding { bone: root }),
+        ]),
+        skins: BTreeMap::new(),
+        chains: BTreeMap::new(),
+        targets: BTreeMap::new(),
+        contacts: BTreeMap::new(),
+        pelvis_correction_limit_world: 0.0,
+        mechanic: None,
+        face: Some(CharacterFaceBindingV1 {
+            version: CHARACTER_FACE_BINDING_VERSION,
+            target_node: Some(art),
+            parts: vec![FacePartBinding { node: mouth, mask_bit: 0, zone: FaceZone::Jaw }],
+        }),
+    };
+    scene.characters.insert(owner, binding(rig_a, root_a, art_a, mouth_a));
+    scene
+        .character_variants
+        .insert(owner, BTreeMap::from([(rig_b, binding(rig_b, root_b, art_b, mouth_b))]));
+    project.scenes.insert(scene_id, scene);
+    for (id, name) in [
+        (100, "art_a.png"),
+        (101, "art_b.png"),
+        (102, "face.png"),
+        (103, "mouth_a.png"),
+        (104, "mouth_b.png"),
+    ] {
+        project
+            .assets
+            .insert(
+                AssetManifestEntry::new(
+                    anim_core::AssetId::from_u128(id),
+                    ContentHash([id as u8; 32]),
+                    4,
+                    AssetKind::Image,
+                    1,
+                    vec![],
+                    name.into(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+    }
+    project.face.rig = Some(FaceRig {
+        id: FaceRigId::from_u64(1),
+        version: FACE_RIG_VERSION,
+        channels: vec![FaceChannel {
+            id: FaceChannelId::from_u8(0),
+            name: "jaw_open".into(),
+            zone: FaceZone::Jaw,
+            mirror: None,
+        }],
+        zones: vec![FaceZone::Jaw],
+        mirrors: vec![],
+    });
+    project.face.timeline.insert_key(FaceKeyframe {
+        tick: FramePos::zero(),
+        channel: FaceChannelId::from_u8(0),
+        value: 1.0,
+        ease: Easing::Linear,
+    });
+    let key = FaceKey::simple(0, 0, 0);
+    let cel = CelRef("face.png".into());
+    project.face.cels.insert(key, cel.clone());
+    project.face.overrides.push(FaceCelOverride {
+        id: anim_project::schema::face_override::OverrideId::from_u64(1),
+        range: (FramePos::zero(), FramePos::new(2, Rational::zero()).unwrap()),
+        key,
+        cel,
+        layer: FaceCelLayer::Mouth,
+        blend: FaceCelBlend::Replace,
+        cull_mask: DeformMask::ALL,
+        priority: 0,
+    });
+    anim_project::validate_document(&project).unwrap();
+
+    let mut session = PlaybackSession::new(
+        project.clone(),
+        scene_id,
+        project.frame_rate,
+        Rational::new(16, 9).unwrap(),
+        CameraSampler::Shared,
+        Some(Box::new(
+            SolverFaceOracle::from_document(&project, scene_id).unwrap().unwrap(),
+        )),
+        PlaybackConfig::default(),
+    )
+    .unwrap();
+    session.warm_to(0).unwrap();
+    let first = session.assemble(0).unwrap();
+    assert!(first.outgoing.face_lod.is_some());
+    let first_items = first
+        .outgoing
+        .face
+        .as_ref()
+        .map(|face| face.replacement.as_slice())
+        .unwrap_or(first.outgoing.frame.items.as_slice());
+    assert!(first_items.iter().any(|item| {
+        item.entity == art_a && item.asset == Some(anim_core::AssetId::from_u128(102))
+    }));
+    assert!(!first_items.iter().any(|item| item.entity == mouth_a));
+    let before = session.state().face.as_ref().unwrap().clone();
+    session.commit(&first);
+    session.advance_to(1).unwrap();
+    let second = session.assemble(1).unwrap();
+    assert_eq!(second.outgoing.frame.character_rigs[&owner], rig_b.as_u128());
+    let second_items = second
+        .outgoing
+        .face
+        .as_ref()
+        .map(|face| face.replacement.as_slice())
+        .unwrap_or(second.outgoing.frame.items.as_slice());
+    assert!(second_items.iter().any(|item| {
+        item.entity == art_b && item.asset == Some(anim_core::AssetId::from_u128(102))
+    }));
+    assert!(!second_items.iter().any(|item| item.entity == mouth_b));
+    let after = session.state().face.as_ref().unwrap();
+    assert_eq!(after.epoch, before.epoch);
+    assert!(after.draws >= before.draws);
+
+    let mut rigless = project.clone();
+    rigless.face.rig = None;
+    assert!(SolverFaceOracle::from_document(&rigless, scene_id)
+        .err()
+        .expect("missing face rig must fail")
+        .to_string()
+        .contains("no face rig"));
+
+    let mut strict = PlaybackSession::new(
+        project,
+        scene_id,
+        FrameRate::new(24, 1).unwrap(),
+        Rational::new(16, 9).unwrap(),
+        CameraSampler::Shared,
+        None,
+        PlaybackConfig { face_strict: true, ..Default::default() },
+    )
+    .unwrap();
+    assert!(strict.warm_to(0).unwrap_err().to_string().contains("face solve oracle"));
+}
+
+#[test]
 fn planning_reads_future_scene_samples_and_publishes_a_playable_protected_shot() {
     use anim_camera::choreography::{
         ActionAwareCameraPlanner, ChoreographyConfig, OverrideField, OverrideKeyframe,

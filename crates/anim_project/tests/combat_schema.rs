@@ -52,6 +52,7 @@ fn combat_scene() -> SceneData {
         pelvis_correction_limit_world: 0.0,
         skins: BTreeMap::new(),
         mechanic: None,
+        face: None,
     };
     binding.bones.insert(
         root,

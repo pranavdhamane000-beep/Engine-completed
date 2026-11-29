@@ -80,6 +80,7 @@ fn document() -> ProjectDocument {
             contacts: BTreeMap::new(),
             pelvis_correction_limit_world: 0.0,
             mechanic: None,
+            face: None,
         },
     );
     let control = |x: f64| FfdControlV1 { x: number(x), y: number(0.0) };

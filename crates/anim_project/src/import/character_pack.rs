@@ -420,6 +420,7 @@ pub fn import_character_pack(
         contacts: BTreeMap::new(),
         pelvis_correction_limit_world: 0.0,
         mechanic: None,
+        face: None,
     };
     scene.characters.insert(owner_node, binding);
     document.scenes.insert(options.scene_id, scene);

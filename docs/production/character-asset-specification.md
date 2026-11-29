@@ -1,6 +1,6 @@
 # Character Asset Specification
 
-- **Revision:** 2.11
+- **Revision:** 2.12
 - **Date:** 2026-11-29
 - **Engine baseline:** `964068a`
 - **Scope:** Character-pack authoring, validation and export for `animation_engine`. Engine features marked **Missing** or **Partial** in §9 are requirements, not current capabilities.
@@ -354,13 +354,21 @@ Evaluation resolves one pure active-rig map, keeps every pivot available for sim
 
 Rendering compares active rig identities with the previous successful submission and publishes `topology_changed`. A switch disables velocity and previous-mesh history for that frame; the next frame starts from the newly submitted topology. Rigid and skinned attachments use only the active binding. Optional `physical_depth` is inherited separately from painter `z`; snapshot hash extensions `0xD1`/`0xD2` are omitted when unused, preserving legacy snapshot hashes.
 
-Face targets/parts and combat participants on multi-rig actors are rejected until per-rig face binding and combat reaction mapping are defined. The all-rig importer resolves every asset before publication, so the incoming rig has no lazy asset-load gap.
+Combat participants on multi-rig actors remain refused until combat reaction mapping is defined. The all-rig importer resolves every asset before publication, so the incoming rig has no lazy asset-load gap; explicit pack-side face metadata remains a separate extension.
 
 **Acceptance covered by regression tests:** exact Step/cut/shot selection; shared actor transform preservation; inactive-art culling; active-only solve; contact clip/reacquisition; gated checkpoint identity; topology/velocity invalidation; active variant attachment; inherited perspective depth independent of painter order; deterministic all-rig import and persistence. A synthetic headless export test compares a two-rig Step switch with a standalone render of the same variant and requires exact pixel equality; forcing the selector to stay on the first rig fails that assertion. The real-art two-screen-pixel standalone comparison remains a visual acceptance task, not a claim made by these technical tests.
 
 ### 9.6 Desktop authoring controls — Implemented in memory
 
 The `anim_app` Character authoring window lists character owners, rig choices and weighted artwork. It keys the selected rig at the exact rational playhead with `Step` easing, drafts morph targets and `2×2` FFD lattices locally, validates them against the selected skin, and submits Apply/Clear as one undoable command transaction. Undo/redo and preview revision invalidation use the existing editor session. The panel does not save or reopen documents; persistence remains the command/CLI path.
+
+### 9.7 Per-rig face binding — Implemented
+
+Each `CharacterBinding` MAY carry an omitted-when-unused `CharacterFaceBindingV1` with its own close-up `target_node` and deform/cull `parts`. Face performance, timeline, cel library and override records remain document-level. If any rig of a multi-rig actor declares a face binding, every rig MUST declare one; `Some(empty)` explicitly means that angle has no face nodes. Target and part nodes MUST be bound artwork on that same rig, mask bits/nodes are unique within one rig, and the same bit MAY map to different nodes on different rigs. Only one character face owner is allowed per document, and global `FaceData.target_node`/`parts` cannot be mixed with per-rig bindings.
+
+The active rig map selects one coherent `{target, parts}` pair for camera framing, deform planning, cel publication and culling. The existing single face oracle and blink stream continue across A→B→A switches; no snapshot or checkpoint extension is added. `SetCharacterFaceBinding` supports default and variant rigs with exact undo/redo, and catalog-wide edits are submitted atomically. Global `CelRef` lookup and collision refusal are unchanged, so different close-up artwork per rig still needs rig-qualified cel identity.
+
+**Acceptance covered by regression tests:** legacy binding JSON omits `face`; per-rig round-trip and source-exclusivity refusals; complete-catalog and wrong-rig checks; one-owner enforcement; atomic default/variant command undo; playback target/part switching on one stream; strict missing-oracle and missing-rig refusals; and a real exported-pixel switched-face/standalone-reference comparison. Forcing the default face mapping on every frame makes the switched-frame test fail.
 
 ### Recommended implementation order
 
@@ -369,6 +377,8 @@ The `anim_app` Character authoring window lists character owners, rig choices an
 3. **Complete:** multi-angle rig switching and layer/depth separation.
 4. **Complete:** deterministic atlas paging with multiple bindings.
 5. **Complete:** rest-space FFD/morph deformation; optional Bezier shaping remains.
+6. **Complete:** per-rig face target/parts on one face stream; multi-rig combat and rig-qualified close-up cel identity remain.
+7. **Complete in memory:** native rig/deformation authoring controls; project Save/reopen remains outside the panel.
 
 ---
 
@@ -387,3 +397,4 @@ The `anim_app` Character authoring window lists character owners, rig choices an
 * **v2.9 (2026-11-29):** Rebased the engine-status header on `964068a` and aligned remaining production evidence with the committed multi-rig, atlas and FFD/morph implementation. No schema or runtime contract changed in this documentation revision.
 * **v2.10 (2026-11-29):** Recorded the synthetic switched-rig standalone pixel-parity test and its no-switch negative control while keeping real-angle art approval explicitly open.
 * **v2.11 (2026-11-29):** Documented the native in-memory Character authoring window, its exact-playhead rig keys and morph/FFD draft/Apply flow, and the unchanged command/undo/export boundaries.
+* **v2.12 (2026-11-29):** Added per-rig face node bindings, active-target/part resolution on one face stream, atomic authoring commands, validation rules, and playback/export pixel acceptance. Multi-rig combat and rig-qualified close-up cel identity remain open.

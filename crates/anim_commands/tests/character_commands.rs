@@ -7,7 +7,7 @@
 
 use anim_commands::envelope::CommandEnvelope;
 use anim_commands::{registry, CommandProcessor};
-use anim_core::{FramePos, FrameRate, NodeId, Rational, SceneId};
+use anim_core::{AssetId, FramePos, FrameRate, NodeId, Rational, SceneId};
 use anim_project::schema::character::{
     CharacterBinding, CharacterBone, ContactPin, ContactSpan, IkChainSpec, IkTargetKey,
     SocketLocal, SocketSpec, WireJointLimit, WirePoleSource, WireSocketKind,
@@ -19,6 +19,7 @@ use anim_project::schema::deformation::{
 use anim_project::schema::face_data::{
     CharacterFaceBindingV1, FacePartBinding, CHARACTER_FACE_BINDING_VERSION,
 };
+use anim_project::schema::face_override::CelRef;
 use anim_project::schema::face_rig::FaceZone;
 use anim_project::schema::skin::{
     SkinBindingV1, SkinBone, SkinInfluence, SkinVertex, WireMatrix3, SKIN_BINDING_VERSION,
@@ -304,16 +305,36 @@ fn character_face_bindings_dispatch_and_undo_as_one_catalog_transaction() {
     sc.characters.insert(owner, default);
     sc.character_variants.insert(owner, BTreeMap::from([(rig_b, variant)]));
     document.scenes.insert(scene_id, sc);
+    for id in [10, 11] {
+        document
+            .assets
+            .insert(
+                anim_assets::AssetManifestEntry::new(
+                    AssetId::from_u128(id.into()),
+                    anim_assets::ContentHash([id; 32]),
+                    4,
+                    anim_assets::AssetKind::Image,
+                    1,
+                    vec![],
+                    "smile.png".into(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+    }
     let mut processor = CommandProcessor::new(document);
+    let cel = CelRef("smile".into());
     let face_a = CharacterFaceBindingV1 {
         version: CHARACTER_FACE_BINDING_VERSION,
         target_node: Some(art),
         parts: vec![FacePartBinding { node: art, mask_bit: 0, zone: FaceZone::Jaw }],
+        cel_assets: BTreeMap::from([(cel.clone(), AssetId::from_u128(10))]),
     };
     let face_b = CharacterFaceBindingV1 {
         version: CHARACTER_FACE_BINDING_VERSION,
         target_node: Some(art_b),
         parts: vec![FacePartBinding { node: art_b, mask_bit: 0, zone: FaceZone::Jaw }],
+        cel_assets: BTreeMap::from([(cel, AssetId::from_u128(11))]),
     };
     let command = |rig_id, binding| {
         let value = serde_json::json!({
@@ -350,8 +371,16 @@ fn character_face_bindings_dispatch_and_undo_as_one_catalog_transaction() {
         version: CHARACTER_FACE_BINDING_VERSION,
         target_node: Some(root),
         parts: Vec::new(),
+        cel_assets: BTreeMap::new(),
     };
     assert!(apply(&mut processor, command(rig_a, Some(invalid))).is_err());
+    assert_eq!(processor.document().revision, revision);
+    assert_eq!(processor.undo_depth(), depth);
+    let mut missing_asset = face_b;
+    *missing_asset.cel_assets.values_mut().next().unwrap() = AssetId::from_u128(99);
+    let error = apply(&mut processor, command(rig_b, Some(missing_asset))).unwrap_err();
+    assert!(error.to_string().contains("requires an image asset"));
+    assert_eq!(processor.document().scenes[&scene_id], saved);
     assert_eq!(processor.document().revision, revision);
     assert_eq!(processor.undo_depth(), depth);
 }

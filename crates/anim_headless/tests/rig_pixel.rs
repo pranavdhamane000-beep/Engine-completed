@@ -228,6 +228,7 @@ fn two_rig_fixture(root: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
     add_solid_png(&mut doc, root, 72, [255, 255, 255, 128]);
     add_solid_png(&mut doc, root, 73, [0, 255, 0, 255]);
     add_solid_png(&mut doc, root, 74, [255, 255, 0, 255]);
+    add_solid_png(&mut doc, root, 75, [255, 0, 0, 128]);
     let mut scene = SceneData::new("two-angle pixel acceptance");
     let owner = NodeId::from_u128(200);
     let root_a = NodeId::from_u128(210);
@@ -275,8 +276,9 @@ fn two_rig_fixture(root: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
     scene
         .nodes
         .insert(mouth_b, node(Some(root_b), Some(anim_core::AssetId::from_u128(74))));
-    let binding =
-        |root: NodeId, art: NodeId, mouth: NodeId, rig: uuid::Uuid| CharacterBinding {
+    let cel = CelRef("solid72.png".into());
+    let binding = |root: NodeId, art: NodeId, mouth: NodeId, rig: uuid::Uuid, cel_asset| {
+        CharacterBinding {
             version: CHARACTER_SCHEMA_VERSION,
             rig_id: rig,
             root,
@@ -309,12 +311,18 @@ fn two_rig_fixture(root: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
                     mask_bit: 0,
                     zone: FaceZone::Jaw,
                 }],
+                cel_assets: BTreeMap::from([(
+                    cel.clone(),
+                    anim_core::AssetId::from_u128(cel_asset),
+                )]),
             }),
-        };
-    scene.characters.insert(owner, binding(root_a, art_a, mouth_a, rig_a));
-    scene
-        .character_variants
-        .insert(owner, BTreeMap::from([(rig_b, binding(root_b, art_b, mouth_b, rig_b))]));
+        }
+    };
+    scene.characters.insert(owner, binding(root_a, art_a, mouth_a, rig_a, 72));
+    scene.character_variants.insert(
+        owner,
+        BTreeMap::from([(rig_b, binding(root_b, art_b, mouth_b, rig_b, 75))]),
+    );
     doc.face.rig = Some(FaceRig {
         id: FaceRigId::from_u64(1),
         version: FACE_RIG_VERSION,
@@ -328,7 +336,6 @@ fn two_rig_fixture(root: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
         mirrors: vec![],
     });
     let key = FaceKey::simple(0, 0, 0);
-    let cel = CelRef("solid72.png".into());
     doc.face.cels.insert(key, cel.clone());
     doc.face.overrides.push(FaceCelOverride {
         id: OverrideId::from_u64(1),
@@ -347,12 +354,19 @@ fn two_rig_fixture(root: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
 
     let mut reference = doc.clone();
     let scene = reference.scenes.get_mut(&scene_id).unwrap();
-    let variant = scene.character_variants.remove(&owner).unwrap().remove(&rig_b).unwrap();
+    let mut variant =
+        scene.character_variants.remove(&owner).unwrap().remove(&rig_b).unwrap();
+    variant.face.as_mut().unwrap().cel_assets.clear();
     scene.characters.insert(owner, variant);
     scene.nodes.remove(&root_a);
     scene.nodes.remove(&art_a);
     scene.nodes.remove(&mouth_a);
     scene.nodes.get_mut(&owner).unwrap().properties.remove(PROPERTY_CHARACTER_RIG);
+    // Resolve the standalone control by its distinct manifest name so the
+    // reference stays independent of the rig-qualified lookup under test.
+    let standalone_cel = CelRef("solid75.png".into());
+    reference.face.cels.insert(key, standalone_cel.clone());
+    reference.face.overrides[0].cel = standalone_cel;
     let standalone = root.join("standalone.anim.json");
     anim_project::save_atomic(&reference, &standalone).unwrap();
     (switched, standalone)

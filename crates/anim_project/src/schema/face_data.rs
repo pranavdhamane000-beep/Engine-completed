@@ -11,10 +11,11 @@ use crate::schema::dialogue::DialogueScript;
 use crate::schema::expression_library::{ExpressionLibrary, ExpressionPresetId};
 use crate::schema::face_blink::{BlinkEvent, BlinkProfile};
 use crate::schema::face_gaze::GazeFixation;
-use crate::schema::face_override::{FaceCelLibrary, FaceCelOverride};
+use crate::schema::face_override::{CelRef, FaceCelLibrary, FaceCelOverride};
 use crate::schema::face_rig::FaceRig;
 use crate::schema::face_timeline::FaceTimeline;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 fn is_zero_u32(v: &u32) -> bool {
     *v == 0
@@ -39,8 +40,8 @@ pub struct FacePartBinding {
 
 pub const CHARACTER_FACE_BINDING_VERSION: u32 = 1;
 
-/// Node mapping for one concrete character rig. Face performance data remains
-/// document-level; only the target and deform/cull parts follow the active rig.
+/// Artwork binding for one concrete character rig. Face performance remains
+/// document-level; the target, deform/cull parts and cel assets follow the rig.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CharacterFaceBindingV1 {
@@ -49,6 +50,9 @@ pub struct CharacterFaceBindingV1 {
     pub target_node: Option<anim_core::NodeId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<FacePartBinding>,
+    /// Logical close-up cel to image asset. Empty uses the legacy manifest name lookup.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub cel_assets: BTreeMap<CelRef, anim_core::AssetId>,
 }
 
 impl CharacterFaceBindingV1 {
@@ -59,7 +63,14 @@ impl CharacterFaceBindingV1 {
                 self.version
             ));
         }
-        validate_face_parts(&self.parts)
+        validate_face_parts(&self.parts)?;
+        if !self.cel_assets.is_empty() && self.target_node.is_none() {
+            return Err("character face cel assets require a target node".into());
+        }
+        if self.cel_assets.keys().any(|cel| cel.0.trim().is_empty()) {
+            return Err("character face cel references must not be blank".into());
+        }
+        Ok(())
     }
 }
 

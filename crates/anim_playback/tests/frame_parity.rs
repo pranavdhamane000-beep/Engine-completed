@@ -268,7 +268,7 @@ fn transition_views_select_separate_face_lods_on_one_blink_stream() {
 }
 
 #[test]
-fn active_rig_switches_face_target_and_parts_on_one_stream() {
+fn active_rig_switches_face_target_parts_and_cel_on_one_stream() {
     use anim_assets::{AssetKind, AssetManifestEntry, ContentHash};
     use anim_playback::SolverFaceOracle;
     use anim_project::property::{PROPERTY_CAMERA, PROPERTY_CHARACTER_RIG};
@@ -361,7 +361,8 @@ fn active_rig_switches_face_target_and_parts_on_one_stream() {
             plan: None,
         },
     );
-    let binding = |rig, root, art, mouth| CharacterBinding {
+    let cel = CelRef("face.png".into());
+    let binding = |rig, root, art, mouth, cel_asset| CharacterBinding {
         version: CHARACTER_SCHEMA_VERSION,
         rig_id: rig,
         root,
@@ -390,12 +391,17 @@ fn active_rig_switches_face_target_and_parts_on_one_stream() {
             version: CHARACTER_FACE_BINDING_VERSION,
             target_node: Some(art),
             parts: vec![FacePartBinding { node: mouth, mask_bit: 0, zone: FaceZone::Jaw }],
+            cel_assets: BTreeMap::from([(
+                cel.clone(),
+                anim_core::AssetId::from_u128(cel_asset),
+            )]),
         }),
     };
-    scene.characters.insert(owner, binding(rig_a, root_a, art_a, mouth_a));
-    scene
-        .character_variants
-        .insert(owner, BTreeMap::from([(rig_b, binding(rig_b, root_b, art_b, mouth_b))]));
+    scene.characters.insert(owner, binding(rig_a, root_a, art_a, mouth_a, 102));
+    scene.character_variants.insert(
+        owner,
+        BTreeMap::from([(rig_b, binding(rig_b, root_b, art_b, mouth_b, 105))]),
+    );
     project.scenes.insert(scene_id, scene);
     for (id, name) in [
         (100, "art_a.png"),
@@ -403,6 +409,7 @@ fn active_rig_switches_face_target_and_parts_on_one_stream() {
         (102, "face.png"),
         (103, "mouth_a.png"),
         (104, "mouth_b.png"),
+        (105, "face.png"),
     ] {
         project
             .assets
@@ -439,7 +446,6 @@ fn active_rig_switches_face_target_and_parts_on_one_stream() {
         ease: Easing::Linear,
     });
     let key = FaceKey::simple(0, 0, 0);
-    let cel = CelRef("face.png".into());
     project.face.cels.insert(key, cel.clone());
     project.face.overrides.push(FaceCelOverride {
         id: anim_project::schema::face_override::OverrideId::from_u64(1),
@@ -490,7 +496,7 @@ fn active_rig_switches_face_target_and_parts_on_one_stream() {
         .map(|face| face.replacement.as_slice())
         .unwrap_or(second.outgoing.frame.items.as_slice());
     assert!(second_items.iter().any(|item| {
-        item.entity == art_b && item.asset == Some(anim_core::AssetId::from_u128(102))
+        item.entity == art_b && item.asset == Some(anim_core::AssetId::from_u128(105))
     }));
     assert!(!second_items.iter().any(|item| item.entity == mouth_b));
     let after = session.state().face.as_ref().unwrap();

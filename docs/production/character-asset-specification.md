@@ -367,7 +367,9 @@ The `anim_app` Character authoring window lists character owners, rig choices an
 
 Each `CharacterBinding` MAY carry an omitted-when-unused `CharacterFaceBindingV1` with its own close-up `target_node` and deform/cull `parts`. Face performance, timeline, cel library and override records remain document-level. If any rig of a multi-rig actor declares a face binding, every rig MUST declare one; `Some(empty)` explicitly means that angle has no face nodes. Target and part nodes MUST be bound artwork on that same rig, mask bits/nodes are unique within one rig, and the same bit MAY map to different nodes on different rigs. Only one character face owner is allowed per document, and global `FaceData.target_node`/`parts` cannot be mixed with per-rig bindings.
 
-The active rig map selects one coherent `{target, parts}` pair for camera framing, deform planning, cel publication and culling. The existing single face oracle and blink stream continue across A→B→A switches; no snapshot or checkpoint extension is added. `SetCharacterFaceBinding` supports default and variant rigs with exact undo/redo, and catalog-wide edits are submitted atomically. Global `CelRef` lookup and collision refusal are unchanged, so different close-up artwork per rig still needs rig-qualified cel identity.
+The active rig selects its target, parts and cel assets together for camera framing, deformation, cel publication and culling. The face oracle and blink stream continue across A→B→A switches. `SetCharacterFaceBinding` supports default and variant rigs with exact undo and redo, and catalog-wide edits are submitted atomically.
+
+Each face binding can map logical `CelRef` names to manifest image IDs in `cel_assets`. For example, the front and rear rigs can both map `smile` to their own image while using the same authored face key, timing, layer, fade and cull mask. Display names may match across those images because the configured map resolves by ID. The document validator requires a drawable target and a manifest image for every entry. Once a rig has entries, a selected cel missing from that map produces an error. Bindings with an empty map retain the legacy manifest display-name lookup and collision check, and omit `cel_assets` from saved JSON.
 
 **Acceptance covered by regression tests:** legacy binding JSON omits `face`; per-rig round-trip and source-exclusivity refusals; complete-catalog and wrong-rig checks; one-owner enforcement; atomic default/variant command undo; playback target/part switching on one stream; strict missing-oracle and missing-rig refusals; and a real exported-pixel switched-face/standalone-reference comparison. Forcing the default face mapping on every frame makes the switched-frame test fail.
 
@@ -388,7 +390,7 @@ The active rig map resolves logical IDs on every simulation tick before grip att
 3. **Complete:** multi-angle rig switching and layer/depth separation.
 4. **Complete:** deterministic atlas paging with multiple bindings.
 5. **Complete:** rest-space FFD/morph deformation; optional Bezier shaping remains.
-6. **Complete:** per-rig face target/parts on one face stream and global combat timing with active-rig socket/bone mappings; rig-qualified close-up cel identity remains.
+6. **Complete:** per-rig face target, parts and close-up cel assets on one face stream, plus global combat timing with active-rig socket and bone mappings.
 7. **Complete in memory:** native rig/deformation authoring controls; project Save/reopen remains outside the panel.
 
 ---
@@ -410,3 +412,4 @@ The active rig map resolves logical IDs on every simulation tick before grip att
 * **v2.11 (2026-11-29):** Documented the native in-memory Character authoring window, its exact-playhead rig keys and morph/FFD draft/Apply flow, and the unchanged command/undo/export boundaries.
 * **v2.12 (2026-11-29):** Added per-rig face node bindings, active-target/part resolution on one face stream, atomic authoring commands, validation rules, and playback/export pixel acceptance. Multi-rig combat and rig-qualified close-up cel identity remain open.
 * **v2.13 (2026-11-29):** Added complete per-rig combat socket/bone catalogs, participant-scoped logical IDs, non-participant character safety, active-rig attachment/reaction/contact resolution, atomic exact undo, stable global combat identity across switches, and schema/simulation/export acceptance. Rig-qualified close-up cel identity remains open.
+* **v2.14 (2026-11-30):** Added optional per-rig close-up cel maps so one authored face override can use angle-specific manifest images.

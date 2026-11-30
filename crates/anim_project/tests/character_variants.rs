@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use anim_core::{FramePos, FrameRate, NodeId, ProjectId, Rational, SceneId};
+use anim_core::{AssetId, FramePos, FrameRate, NodeId, ProjectId, Rational, SceneId};
 use anim_project::property::{
     PROPERTY_CAMERA, PROPERTY_CHARACTER_RIG, PROPERTY_TRANSLATION_X,
 };
@@ -17,6 +17,7 @@ use anim_project::schema::character_variant::{
 use anim_project::schema::face_data::{
     CharacterFaceBindingV1, FacePartBinding, CHARACTER_FACE_BINDING_VERSION,
 };
+use anim_project::schema::face_override::CelRef;
 use anim_project::schema::face_rig::FaceZone;
 use anim_project::{
     Easing, MarkerKind, NodeData, ProjectDocument, PropertyKey, PropertyTrack,
@@ -78,6 +79,7 @@ fn face_binding(target: u128) -> CharacterFaceBindingV1 {
             mask_bit: 0,
             zone: FaceZone::Jaw,
         }],
+        cel_assets: BTreeMap::new(),
     }
 }
 
@@ -327,6 +329,7 @@ fn per_rig_face_bindings_validate_and_round_trip_without_global_nodes() {
     let restored: ProjectDocument = anim_project::parse_document(&bytes).unwrap();
     assert_eq!(restored, doc);
     assert!(bytes.windows(6).any(|window| window == b"\"face\""));
+    assert!(!String::from_utf8(bytes).unwrap().contains("cel_assets"));
 
     let mut missing_variant = doc.clone();
     missing_variant
@@ -398,6 +401,7 @@ fn an_explicit_empty_face_binding_is_valid_for_every_rig() {
         version: CHARACTER_FACE_BINDING_VERSION,
         target_node: None,
         parts: Vec::new(),
+        cel_assets: BTreeMap::new(),
     };
     scene.characters.get_mut(&NodeId::from_u128(OWNER)).unwrap().face = Some(empty.clone());
     scene
@@ -408,6 +412,51 @@ fn an_explicit_empty_face_binding_is_valid_for_every_rig() {
         .unwrap()
         .face = Some(empty);
     anim_project::validate_document(&doc).unwrap();
+}
+
+#[test]
+fn rig_cels_round_trip_and_require_manifest_images() {
+    use anim_assets::{AssetKind, AssetManifestEntry, ContentHash};
+
+    let mut doc = document();
+    let scene = doc.scenes.get_mut(&SceneId::from_u128(0x5CE0)).unwrap();
+    let owner = NodeId::from_u128(OWNER);
+    let image = AssetId::from_u128(1);
+    let mut default_face = face_binding(ART_A);
+    default_face.cel_assets.insert(CelRef("smile".into()), image);
+    scene.characters.get_mut(&owner).unwrap().face = Some(default_face);
+    scene
+        .character_variants
+        .get_mut(&owner)
+        .unwrap()
+        .get_mut(&Uuid::from_u128(RIG_B))
+        .unwrap()
+        .face = Some(face_binding(ART_B));
+
+    assert!(anim_project::validate_document(&doc)
+        .unwrap_err()
+        .to_string()
+        .contains("requires an image asset"));
+    let entry = |kind| {
+        AssetManifestEntry::new(
+            image,
+            ContentHash([1; 32]),
+            4,
+            kind,
+            1,
+            vec![],
+            "asset".into(),
+        )
+        .unwrap()
+    };
+    doc.assets.insert(entry(AssetKind::Audio)).unwrap();
+    assert!(anim_project::validate_document(&doc)
+        .unwrap_err()
+        .to_string()
+        .contains("requires an image asset"));
+    doc.assets.records.insert(image, entry(AssetKind::Image));
+    let bytes = anim_project::canonical_json(&doc).unwrap();
+    assert_eq!(anim_project::parse_document(&bytes).unwrap(), doc);
 }
 
 #[test]

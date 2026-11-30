@@ -302,6 +302,25 @@ pub fn validate_document(doc: &ProjectDocument) -> Result<(), ProjectError> {
         if let Some(owner) = crate::schema::character_variant::character_face_owner(scene)?
         {
             face_owners.insert((*scene_id, owner));
+            let variants = scene
+                .character_variants
+                .get(&owner)
+                .into_iter()
+                .flat_map(|rigs| rigs.values());
+            for binding in std::iter::once(&scene.characters[&owner]).chain(variants) {
+                if let Some(face) = &binding.face {
+                    for (cel, asset) in &face.cel_assets {
+                        if !doc.assets.records.get(asset).is_some_and(|entry| {
+                            entry.kind == anim_assets::AssetKind::Image
+                        }) {
+                            return Err(ProjectError::Validation(format!(
+                                "scene {scene_id}: character rig {} face cel {:?} requires an image asset, got {asset}",
+                                binding.rig_id, cel.0
+                            )));
+                        }
+                    }
+                }
+            }
         }
     }
     if face_owners.len() > 1 {

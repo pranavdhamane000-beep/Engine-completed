@@ -8,11 +8,8 @@
 //! cannot see (name absent, name shared by two assets, name pointing at a WAV),
 //! and every one of those is a typed refusal naming what it found.
 //!
-//! Resolution goes through `AssetManifestEntry::display_name`, which the asset
-//! layer documents as "Display metadata only — NEVER used for storage paths".
-//! That is the only human-authored string identity a `CelRef` can match, so the
-//! alternative is not a better lookup but no lookup at all; what makes it safe is
-//! [`CelOverrideError::CelNameCollision`], which refuses rather than picking one.
+//! A configured character rig resolves the logical cel through its asset map.
+//! Legacy bindings use manifest display names and refuse name collisions.
 
 use crate::face_cel_override::{
     resolved_weight, select_covering, select_matching, CelOverrideError,
@@ -34,6 +31,7 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct CelAssetIndex {
     by_name: BTreeMap<String, Vec<(AssetId, AssetKind)>>,
+    by_id: BTreeMap<AssetId, AssetKind>,
 }
 
 impl CelAssetIndex {
@@ -43,12 +41,22 @@ impl CelAssetIndex {
         for (id, entry) in manifest.records.iter() {
             by_name.entry(entry.display_name.clone()).or_default().push((*id, entry.kind));
         }
-        Self { by_name }
+        Self {
+            by_name,
+            by_id: manifest.records.iter().map(|(id, entry)| (*id, entry.kind)).collect(),
+        }
     }
 
     fn lookup(&self, cel: &CelRef) -> &[(AssetId, AssetKind)] {
         self.by_name.get(cel.0.as_str()).map(Vec::as_slice).unwrap_or(&[])
     }
+}
+
+/// The drawable and optional artwork catalog selected together for this frame.
+#[derive(Clone, Copy)]
+pub struct FaceCelTarget<'a> {
+    pub node: Option<NodeId>,
+    pub rig_cels: Option<(u128, &'a BTreeMap<CelRef, AssetId>)>,
 }
 
 /// What the renderer is told to draw for one frame of one face.
@@ -86,13 +94,18 @@ pub fn publish_face_cel(
     index: &CelAssetIndex,
     at: FramePos,
 ) -> Result<Option<PublishedCelOverride>, CelOverrideError> {
-    publish_face_cel_to(face, index, face.target_node, at)
+    publish_face_cel_to(
+        face,
+        index,
+        FaceCelTarget { node: face.target_node, rig_cels: None },
+        at,
+    )
 }
 
 pub fn publish_face_cel_to(
     face: &FaceData,
     index: &CelAssetIndex,
-    target: Option<NodeId>,
+    target: FaceCelTarget<'_>,
     at: FramePos,
 ) -> Result<Option<PublishedCelOverride>, CelOverrideError> {
     select_covering(&face.overrides, at)?
@@ -107,13 +120,19 @@ pub fn publish_keyed_face_cel(
     at: FramePos,
     key: FaceKey,
 ) -> Result<Option<PublishedCelOverride>, CelOverrideError> {
-    publish_keyed_face_cel_to(face, index, face.target_node, at, key)
+    publish_keyed_face_cel_to(
+        face,
+        index,
+        FaceCelTarget { node: face.target_node, rig_cels: None },
+        at,
+        key,
+    )
 }
 
 pub fn publish_keyed_face_cel_to(
     face: &FaceData,
     index: &CelAssetIndex,
-    target: Option<NodeId>,
+    target: FaceCelTarget<'_>,
     at: FramePos,
     key: FaceKey,
 ) -> Result<Option<PublishedCelOverride>, CelOverrideError> {
@@ -124,32 +143,18 @@ pub fn publish_keyed_face_cel_to(
 
 fn publish_record(
     index: &CelAssetIndex,
-    target: Option<NodeId>,
+    target: FaceCelTarget<'_>,
     at: FramePos,
     record: &FaceCelOverride,
 ) -> Result<PublishedCelOverride, CelOverrideError> {
-    let target = target.ok_or(CelOverrideError::NoTargetNode { record: record.id })?;
-    let (asset, kind) = match index.lookup(&record.cel) {
-        [] => {
-            return Err(CelOverrideError::CelUnresolved {
-                record: record.id,
-                cel: record.cel.clone(),
-            })
-        }
-        [(asset, kind)] => (*asset, *kind),
-        many => {
-            return Err(CelOverrideError::CelNameCollision {
-                cel: record.cel.clone(),
-                ids: many.iter().map(|(id, _)| *id).collect(),
-            })
-        }
-    };
+    let node = target.node.ok_or(CelOverrideError::NoTargetNode { record: record.id })?;
+    let (asset, kind) = resolve_asset(index, target, record)?;
     if kind != AssetKind::Image {
         return Err(CelOverrideError::CelNotImage { cel: record.cel.clone(), asset, kind });
     }
     Ok(PublishedCelOverride {
         at,
-        target,
+        target: node,
         record: record.id,
         cel: record.cel.clone(),
         asset,
@@ -158,4 +163,34 @@ fn publish_record(
         weight: resolved_weight(record, at)?,
         cull_mask: record.cull_mask,
     })
+}
+
+fn resolve_asset(
+    index: &CelAssetIndex,
+    target: FaceCelTarget<'_>,
+    record: &FaceCelOverride,
+) -> Result<(AssetId, AssetKind), CelOverrideError> {
+    if let Some((rig, cels)) = target.rig_cels {
+        let asset =
+            *cels.get(&record.cel).ok_or_else(|| CelOverrideError::RigCelUnmapped {
+                record: record.id,
+                cel: record.cel.clone(),
+                rig,
+            })?;
+        let kind = *index.by_id.get(&asset).ok_or_else(|| {
+            CelOverrideError::RigCelAssetMissing { cel: record.cel.clone(), asset, rig }
+        })?;
+        return Ok((asset, kind));
+    }
+    match index.lookup(&record.cel) {
+        [] => Err(CelOverrideError::CelUnresolved {
+            record: record.id,
+            cel: record.cel.clone(),
+        }),
+        [(asset, kind)] => Ok((*asset, *kind)),
+        many => Err(CelOverrideError::CelNameCollision {
+            cel: record.cel.clone(),
+            ids: many.iter().map(|(id, _)| *id).collect(),
+        }),
+    }
 }

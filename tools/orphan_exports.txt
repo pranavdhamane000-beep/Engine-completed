@@ -16,6 +16,12 @@
 #   * an entry HERE that no longer orphaned fails the gate, so the register must
 #     be pruned and can only shrink deliberately.
 #
+# Measured 2026-11-30 after rig-specific face cel lookup with: tools/verify_release.ps1 -DeadSurfaceReport
+#   declared pub items      3114
+#   consumed cross-crate    1570
+#   internal-only           1456
+#   orphans (this file)      88
+# Identity: 1570 + 1456 + 88 = 3114. Orphan names unchanged.
 # Measured 2026-11-29 after multi-rig combat mapping with: tools/verify_release.ps1 -DeadSurfaceReport
 #   declared pub items      3114
 #   consumed cross-crate    1569

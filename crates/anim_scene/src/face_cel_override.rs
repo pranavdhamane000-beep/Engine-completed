@@ -46,6 +46,10 @@ pub enum CelOverrideError {
     /// The `CelRef` string matches no asset in the manifest.
     #[error("face cel override {record:?} names {cel:?}, which no asset in the manifest carries")]
     CelUnresolved { record: OverrideId, cel: CelRef },
+    #[error("face cel override {record:?} names {cel:?}, which has no mapping on character rig {rig:032x}")]
+    RigCelUnmapped { record: OverrideId, cel: CelRef, rig: u128 },
+    #[error("face cel {cel:?} maps to missing asset {asset} on character rig {rig:032x}")]
+    RigCelAssetMissing { cel: CelRef, asset: AssetId, rig: u128 },
     /// Two or more assets carry the same display name, so the cel is ambiguous.
     /// `AssetManifestEntry::display_name` is documented as display metadata with
     /// no uniqueness guarantee, which is exactly why resolving a `CelRef` through

@@ -1,6 +1,6 @@
 ﻿# Program Status — 2D/2.5D Animation Engine
 
-**Current status (2026-11-29).** The character pipeline includes native rig and deformation authoring, per-rig face binding, and multi-rig combat mapping. The combat slice and its verification are complete and committed locally.
+**Current status (2026-11-30).** The character pipeline includes native rig and deformation authoring, per-rig face binding, and multi-rig combat mapping. The combat slice and its verification are complete and committed locally. Rig-specific close-up cel lookup is also verified and committed locally.
 
 Completed and committed:
 - Character-asset specification, read-only pack validator, deterministic single/all-rig import and asset-first persistence CLI.
@@ -15,7 +15,9 @@ Completed and committed:
 
 The combined suites across project, scene, commands, simulation, playback, renderer, headless, editor and app finished with **932 passed, 1 ignored**, including the switched-rig exported-pixel comparison. The rerun confirmed the attacker-bone validation diagnostic. Workspace Clippy passed with 27 warnings after fixes in the shared face code and production fixture helpers. The workspace all-targets check, formatting and Git whitespace check passed. Task 28's five-scene verifier ran at checkpoint `7bc2aca`, before these character upgrades.
 
-Remaining work is listed in [Remaining work](#remaining-work-2026-11-29). The full unskipped `verify_release.ps1` run and human visual review remain open. The E3 certification below applies only to commit `81415aa`.
+Rig-specific close-up cel verification passed 59 tests across project validation, character commands, scene selection, simulation, rendering, playback and headless export. The switched export frame matched an independent standalone reference using the legacy name lookup. Workspace Clippy passed with 27 existing warnings. Formatting and Git whitespace checks passed.
+
+Remaining work is listed in [Remaining work](#remaining-work-2026-11-30). The full unskipped `verify_release.ps1` run and human visual review remain open. The E3 certification below applies only to commit `81415aa`.
 
 **2026-11-21 — WP23 E3 implementation, CERTIFIED.** Authored camera tracks now reach headless export.
 The same camera provides render history and face LOD inputs — on exports where an oracle is attached
@@ -166,13 +168,12 @@ This table is retained as the WP23 historical record. Its “uncommitted” labe
 - Task 20 camera inputs: the shared sampler preserves E3 matrices exactly; movement/shot DTOs are versioned and typed; full-UUID stream IDs are collision-checked per scene; disabled-layer nonfinite values are refused before save; inclusive shot overlap is limited to two with a declared transition
 - Task 23 camera optics use sorted positive eye distance and signed screen velocity in linear HDR. Pixel checks cover focus at 3 and 9 world units, a behind-eye control, 0° and 180° shutter, cut and seek resets, and one exact project frame at four simulation ticks per frame. The eight pinned render goldens passed. **Task 24 completed: shared playback session unifies export and desktop callers.**
 
-## Remaining work (2026-11-29)
+## Remaining work (2026-11-30)
 
 1. Author real front/rear/close-up character packs and approve the first switched-rig frame against its standalone reference within two screen pixels.
 2. Author approved morph/FFD bend shapes and verify the `90°`/`135°` ±10% joint-width criterion numerically and by human visual review.
-3. Add rig-qualified close-up cel identity so each per-rig face binding can select angle-specific close-up artwork; global `CelRef` lookup is still shared.
-4. Rerun the five-scene production verifier and the full unskipped release gate on the same final committed tree. Existing production-verifier evidence belongs to `7bc2aca`, before the later character upgrades.
-5. Complete human visual review and fill `approved_by`/`approved_utc` in all five scene review records. No current-tree release certification is claimed.
+3. Rerun the five-scene production verifier and the full unskipped release gate on the same final committed tree. Existing production-verifier evidence belongs to `7bc2aca`, before the later character upgrades.
+4. Complete human visual review and fill `approved_by`/`approved_utc` in all five scene review records. No current-tree release certification is claimed.
 
 Optional enhancements, not acceptance blockers: per-shot atlas paging so inactive assets are not uploaded, and Bezier/custom easing if authored curves need more shaping than `Linear`/`Step`/`Smooth`.
 

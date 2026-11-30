@@ -20,7 +20,11 @@ use anim_project::schema::face_override::{
     CelRef, DeformMask, FaceCelBlend, FaceCelLayer, FaceCelOverride, FaceKey, OverrideId,
 };
 use anim_scene::face_cel_override::{select_covering, CelOverrideError};
-use anim_scene::face_state::{publish_face_cel, publish_keyed_face_cel, CelAssetIndex};
+use anim_scene::face_state::{
+    publish_face_cel, publish_face_cel_to, publish_keyed_face_cel,
+    publish_keyed_face_cel_to, CelAssetIndex, FaceCelTarget,
+};
+use std::collections::BTreeMap;
 
 fn frame(t: f64) -> FramePos {
     FramePos::from_f64(t)
@@ -87,6 +91,33 @@ fn index_with(entries: &[(u128, AssetKind, &str)]) -> CelAssetIndex {
         manifest.insert(entry(*id, *kind, name)).expect("distinct ids");
     }
     CelAssetIndex::from_manifest(&manifest)
+}
+
+#[test]
+fn rig_catalog_is_authoritative_for_covering_and_keyed_cels() {
+    let cel = CelRef("smile".into());
+    let rig = 1;
+    let record = record(7, 0.0, 10.0, &cel.0, (1, 1, 0), 0);
+    let face = face_with(Some(node(6)), std::slice::from_ref(&record));
+    let index =
+        index_with(&[(60, AssetKind::Image, "smile"), (61, AssetKind::Image, "side")]);
+    let catalog = BTreeMap::from([(cel.clone(), asset(61))]);
+    let target = FaceCelTarget { node: Some(node(8)), rig_cels: Some((rig, &catalog)) };
+    let at = frame(5.0);
+    let covering = publish_face_cel_to(&face, &index, target, at).unwrap().unwrap();
+    assert_eq!((covering.asset, covering.target), (asset(61), node(8)));
+    assert_eq!(
+        publish_keyed_face_cel_to(&face, &index, target, at, record.key).unwrap(),
+        Some(covering)
+    );
+    assert_eq!(publish_face_cel(&face, &index, at).unwrap().unwrap().asset, asset(60));
+
+    let other = BTreeMap::from([(CelRef("blink".into()), asset(61))]);
+    let incomplete = FaceCelTarget { rig_cels: Some((rig, &other)), ..target };
+    assert_eq!(
+        publish_face_cel_to(&face, &index, incomplete, at),
+        Err(CelOverrideError::RigCelUnmapped { record: record.id, cel, rig })
+    );
 }
 
 // ---------------------------------------------------------------- selection --

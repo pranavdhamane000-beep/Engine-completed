@@ -31,7 +31,8 @@ passing renderer and VFX tests. These tests establish renderer capability.
 - `0d622fa`: deterministic multi-atlas pages, per-draw bind-group switching, accounted GPU pages and cross-page render/export proofs.
 - `964068a`: persistent morph/FFD deformation before weighted skinning, unchanged UVs/ABI/WGSL, triangle-flip refusal and undoable authoring.
 - Current per-rig face slice: optional `CharacterBinding.face` target/parts, one active pair for framing/deform/cel/cull, one continuous face/blink stream, atomic authoring commands, and playback/export pixel proofs.
-- Multi-rig combat mapping provides complete rig catalogs, atomic undo, active-rig grips, reactions and contact capsules, continuous combat identity, and checkpoint and export parity. The combined affected suites passed 932 tests with 1 ignored. Rig-qualified close-up cel identity remains open.
+- Multi-rig combat mapping provides complete rig catalogs, atomic undo, active-rig grips, reactions and contact capsules, continuous combat identity, and checkpoint and export parity. The combined affected suites passed 932 tests with 1 ignored.
+- Rig-specific close-up cel lookup selects angle-specific image assets from the active face binding, with one shared face timeline and override library.
 
 `tools/verify_level3_production.ps1` passed all five §44 scenarios at 1080p ProRes on the RTX 3050 A
 (two fresh-process exports + interior subrange parity + peak VRAM ~245 MiB within ~3,308 MiB budget)

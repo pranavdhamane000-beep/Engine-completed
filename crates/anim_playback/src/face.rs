@@ -13,7 +13,8 @@ use anim_project::schema::face_data::{FaceData, FacePartBinding};
 use anim_project::schema::face_override::FaceKey;
 use anim_project::ProjectDocument;
 use anim_scene::face_state::{
-    publish_face_cel_to, publish_keyed_face_cel_to, CelAssetIndex, PublishedCelOverride,
+    publish_face_cel_to, publish_keyed_face_cel_to, CelAssetIndex, FaceCelTarget,
+    PublishedCelOverride,
 };
 
 /// One frame's solver output, reduced to what the gate can act on.
@@ -218,13 +219,21 @@ pub fn resolve_face_cel(
     solved: Option<&FaceSolveOutput>,
     strict: bool,
 ) -> PlaybackResult<Option<PublishedCelOverride>> {
-    resolve_face_cel_to(face, index, face.target_node, at, framed, solved, strict)
+    resolve_face_cel_to(
+        face,
+        index,
+        FaceCelTarget { node: face.target_node, rig_cels: None },
+        at,
+        framed,
+        solved,
+        strict,
+    )
 }
 
-pub fn resolve_face_cel_to(
+pub(crate) fn resolve_face_cel_to(
     face: &FaceData,
     index: &CelAssetIndex,
-    target: Option<anim_core::NodeId>,
+    target: FaceCelTarget<'_>,
     at: FramePos,
     framed: bool,
     solved: Option<&FaceSolveOutput>,

@@ -5,6 +5,8 @@
 
 **Current production capability (2026-11-29).** Committed upgrades are `eea4828` pack import/persistence/cels, `466af6f` multi-rig switching and physical depth, `5b8ce90` cel/face velocity history, `0d622fa` deterministic atlas paging, `7644688` native authoring controls, and `5f0d344` per-rig face binding. The desktop app has a native in-memory Character authoring window, and each character rig can carry its own face target/parts while one face/blink stream continues across switches. Active-rig combat mapping resolves grip sockets and bones while preserving global combat timing. The combined affected suites passed 932 tests with 1 ignored, including switched-rig export parity. Workspace Clippy completed with 27 warnings. The workspace all-targets and formatting checks passed.
 
+**2026-11-30.** Rig-specific close-up cel lookup is verified and committed locally. The active face binding resolves shared cel names to its own image IDs in desktop playback and headless export. 59 focused tests passed, including exact switched export parity against an independent standalone reference.
+
 **Historical WP23 phase detail (through 2026-11-26).** The list below is retained as the original task evidence. Its “working tree” and “uncommitted” labels describe that earlier snapshot, not current HEAD. Tasks 05–28 added:
 - Task 05: Pure full-body IK solve (`solve_full_body`, 4 solver kinds)
 - Task 06: Ground contact + stabilization (`GroundPlane`, `GroundContact`, bounded pelvis)
@@ -129,7 +131,7 @@ and contacts without cues. Headless export passed all 36 active tests (one
 fixture generator ignored). Workspace compilation across all targets,
 formatting, and the Git whitespace check passed.
 
-**Next action:** author and review real multi-angle/deformation assets and add rig-qualified close-up cel identity. After that, rerun the five-scene production verifier and full unskipped release gate on the same final committed tree. Product approval still needs the two-screen-pixel rig-switch comparison, the `90°`/`135°` ±10% joint-width check, a manual live-viewport inspection, and completed human review records.
+**Next action:** author and review real multi-angle and deformation assets. After that, rerun the five-scene production verifier and full unskipped release gate on the same final committed tree. Product approval still needs the two-screen-pixel rig-switch comparison, the `90°`/`135°` ±10% joint-width check, a manual live-viewport inspection, and completed human review records.
 
 **Release certification:** no current-tree certification is claimed. The E3 certification at `81415aa` remains historical. The latest affected suites and workspace compilation pass, but the full unskipped gate and human visual review remain open.
 

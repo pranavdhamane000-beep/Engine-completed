@@ -131,7 +131,7 @@ and contacts without cues. Headless export passed all 36 active tests (one
 fixture generator ignored). Workspace compilation across all targets,
 formatting, and the Git whitespace check passed.
 
-**Next action:** make animations using the current engine and the [Itachi pack](artifacts/itachi-character-pack/README-v2.txt). The measured rig-switch comparison and one knee-width check have passed. Per D-26, defer formal art, live-viewport and five-scene reviews, the production verifier, and the full unskipped release gate until release sign-off is requested.
+**Next action:** make animations using the current engine and the locally available Itachi pack. The measured rig-switch comparison and one knee-width check have passed. Per D-26, defer formal art, live-viewport and five-scene reviews, the production verifier, and the full unskipped release gate until release sign-off is requested.
 
 **Release certification:** no current-tree certification is claimed. The E3 certification at `81415aa` remains historical. The latest affected suites and workspace compilation pass, but the full unskipped gate and human visual review remain open.
 

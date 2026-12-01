@@ -1,4 +1,4 @@
-﻿# Program Status — 2D/2.5D Animation Engine
+# Program Status — 2D/2.5D Animation Engine
 
 **Current status (2026-11-30).** The character pipeline includes native rig and deformation authoring, per-rig face binding, and multi-rig combat mapping. The combat slice and its verification are complete and committed locally. Rig-specific close-up cel lookup is also verified and committed locally.
 
@@ -17,9 +17,9 @@ The combined suites across project, scene, commands, simulation, playback, rende
 
 Rig-specific close-up cel verification passed 59 tests across project validation, character commands, scene selection, simulation, rendering, playback and headless export. The switched export frame matched an independent standalone reference using the legacy name lookup. Workspace Clippy passed with 27 existing warnings. Formatting and Git whitespace checks passed.
 
-The [Itachi asset review](artifacts/itachi-character-pack/README.txt) imports four rigs and 67 supplied layers into one actor. All four entry frames match standalone renders exactly, and close-up cel swaps return to the original neutral pixels. The isolated front left knee varies in width by at most 0.408% at `90°` and 1.639% at `135°`, with full pivot-disk coverage using the supplied layers. This checks one joint. The review project fixes unverified joints, including the rear hips and elbows, and awaits visual approval.
+The Itachi asset review (assets are not included in this repository) imports four rigs and 67 supplied layers into one actor. All four entry frames match standalone renders exactly, and close-up cel swaps return to the original neutral pixels. The isolated front left knee varies in width by at most 0.408% at `90°` and 1.639% at `135°`, with full pivot-disk coverage using the supplied layers. This checks one joint. The review project fixes unverified joints, including the rear hips and elbows, and awaits visual approval.
 
-The [updated Itachi review](artifacts/itachi-character-pack/README-v2.txt) shows a head-on walk in place of the knee stress poses. It uses eight front-facing cels generated from the supplied pose reference and engine-authored step timing, sway, bounce and approach. Seven sampled walk frames matched the standalone clip within H.264 encoding differences. The isolated knee diagnostics remain available separately.
+The updated Itachi review shows a head-on walk in place of the knee stress poses. It uses eight front-facing cels generated from the supplied pose reference and engine-authored step timing, sway, bounce and approach. Seven sampled walk frames matched the standalone clip within H.264 encoding differences. The isolated knee diagnostics remain available separately.
 
 **Current plan.** Use the engine and Itachi pack for animation now. Per D-26, the five-scene production verifier, full unskipped `verify_release.ps1` run, and formal reviews are deferred until release sign-off is requested. [Remaining work](#remaining-work-2026-11-30) records what is still open. The E3 certification below applies only to commit `81415aa`.
 

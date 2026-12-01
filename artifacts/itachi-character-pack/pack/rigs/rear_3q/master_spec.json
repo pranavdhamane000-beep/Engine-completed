@@ -1,0 +1,306 @@
+{
+  "schema_version": 2,
+  "rig_id": "rear_3q",
+  "canvas": [
+    896,
+    1200
+  ],
+  "root_origin_px": [
+    465,
+    620
+  ],
+  "ground_y_px": 1166,
+  "rotation_sign": 1,
+  "reference_viewport": [
+    768,
+    1024
+  ],
+  "reference_clip_scale": 0.72,
+  "reference_ground_offset_px": 420,
+  "reference_jump_lift_screen_px": 0,
+  "parts": [
+    {
+      "name": "thigh_l",
+      "parent": "pelvis",
+      "pivot_px": [
+        392,
+        680
+      ],
+      "length_px": 252.33509466580347,
+      "z": 1,
+      "swap_group": null,
+      "neutral": true,
+      "articulated": false,
+      "persistent": false
+    },
+    {
+      "name": "thigh_r",
+      "parent": "pelvis",
+      "pivot_px": [
+        531,
+        694
+      ],
+      "length_px": 256.3220630378899,
+      "z": 2,
+      "swap_group": null,
+      "neutral": true,
+      "articulated": false,
+      "persistent": false
+    },
+    {
+      "name": "shin_l",
+      "parent": "thigh_l",
+      "pivot_px": [
+        324,
+        923
+      ],
+      "length_px": 153.07514494521962,
+      "z": 3,
+      "swap_group": null,
+      "neutral": true,
+      "articulated": true,
+      "persistent": false
+    },
+    {
+      "name": "shin_r",
+      "parent": "thigh_r",
+      "pivot_px": [
+        557,
+        949
+      ],
+      "length_px": 141.088624630053,
+      "z": 4,
+      "swap_group": null,
+      "neutral": true,
+      "articulated": true,
+      "persistent": false
+    },
+    {
+      "name": "foot_l",
+      "parent": "shin_l",
+      "pivot_px": [
+        278,
+        1069
+      ],
+      "length_px": 50.0,
+      "z": 5,
+      "swap_group": null,
+      "neutral": true,
+      "articulated": false,
+      "persistent": false
+    },
+    {
+      "name": "foot_r",
+      "parent": "shin_r",
+      "pivot_px": [
+        562,
+        1090
+      ],
+      "length_px": 45.0,
+      "z": 6,
+      "swap_group": null,
+      "neutral": true,
+      "articulated": false,
+      "persistent": false
+    },
+    {
+      "name": "hand_l",
+      "parent": "forearm_l",
+      "pivot_px": [
+        277,
+        596
+      ],
+      "length_px": 31.5,
+      "z": 7,
+      "swap_group": null,
+      "neutral": true,
+      "articulated": true,
+      "persistent": false
+    },
+    {
+      "name": "hand_r",
+      "parent": "forearm_r",
+      "pivot_px": [
+        640,
+        606
+      ],
+      "length_px": 36.5,
+      "z": 8,
+      "swap_group": null,
+      "neutral": true,
+      "articulated": true,
+      "persistent": false
+    },
+    {
+      "name": "forearm_l",
+      "parent": "upper_arm_l",
+      "pivot_px": [
+        299,
+        436
+      ],
+      "length_px": 161.50541786577935,
+      "z": 9,
+      "swap_group": null,
+      "neutral": true,
+      "articulated": false,
+      "persistent": false
+    },
+    {
+      "name": "forearm_r",
+      "parent": "upper_arm_r",
+      "pivot_px": [
+        602,
+        437
+      ],
+      "length_px": 173.21951391226105,
+      "z": 10,
+      "swap_group": null,
+      "neutral": true,
+      "articulated": false,
+      "persistent": false
+    },
+    {
+      "name": "upper_arm_l",
+      "parent": "torso",
+      "pivot_px": [
+        347,
+        285
+      ],
+      "length_px": 158.4455742518547,
+      "z": 11,
+      "swap_group": null,
+      "neutral": true,
+      "articulated": false,
+      "persistent": false
+    },
+    {
+      "name": "upper_arm_r",
+      "parent": "torso",
+      "pivot_px": [
+        565,
+        310
+      ],
+      "length_px": 132.2800060477773,
+      "z": 12,
+      "swap_group": null,
+      "neutral": true,
+      "articulated": false,
+      "persistent": false
+    },
+    {
+      "name": "cloak_skirt",
+      "parent": "pelvis",
+      "pivot_px": [
+        465,
+        674
+      ],
+      "length_px": 165.5,
+      "z": 13,
+      "swap_group": null,
+      "neutral": true,
+      "articulated": false,
+      "persistent": false
+    },
+    {
+      "name": "pelvis",
+      "parent": "character_root",
+      "pivot_px": [
+        465,
+        620
+      ],
+      "length_px": 99.15644204992432,
+      "z": 14,
+      "swap_group": null,
+      "neutral": true,
+      "articulated": false,
+      "persistent": false
+    },
+    {
+      "name": "torso",
+      "parent": "pelvis",
+      "pivot_px": [
+        465,
+        528
+      ],
+      "length_px": 315.12854520020875,
+      "z": 15,
+      "swap_group": null,
+      "neutral": true,
+      "articulated": true,
+      "persistent": false
+    },
+    {
+      "name": "neck",
+      "parent": "torso",
+      "pivot_px": [
+        456,
+        213
+      ],
+      "length_px": 27.0,
+      "z": 16,
+      "swap_group": null,
+      "neutral": true,
+      "articulated": true,
+      "persistent": false
+    },
+    {
+      "name": "head",
+      "parent": "neck",
+      "pivot_px": [
+        456,
+        186
+      ],
+      "length_px": 44.64302857109943,
+      "z": 17,
+      "swap_group": null,
+      "neutral": true,
+      "articulated": true,
+      "persistent": false
+    },
+    {
+      "name": "ponytail",
+      "parent": "head",
+      "pivot_px": [
+        413,
+        174
+      ],
+      "length_px": 71.0,
+      "z": 18,
+      "swap_group": null,
+      "neutral": true,
+      "articulated": false,
+      "persistent": false
+    }
+  ],
+  "joint_limits": {
+    "shin_l": {
+      "min_deg": -30,
+      "max_deg": 60
+    },
+    "shin_r": {
+      "min_deg": -135,
+      "max_deg": 135
+    },
+    "hand_l": {
+      "min_deg": -35,
+      "max_deg": 35
+    },
+    "hand_r": {
+      "min_deg": -35,
+      "max_deg": 35
+    },
+    "torso": {
+      "min_deg": -15,
+      "max_deg": 15
+    },
+    "neck": {
+      "min_deg": -15,
+      "max_deg": 15
+    },
+    "head": {
+      "min_deg": -25,
+      "max_deg": 25
+    }
+  },
+  "key_cels": []
+}

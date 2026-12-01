@@ -1,0 +1,520 @@
+{
+  "schema_version": 1,
+  "rig_id": "back",
+  "canvas": [
+    896,
+    1200
+  ],
+  "viewport": [
+    768,
+    1024
+  ],
+  "view_height_world": 2.0,
+  "units_per_pixel": 0.001953125,
+  "parts": [
+    {
+      "part": "thigh_l",
+      "source": "rigs/back/masters/thigh_l.png",
+      "asset": "rigs/back/parts/thigh_l.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        340,
+        921,
+        85,
+        86
+      ],
+      "pivot": [
+        388,
+        695
+      ],
+      "opaque_pixels": 5125,
+      "offset_px": [
+        -5.5,
+        269.0
+      ],
+      "scale_units": [
+        0.166015625,
+        0.16796875
+      ]
+    },
+    {
+      "part": "thigh_r",
+      "source": "rigs/back/masters/thigh_r.png",
+      "asset": "rigs/back/parts/thigh_r.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        475,
+        921,
+        87,
+        86
+      ],
+      "pivot": [
+        516,
+        695
+      ],
+      "opaque_pixels": 5152,
+      "offset_px": [
+        2.5,
+        269.0
+      ],
+      "scale_units": [
+        0.169921875,
+        0.16796875
+      ]
+    },
+    {
+      "part": "shin_l",
+      "source": "rigs/back/masters/shin_l.png",
+      "asset": "rigs/back/parts/shin_l.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        348,
+        959,
+        64,
+        144
+      ],
+      "pivot": [
+        378,
+        978
+      ],
+      "opaque_pixels": 6196,
+      "offset_px": [
+        2.0,
+        53.0
+      ],
+      "scale_units": [
+        0.125,
+        0.28125
+      ]
+    },
+    {
+      "part": "shin_r",
+      "source": "rigs/back/masters/shin_r.png",
+      "asset": "rigs/back/parts/shin_r.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        490,
+        959,
+        66,
+        144
+      ],
+      "pivot": [
+        523,
+        972
+      ],
+      "opaque_pixels": 6202,
+      "offset_px": [
+        0.0,
+        59.0
+      ],
+      "scale_units": [
+        0.12890625,
+        0.28125
+      ]
+    },
+    {
+      "part": "foot_l",
+      "source": "rigs/back/masters/foot_l.png",
+      "asset": "rigs/back/parts/foot_l.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        327,
+        1068,
+        71,
+        65
+      ],
+      "pivot": [
+        370,
+        1099
+      ],
+      "opaque_pixels": 3447,
+      "offset_px": [
+        -7.5,
+        1.5
+      ],
+      "scale_units": [
+        0.138671875,
+        0.126953125
+      ]
+    },
+    {
+      "part": "foot_r",
+      "source": "rigs/back/masters/foot_r.png",
+      "asset": "rigs/back/parts/foot_r.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        505,
+        1068,
+        71,
+        65
+      ],
+      "pivot": [
+        534,
+        1097
+      ],
+      "opaque_pixels": 3457,
+      "offset_px": [
+        6.5,
+        3.5
+      ],
+      "scale_units": [
+        0.138671875,
+        0.126953125
+      ]
+    },
+    {
+      "part": "hand_l",
+      "source": "rigs/back/masters/hand_l.png",
+      "asset": "rigs/back/parts/hand_l.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        275,
+        597,
+        51,
+        121
+      ],
+      "pivot": [
+        302,
+        621
+      ],
+      "opaque_pixels": 4360,
+      "offset_px": [
+        -1.5,
+        36.5
+      ],
+      "scale_units": [
+        0.099609375,
+        0.236328125
+      ]
+    },
+    {
+      "part": "hand_r",
+      "source": "rigs/back/masters/hand_r.png",
+      "asset": "rigs/back/parts/hand_r.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        574,
+        597,
+        51,
+        121
+      ],
+      "pivot": [
+        597,
+        621
+      ],
+      "opaque_pixels": 4382,
+      "offset_px": [
+        2.5,
+        36.5
+      ],
+      "scale_units": [
+        0.099609375,
+        0.236328125
+      ]
+    },
+    {
+      "part": "forearm_l",
+      "source": "rigs/back/masters/forearm_l.png",
+      "asset": "rigs/back/parts/forearm_l.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        257,
+        450,
+        94,
+        196
+      ],
+      "pivot": [
+        322,
+        471
+      ],
+      "opaque_pixels": 13575,
+      "offset_px": [
+        -18.0,
+        77.0
+      ],
+      "scale_units": [
+        0.18359375,
+        0.3828125
+      ]
+    },
+    {
+      "part": "forearm_r",
+      "source": "rigs/back/masters/forearm_r.png",
+      "asset": "rigs/back/parts/forearm_r.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        550,
+        450,
+        94,
+        196
+      ],
+      "pivot": [
+        579,
+        471
+      ],
+      "opaque_pixels": 13533,
+      "offset_px": [
+        18.0,
+        77.0
+      ],
+      "scale_units": [
+        0.18359375,
+        0.3828125
+      ]
+    },
+    {
+      "part": "upper_arm_l",
+      "source": "rigs/back/masters/upper_arm_l.png",
+      "asset": "rigs/back/parts/upper_arm_l.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        288,
+        282,
+        88,
+        217
+      ],
+      "pivot": [
+        359,
+        341
+      ],
+      "opaque_pixels": 10189,
+      "offset_px": [
+        -27.0,
+        49.5
+      ],
+      "scale_units": [
+        0.171875,
+        0.423828125
+      ]
+    },
+    {
+      "part": "upper_arm_r",
+      "source": "rigs/back/masters/upper_arm_r.png",
+      "asset": "rigs/back/parts/upper_arm_r.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        525,
+        282,
+        88,
+        217
+      ],
+      "pivot": [
+        541,
+        340
+      ],
+      "opaque_pixels": 10159,
+      "offset_px": [
+        28.0,
+        50.5
+      ],
+      "scale_units": [
+        0.171875,
+        0.423828125
+      ]
+    },
+    {
+      "part": "cloak_skirt",
+      "source": "rigs/back/masters/cloak_skirt.png",
+      "asset": "rigs/back/parts/cloak_skirt.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        304,
+        675,
+        293,
+        298
+      ],
+      "pivot": [
+        450,
+        689
+      ],
+      "opaque_pixels": 78603,
+      "offset_px": [
+        0.5,
+        135.0
+      ],
+      "scale_units": [
+        0.572265625,
+        0.58203125
+      ]
+    },
+    {
+      "part": "pelvis",
+      "source": "rigs/back/masters/pelvis.png",
+      "asset": "rigs/back/parts/pelvis.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        319,
+        560,
+        263,
+        151
+      ],
+      "pivot": [
+        450,
+        641
+      ],
+      "opaque_pixels": 37806,
+      "offset_px": [
+        0.5,
+        -5.5
+      ],
+      "scale_units": [
+        0.513671875,
+        0.294921875
+      ]
+    },
+    {
+      "part": "torso",
+      "source": "rigs/back/masters/torso.png",
+      "asset": "rigs/back/parts/torso.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        332,
+        208,
+        237,
+        383
+      ],
+      "pivot": [
+        450,
+        575
+      ],
+      "opaque_pixels": 80904,
+      "offset_px": [
+        0.5,
+        -175.5
+      ],
+      "scale_units": [
+        0.462890625,
+        0.748046875
+      ]
+    },
+    {
+      "part": "neck",
+      "source": "rigs/back/masters/neck.png",
+      "asset": "rigs/back/parts/neck.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        412,
+        172,
+        76,
+        78
+      ],
+      "pivot": [
+        448,
+        219
+      ],
+      "opaque_pixels": 5533,
+      "offset_px": [
+        2.0,
+        -8.0
+      ],
+      "scale_units": [
+        0.1484375,
+        0.15234375
+      ]
+    },
+    {
+      "part": "head",
+      "source": "rigs/back/masters/head.png",
+      "asset": "rigs/back/parts/head.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        385,
+        87,
+        132,
+        135
+      ],
+      "pivot": [
+        442,
+        191
+      ],
+      "opaque_pixels": 13121,
+      "offset_px": [
+        9.0,
+        -36.5
+      ],
+      "scale_units": [
+        0.2578125,
+        0.263671875
+      ]
+    },
+    {
+      "part": "ponytail",
+      "source": "rigs/back/masters/ponytail.png",
+      "asset": "rigs/back/parts/ponytail.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        422,
+        194,
+        58,
+        206
+      ],
+      "pivot": [
+        450,
+        206
+      ],
+      "opaque_pixels": 11948,
+      "offset_px": [
+        1.0,
+        91.0
+      ],
+      "scale_units": [
+        0.11328125,
+        0.40234375
+      ]
+    }
+  ]
+}

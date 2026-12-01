@@ -17,7 +17,11 @@ The combined suites across project, scene, commands, simulation, playback, rende
 
 Rig-specific close-up cel verification passed 59 tests across project validation, character commands, scene selection, simulation, rendering, playback and headless export. The switched export frame matched an independent standalone reference using the legacy name lookup. Workspace Clippy passed with 27 existing warnings. Formatting and Git whitespace checks passed.
 
-Remaining work is listed in [Remaining work](#remaining-work-2026-11-30). The full unskipped `verify_release.ps1` run and human visual review remain open. The E3 certification below applies only to commit `81415aa`.
+The [Itachi asset review](artifacts/itachi-character-pack/README.txt) imports four rigs and 67 supplied layers into one actor. All four entry frames match standalone renders exactly, and close-up cel swaps return to the original neutral pixels. The isolated front left knee varies in width by at most 0.408% at `90°` and 1.639% at `135°`, with full pivot-disk coverage using the supplied layers. This checks one joint. The review project fixes unverified joints, including the rear hips and elbows, and awaits visual approval.
+
+The [updated Itachi review](artifacts/itachi-character-pack/README-v2.txt) shows a head-on walk in place of the knee stress poses. It uses eight front-facing cels generated from the supplied pose reference and engine-authored step timing, sway, bounce and approach. Seven sampled walk frames matched the standalone clip within H.264 encoding differences. The isolated knee diagnostics remain available separately.
+
+**Current plan.** Use the engine and Itachi pack for animation now. Per D-26, the five-scene production verifier, full unskipped `verify_release.ps1` run, and formal reviews are deferred until release sign-off is requested. [Remaining work](#remaining-work-2026-11-30) records what is still open. The E3 certification below applies only to commit `81415aa`.
 
 **2026-11-21 — WP23 E3 implementation, CERTIFIED.** Authored camera tracks now reach headless export.
 The same camera provides render history and face LOD inputs — on exports where an oracle is attached
@@ -170,10 +174,12 @@ This table is retained as the WP23 historical record. Its “uncommitted” labe
 
 ## Remaining work (2026-11-30)
 
-1. Author real front/rear/close-up character packs and approve the first switched-rig frame against its standalone reference within two screen pixels.
-2. Author approved morph/FFD bend shapes and verify the `90°`/`135°` ±10% joint-width criterion numerically and by human visual review.
+These items are deferred for formal acceptance. Animation work can proceed with the current engine and assets.
+
+1. Visually approve the supplied Itachi front/rear/close-up pack and its switched-rig renders. The measured standalone comparison has passed.
+2. Visually review the measured Itachi knee poses. Author morph or FFD corrections wherever production poses need them and review the `90°`/`135°` ±10% joint-width criterion for those shapes.
 3. Rerun the five-scene production verifier and the full unskipped release gate on the same final committed tree. Existing production-verifier evidence belongs to `7bc2aca`, before the later character upgrades.
-4. Complete human visual review and fill `approved_by`/`approved_utc` in all five scene review records. No current-tree release certification is claimed.
+4. Inspect the live viewport, complete human visual review, and fill `approved_by`/`approved_utc` in all five scene review records. Current-tree release certification remains pending.
 
 Optional enhancements, not acceptance blockers: per-shot atlas paging so inactive assets are not uploaded, and Bezier/custom easing if authored curves need more shaping than `Linear`/`Step`/`Smooth`.
 

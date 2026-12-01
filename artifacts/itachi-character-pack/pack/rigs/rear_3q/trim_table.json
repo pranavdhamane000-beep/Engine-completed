@@ -1,0 +1,520 @@
+{
+  "schema_version": 1,
+  "rig_id": "rear_3q",
+  "canvas": [
+    896,
+    1200
+  ],
+  "viewport": [
+    768,
+    1024
+  ],
+  "view_height_world": 2.0,
+  "units_per_pixel": 0.001953125,
+  "parts": [
+    {
+      "part": "thigh_l",
+      "source": "rigs/rear_3q/masters/thigh_l.png",
+      "asset": "rigs/rear_3q/parts/thigh_l.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        275,
+        822,
+        130,
+        152
+      ],
+      "pivot": [
+        392,
+        680
+      ],
+      "opaque_pixels": 16887,
+      "offset_px": [
+        -52.0,
+        218.0
+      ],
+      "scale_units": [
+        0.25390625,
+        0.296875
+      ]
+    },
+    {
+      "part": "thigh_r",
+      "source": "rigs/rear_3q/masters/thigh_r.png",
+      "asset": "rigs/rear_3q/parts/thigh_r.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        490,
+        832,
+        125,
+        157
+      ],
+      "pivot": [
+        531,
+        694
+      ],
+      "opaque_pixels": 16855,
+      "offset_px": [
+        21.5,
+        216.5
+      ],
+      "scale_units": [
+        0.244140625,
+        0.306640625
+      ]
+    },
+    {
+      "part": "shin_l",
+      "source": "rigs/rear_3q/masters/shin_l.png",
+      "asset": "rigs/rear_3q/parts/shin_l.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        235,
+        922,
+        120,
+        178
+      ],
+      "pivot": [
+        324,
+        923
+      ],
+      "opaque_pixels": 11050,
+      "offset_px": [
+        -29.0,
+        88.0
+      ],
+      "scale_units": [
+        0.234375,
+        0.34765625
+      ]
+    },
+    {
+      "part": "shin_r",
+      "source": "rigs/rear_3q/masters/shin_r.png",
+      "asset": "rigs/rear_3q/parts/shin_r.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        515,
+        942,
+        95,
+        178
+      ],
+      "pivot": [
+        557,
+        949
+      ],
+      "opaque_pixels": 10497,
+      "offset_px": [
+        5.5,
+        82.0
+      ],
+      "scale_units": [
+        0.185546875,
+        0.34765625
+      ]
+    },
+    {
+      "part": "foot_l",
+      "source": "rigs/rear_3q/masters/foot_l.png",
+      "asset": "rigs/rear_3q/parts/foot_l.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        234,
+        1041,
+        100,
+        110
+      ],
+      "pivot": [
+        278,
+        1069
+      ],
+      "opaque_pixels": 7528,
+      "offset_px": [
+        6.0,
+        27.0
+      ],
+      "scale_units": [
+        0.1953125,
+        0.21484375
+      ]
+    },
+    {
+      "part": "foot_r",
+      "source": "rigs/rear_3q/masters/foot_r.png",
+      "asset": "rigs/rear_3q/parts/foot_r.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        525,
+        1076,
+        129,
+        90
+      ],
+      "pivot": [
+        562,
+        1090
+      ],
+      "opaque_pixels": 7735,
+      "offset_px": [
+        27.5,
+        31.0
+      ],
+      "scale_units": [
+        0.251953125,
+        0.17578125
+      ]
+    },
+    {
+      "part": "hand_l",
+      "source": "rigs/rear_3q/masters/hand_l.png",
+      "asset": "rigs/rear_3q/parts/hand_l.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        242,
+        571,
+        63,
+        124
+      ],
+      "pivot": [
+        277,
+        596
+      ],
+      "opaque_pixels": 6788,
+      "offset_px": [
+        -3.5,
+        37.0
+      ],
+      "scale_units": [
+        0.123046875,
+        0.2421875
+      ]
+    },
+    {
+      "part": "hand_r",
+      "source": "rigs/rear_3q/masters/hand_r.png",
+      "asset": "rigs/rear_3q/parts/hand_r.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        615,
+        584,
+        73,
+        136
+      ],
+      "pivot": [
+        640,
+        606
+      ],
+      "opaque_pixels": 5972,
+      "offset_px": [
+        11.5,
+        46.0
+      ],
+      "scale_units": [
+        0.142578125,
+        0.265625
+      ]
+    },
+    {
+      "part": "forearm_l",
+      "source": "rigs/rear_3q/masters/forearm_l.png",
+      "asset": "rigs/rear_3q/parts/forearm_l.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        190,
+        415,
+        136,
+        211
+      ],
+      "pivot": [
+        299,
+        436
+      ],
+      "opaque_pixels": 19425,
+      "offset_px": [
+        -41.0,
+        84.5
+      ],
+      "scale_units": [
+        0.265625,
+        0.412109375
+      ]
+    },
+    {
+      "part": "forearm_r",
+      "source": "rigs/rear_3q/masters/forearm_r.png",
+      "asset": "rigs/rear_3q/parts/forearm_r.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        575,
+        416,
+        124,
+        220
+      ],
+      "pivot": [
+        602,
+        437
+      ],
+      "opaque_pixels": 18261,
+      "offset_px": [
+        35.0,
+        89.0
+      ],
+      "scale_units": [
+        0.2421875,
+        0.4296875
+      ]
+    },
+    {
+      "part": "upper_arm_l",
+      "source": "rigs/rear_3q/masters/upper_arm_l.png",
+      "asset": "rigs/rear_3q/parts/upper_arm_l.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        259,
+        235,
+        107,
+        229
+      ],
+      "pivot": [
+        347,
+        285
+      ],
+      "opaque_pixels": 12925,
+      "offset_px": [
+        -34.5,
+        64.5
+      ],
+      "scale_units": [
+        0.208984375,
+        0.447265625
+      ]
+    },
+    {
+      "part": "upper_arm_r",
+      "source": "rigs/rear_3q/masters/upper_arm_r.png",
+      "asset": "rigs/rear_3q/parts/upper_arm_r.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        545,
+        258,
+        92,
+        206
+      ],
+      "pivot": [
+        565,
+        310
+      ],
+      "opaque_pixels": 7203,
+      "offset_px": [
+        26.0,
+        51.0
+      ],
+      "scale_units": [
+        0.1796875,
+        0.40234375
+      ]
+    },
+    {
+      "part": "cloak_skirt",
+      "source": "rigs/rear_3q/masters/cloak_skirt.png",
+      "asset": "rigs/rear_3q/parts/cloak_skirt.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        186,
+        655,
+        483,
+        331
+      ],
+      "pivot": [
+        465,
+        674
+      ],
+      "opaque_pixels": 133266,
+      "offset_px": [
+        -37.5,
+        146.5
+      ],
+      "scale_units": [
+        0.943359375,
+        0.646484375
+      ]
+    },
+    {
+      "part": "pelvis",
+      "source": "rigs/rear_3q/masters/pelvis.png",
+      "asset": "rigs/rear_3q/parts/pelvis.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        260,
+        515,
+        396,
+        176
+      ],
+      "pivot": [
+        465,
+        620
+      ],
+      "opaque_pixels": 65130,
+      "offset_px": [
+        -7.0,
+        -17.0
+      ],
+      "scale_units": [
+        0.7734375,
+        0.34375
+      ]
+    },
+    {
+      "part": "torso",
+      "source": "rigs/rear_3q/masters/torso.png",
+      "asset": "rigs/rear_3q/parts/torso.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        305,
+        175,
+        316,
+        371
+      ],
+      "pivot": [
+        465,
+        528
+      ],
+      "opaque_pixels": 99539,
+      "offset_px": [
+        -2.0,
+        -167.5
+      ],
+      "scale_units": [
+        0.6171875,
+        0.724609375
+      ]
+    },
+    {
+      "part": "neck",
+      "source": "rigs/rear_3q/masters/neck.png",
+      "asset": "rigs/rear_3q/parts/neck.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        405,
+        152,
+        105,
+        83
+      ],
+      "pivot": [
+        456,
+        213
+      ],
+      "opaque_pixels": 8190,
+      "offset_px": [
+        1.5,
+        -19.5
+      ],
+      "scale_units": [
+        0.205078125,
+        0.162109375
+      ]
+    },
+    {
+      "part": "head",
+      "source": "rigs/rear_3q/masters/head.png",
+      "asset": "rigs/rear_3q/parts/head.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        363,
+        29,
+        192,
+        176
+      ],
+      "pivot": [
+        456,
+        186
+      ],
+      "opaque_pixels": 22307,
+      "offset_px": [
+        3.0,
+        -69.0
+      ],
+      "scale_units": [
+        0.375,
+        0.34375
+      ]
+    },
+    {
+      "part": "ponytail",
+      "source": "rigs/rear_3q/masters/ponytail.png",
+      "asset": "rigs/rear_3q/parts/ponytail.png",
+      "canvas": [
+        896,
+        1200
+      ],
+      "trim": [
+        287,
+        145,
+        142,
+        211
+      ],
+      "pivot": [
+        413,
+        174
+      ],
+      "opaque_pixels": 20918,
+      "offset_px": [
+        -55.0,
+        76.5
+      ],
+      "scale_units": [
+        0.27734375,
+        0.412109375
+      ]
+    }
+  ]
+}

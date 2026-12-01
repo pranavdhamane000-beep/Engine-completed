@@ -131,7 +131,7 @@ and contacts without cues. Headless export passed all 36 active tests (one
 fixture generator ignored). Workspace compilation across all targets,
 formatting, and the Git whitespace check passed.
 
-**Next action:** author and review real multi-angle and deformation assets. After that, rerun the five-scene production verifier and full unskipped release gate on the same final committed tree. Product approval still needs the two-screen-pixel rig-switch comparison, the `90°`/`135°` ±10% joint-width check, a manual live-viewport inspection, and completed human review records.
+**Next action:** make animations using the current engine and the [Itachi pack](artifacts/itachi-character-pack/README-v2.txt). The measured rig-switch comparison and one knee-width check have passed. Per D-26, defer formal art, live-viewport and five-scene reviews, the production verifier, and the full unskipped release gate until release sign-off is requested.
 
 **Release certification:** no current-tree certification is claimed. The E3 certification at `81415aa` remains historical. The latest affected suites and workspace compilation pass, but the full unskipped gate and human visual review remain open.
 
@@ -675,7 +675,7 @@ cargo test -p anim_sim --test cross_process
 - [ ] Run `wp00_gpu` probe → confirm RTX 3050 detected
 - [ ] Complete Task 26 and verify live document and transport behavior offscreen
 - [ ] Complete Task 27 and verify the viewport against offline output
-- [ ] Run the Task 28 strict release gate and five-scene production checks against the same release candidate source
+- [ ] When release sign-off is requested, run the Task 28 strict release gate and five-scene production checks against the same release candidate source (deferred under D-26)
 
 ---
 

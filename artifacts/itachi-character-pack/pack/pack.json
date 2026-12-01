@@ -1,0 +1,37 @@
+{
+  "schema_version": 2,
+  "character_id": "itachi_supplied_layers",
+  "default_rig": "front",
+  "rigs": [
+    {
+      "rig_id": "front",
+      "path": "rigs/front",
+      "view": "Full-body front",
+      "facing": "+x"
+    },
+    {
+      "rig_id": "rear_3q",
+      "path": "rigs/rear_3q",
+      "view": "Rear three-quarter",
+      "facing": "+x"
+    },
+    {
+      "rig_id": "back",
+      "path": "rigs/back",
+      "view": "Straight back",
+      "facing": "+x"
+    },
+    {
+      "rig_id": "closeup",
+      "path": "rigs/closeup",
+      "view": "Close-up bust",
+      "facing": "+x"
+    }
+  ],
+  "mirror_policy": "require_left_variant",
+  "alpha_mode": "straight",
+  "reference": {
+    "turnaround": "rigs/front/preview.png",
+    "expression": "rigs/closeup/preview.png"
+  }
+}

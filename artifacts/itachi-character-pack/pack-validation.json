@@ -1,0 +1,100 @@
+{
+  "schema_version": 1,
+  "status": "pass",
+  "mode": "pack",
+  "certification": "full_pack",
+  "character_id": "itachi_supplied_layers",
+  "rig_count": 4,
+  "image_count": 67,
+  "checks": {
+    "alpha_hygiene": {
+      "status": "pass",
+      "detail": "'cloak_skirt' has clean transparent pixels"
+    },
+    "atlas": {
+      "status": "pass",
+      "detail": "packed 67 images into 3987x1343"
+    },
+    "framing": {
+      "status": "pass",
+      "detail": "rig 'back' standing/apex headroom 126.6/126.6px"
+    },
+    "hierarchy": {
+      "status": "pass",
+      "detail": "rig 'back' hierarchy and z slots are valid"
+    },
+    "joint_limits": {
+      "status": "pass",
+      "detail": "rig 'back' joint limits are valid"
+    },
+    "joint_sweep": {
+      "status": "pass",
+      "detail": "rig 'back' passed 217 joint-angle samples"
+    },
+    "key_cels": {
+      "status": "pass",
+      "detail": "rig 'back' key cels are valid"
+    },
+    "png_format": {
+      "status": "pass",
+      "detail": "'cloak_skirt' is RGBA8 with an sRGB export asset"
+    },
+    "reference_assets": {
+      "status": "pass",
+      "detail": "reference sheets exist and decode"
+    },
+    "rig_schema": {
+      "status": "pass",
+      "detail": "rig 'back' schema is consistent"
+    },
+    "source_crop": {
+      "status": "pass",
+      "detail": "'cloak_skirt' trimmed pixels equal the source crop"
+    },
+    "swap_groups": {
+      "status": "skip",
+      "detail": "rig 'back' has no swap groups"
+    },
+    "swap_timing": {
+      "status": "skip",
+      "detail": "frame exclusivity is checked after project animation is authored"
+    },
+    "trim_registration": {
+      "status": "pass",
+      "detail": "'cloak_skirt' trim, pivot, offset and scale agree"
+    }
+  },
+  "rigs": [
+    {
+      "rig_id": "back",
+      "view": "Straight back",
+      "parts": 18,
+      "images": 18
+    },
+    {
+      "rig_id": "closeup",
+      "view": "Close-up bust",
+      "parts": 10,
+      "images": 10
+    },
+    {
+      "rig_id": "front",
+      "view": "Full-body front",
+      "parts": 21,
+      "images": 21
+    },
+    {
+      "rig_id": "rear_3q",
+      "view": "Rear three-quarter",
+      "parts": 18,
+      "images": 18
+    }
+  ],
+  "atlas": {
+    "width": 3987,
+    "height": 1343,
+    "pages": 1,
+    "images": 67
+  },
+  "errors": []
+}
